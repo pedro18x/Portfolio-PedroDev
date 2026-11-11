@@ -1,0 +1,308 @@
+"use client";
+
+import { useThree } from "@react-three/fiber";
+import { useEffect, useRef, useState } from "react";
+import * as THREE from "three";
+import { artSrc, cards } from "@/lib/cards";
+import { requestFirstImages } from "@/lib/pack/first-images";
+import type { GithubSnapshot } from "@/lib/pack/github-card";
+import {
+  drawArtMask,
+  drawCardBack,
+  drawCardFront,
+  drawFinishMasks,
+  drawPouch,
+  loadFonts,
+  pouchAlpha,
+} from "@/lib/pack/textures";
+
+/** What the sealed pack needs before it may be seen: its own print (the fan on its cover prints every card's small poster). */
+export interface PouchTextures {
+  map: THREE.CanvasTexture;
+  /** Height (R), roughness (G), metalness (B). */
+  surface: THREE.CanvasTexture;
+  /** Holographic film strength (R) and thickness (G). */
+  film: THREE.CanvasTexture;
+  backMap: THREE.CanvasTexture;
+  backSurface: THREE.CanvasTexture;
+  backFilm: THREE.CanvasTexture;
+  /** The film's outline: the crimp teeth are cut (G), shared by every sheet. */
+  alpha: THREE.CanvasTexture;
+}
+
+/** Everything the cards need; drawn after the pack is on stage, a card at a time. */
+export interface CardTextures {
+  /** One looping, muted video per card (may still be loading). */
+  videos: THREE.VideoTexture[];
+  /** The poster frame of each video: the art until the video has a frame. */
+  posters: (THREE.Texture | null)[];
+  /** White where the art shows through the front; the art plane's alpha map. */
+  artMasks: THREE.CanvasTexture[];
+  fronts: THREE.CanvasTexture[];
+  backs: THREE.CanvasTexture[];
+  /** The On GitHub reverse with the earlier half year; null on every other card. */
+  backsEarlier: (THREE.CanvasTexture | null)[];
+  blanks: THREE.CanvasTexture[];
+  masks: {
+    metal: THREE.CanvasTexture;
+    rough: THREE.CanvasTexture;
+    irid: THREE.CanvasTexture;
+    bump: THREE.CanvasTexture | null;
+    thickness: THREE.CanvasTexture | null;
+    foil: THREE.CanvasTexture | null;
+    emboss: THREE.CanvasTexture | null;
+    clearcoat: THREE.CanvasTexture | null;
+  }[];
+}
+
+export interface PackTextures {
+  pouch: PouchTextures | null;
+  cards: CardTextures | null;
+}
+
+/** Yield to the browser between heavy canvas draws so the entrance keeps its frames. */
+const idle = () =>
+  new Promise<void>((resolve) => {
+    if ("requestIdleCallback" in window)
+      (window as Window).requestIdleCallback(() => resolve(), { timeout: 120 });
+    else setTimeout(resolve, 0);
+  });
+
+/**
+ * The screen's refresh period in ms, from the gaps in a short run of frames.
+ * A busy frame only ever makes a gap longer, so the period is near the
+ * shortest; the lower quartile keeps one stray short gap from deciding it.
+ * Infinity if no frames come (a background tab).
+ */
+const refreshPeriod = () =>
+  new Promise<number>((resolve) => {
+    const gaps: number[] = [];
+    let last = 0;
+    const done = () => {
+      gaps.sort((x, y) => x - y);
+      resolve(gaps.length ? gaps[Math.floor(gaps.length / 4)] : Infinity);
+    };
+    const tick = (now: number) => {
+      if (last) gaps.push(now - last);
+      last = now;
+      if (gaps.length < 24) requestAnimationFrame(tick);
+      else done();
+    };
+    requestAnimationFrame(tick);
+    setTimeout(done, 1500);
+  });
+
+/**
+ * Draws the canvas textures in two stages. The pouch print comes first and
+ * is uploaded to the GPU straight away, so the pack can be revealed as soon
+ * as its skin is real. The cards (five fronts, reverses, masks, the videos)
+ * follow one card per idle slot: they stay hidden inside the pack until the
+ * visitor opens it, so nothing waits for them.
+ */
+export function usePackTextures(
+  github: GithubSnapshot | null,
+  /** False while the pack is entering: the cards' textures wait so the entrance keeps its frames. */
+  cardsMayDraw: boolean,
+): PackTextures {
+  const gl = useThree((s) => s.gl);
+  const invalidate = useThree((s) => s.invalidate);
+  const [pouch, setPouch] = useState<PouchTextures | null>(null);
+  const [cardTex, setCardTex] = useState<CardTextures | null>(null);
+  const mayDraw = useRef(cardsMayDraw);
+  mayDraw.current = cardsMayDraw;
+
+  useEffect(() => {
+    let alive = true;
+    let pouchMade: PouchTextures | null = null;
+    let cardsMade: CardTextures | null = null;
+    const untilCardsMayDraw = () =>
+      new Promise<void>((resolve) => {
+        const check = () => (mayDraw.current || !alive ? resolve() : setTimeout(check, 80));
+        check();
+      });
+    const narrow = window.innerWidth < 600;
+    const dpr = Math.min(narrow ? 1.5 : 2, Math.max(1, window.devicePixelRatio || 1));
+    const aniso = gl.capabilities.getMaxAnisotropy();
+    const wrap = (c: HTMLCanvasElement, srgb = true) => {
+      const t = new THREE.CanvasTexture(c);
+      t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+      t.anisotropy = Math.min(8, aniso);
+      t.generateMipmaps = true;
+      t.minFilter = THREE.LinearMipmapLinearFilter;
+      return t;
+    };
+    const period = refreshPeriod();
+    const image = (src: string) =>
+      new Promise<HTMLImageElement | null>((resolve) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => resolve(null);
+        img.src = src;
+      });
+    (async () => {
+      // Stage one: the pack's skin, drawn and uploaded before anything else.
+      // Its images were requested together when the page's code ran (the
+      // prints, the thumb's overlay, the fan's small posters); the fonts come
+      // with them.
+      const [fonts, first] = await Promise.all([loadFonts(), requestFirstImages()]);
+      if (!alive) return;
+      const front = drawPouch(fonts, dpr, true, first.covers, first.print, first.over);
+      const back = drawPouch(fonts, dpr, false, [], first.backPrint);
+      pouchMade = {
+        map: wrap(front.map),
+        surface: wrap(front.surface, false),
+        film: wrap(front.film, false),
+        backMap: wrap(back.map),
+        backSurface: wrap(back.surface, false),
+        backFilm: wrap(back.film, false),
+        alpha: wrap(pouchAlpha(), false),
+      };
+      for (const t of Object.values(pouchMade)) gl.initTexture(t);
+      setPouch(pouchMade);
+      invalidate();
+
+      // Stage two: the cards, once the entrance is over, one texture per idle
+      // slot, each uploaded as it is drawn so no single frame pays for all of them.
+      // Their full posters load now: each card shows its poster until its
+      // loop has a frame.
+      await untilCardsMayDraw();
+      const posters = await Promise.all(cards.map((c) => image(artSrc(c.artAsset).poster)));
+      await idle();
+      if (!alive) return;
+      const fronts: THREE.CanvasTexture[] = [];
+      const backs: THREE.CanvasTexture[] = [];
+      const backsEarlier: (THREE.CanvasTexture | null)[] = [];
+      const blanks: THREE.CanvasTexture[] = [];
+      const artMasks: THREE.CanvasTexture[] = [];
+      const masks: CardTextures["masks"] = [];
+      const made = (t: THREE.CanvasTexture) => {
+        gl.initTexture(t);
+        return t;
+      };
+      const bail = () => {
+        [...fronts, ...backs, ...blanks, ...artMasks].forEach((t) => t.dispose());
+        backsEarlier.forEach((t) => t?.dispose());
+        masks.forEach((mm) => Object.values(mm).forEach((t) => t?.dispose()));
+      };
+      for (const c of cards) {
+        fronts.push(made(wrap(drawCardFront(c, fonts, dpr))));
+        await idle();
+        if (!alive) return bail();
+        backs.push(made(wrap(drawCardBack(c, fonts, dpr, false, github))));
+        await idle();
+        if (!alive) return bail();
+        backsEarlier.push(
+          c.id === "github" && github
+            ? made(wrap(drawCardBack(c, fonts, dpr, false, github, 1)))
+            : null,
+        );
+        blanks.push(made(wrap(drawCardBack(c, fonts, dpr, true))));
+        await idle();
+        if (!alive) return bail();
+        artMasks.push(wrap(drawArtMask(c), false));
+        const m = drawFinishMasks(c);
+        masks.push({
+          metal: wrap(m.metal, false),
+          rough: wrap(m.rough, false),
+          irid: wrap(m.irid, false),
+          bump: m.bump ? wrap(m.bump, false) : null,
+          thickness: m.thickness ? wrap(m.thickness, false) : null,
+          foil: m.foil ? wrap(m.foil, false) : null,
+          emboss: m.emboss ? wrap(m.emboss, false) : null,
+          clearcoat: m.clearcoat ? wrap(m.clearcoat, false) : null,
+        });
+        await idle();
+        if (!alive) return bail();
+      }
+      // The scene samples each video once per screen refresh. A loop plays
+      // evenly when every frame is held for two refreshes; at one refresh a
+      // frame, a video whose clock sits near the screen's skips and doubles
+      // frames. So the 60 fps cut goes to screens of 100 Hz and up, and the
+      // 30 fps one to the rest and to phones (five decoders run at once).
+      // Preview switch: ?loops=30 or ?loops=60 forces one cut, to compare them.
+      const forced = new URLSearchParams(window.location.search).get("loops");
+      const quick = (await period) < 10 && !window.matchMedia("(pointer: coarse)").matches;
+      if (!alive) return bail();
+      const fast = forced === "60" || (forced !== "30" && quick);
+      const videos = cards.map((c) => {
+        const el = document.createElement("video");
+        const src = artSrc(c.artAsset);
+        // VP9 first: H.264 re-renders every edge that moved when the loop
+        // restarts at its keyframe, a tick once a lap; VP9 adds none there.
+        for (const [type, url] of [
+          ["video/webm", fast ? src.webmFast : src.webm],
+          ["video/mp4", src.mp4],
+        ] as const) {
+          const source = document.createElement("source");
+          source.type = type;
+          source.src = url;
+          el.appendChild(source);
+        }
+        el.poster = src.poster;
+        el.muted = true;
+        el.loop = true;
+        el.playsInline = true;
+        el.preload = "auto";
+        el.crossOrigin = "anonymous";
+        const t = new THREE.VideoTexture(el);
+        t.colorSpace = THREE.SRGBColorSpace;
+        // The art is a print's grain: shrunk without mipmaps (in the fan on
+        // the pack, in the hand on a phone) it sparkles as the card moves.
+        t.minFilter = THREE.LinearMipmapLinearFilter;
+        t.magFilter = THREE.LinearFilter;
+        t.generateMipmaps = true;
+        t.anisotropy = 8;
+        return t;
+      });
+      if (process.env.NODE_ENV !== "production") {
+        (window as unknown as { __packVideos?: HTMLVideoElement[] }).__packVideos = videos.map(
+          (t) => t.image as HTMLVideoElement,
+        );
+      }
+      cardsMade = {
+        videos,
+        posters: posters.map((img) => {
+          if (!img) return null;
+          const t = new THREE.Texture(img);
+          t.colorSpace = THREE.SRGBColorSpace;
+          t.minFilter = THREE.LinearFilter;
+          t.magFilter = THREE.LinearFilter;
+          t.generateMipmaps = false;
+          t.needsUpdate = true;
+          return t;
+        }),
+        artMasks,
+        fronts,
+        backs,
+        backsEarlier,
+        blanks,
+        masks,
+      };
+      if (process.env.NODE_ENV !== "production") {
+        (window as unknown as { __packTex?: unknown }).__packTex = cardsMade;
+      }
+      setCardTex(cardsMade);
+      invalidate();
+    })();
+    return () => {
+      alive = false;
+      if (pouchMade) Object.values(pouchMade).forEach((t) => t.dispose());
+      if (cardsMade) {
+        cardsMade.videos.forEach((t) => {
+          const el = t.image as HTMLVideoElement;
+          el.pause();
+          el.replaceChildren();
+          el.load();
+          t.dispose();
+        });
+        cardsMade.posters.forEach((t) => t?.dispose());
+        cardsMade.artMasks.forEach((t) => t.dispose());
+        cardsMade.masks.forEach((m) => Object.values(m).forEach((t) => t?.dispose()));
+        [...cardsMade.fronts, ...cardsMade.backs, ...cardsMade.blanks].forEach((t) => t.dispose());
+        cardsMade.backsEarlier.forEach((t) => t?.dispose());
+      }
+    };
+  }, [gl, invalidate, github]);
+
+  return { pouch, cards: cardTex };
+}

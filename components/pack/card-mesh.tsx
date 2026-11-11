@@ -1,0 +1,434 @@
+"use client";
+
+import { useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
+import { useEffect, useMemo, useRef } from "react";
+import * as THREE from "three";
+import type { Card } from "@/lib/cards";
+import { precompile } from "@/lib/pack/compile";
+import type { Rig } from "@/lib/pack/rig";
+import { artWindow, layoutOf } from "@/lib/pack/textures";
+import { CARD } from "@/lib/pack/tunables";
+import type { CardTextures } from "./textures-hook";
+
+interface CardMeshProps {
+  index: number;
+  card: Card;
+  rig: Rig;
+  textures: CardTextures | null;
+  /** 1 shows the earlier half year on the On GitHub reverse. */
+  backRange: 0 | 1;
+  /** A studio of this card's own (the Special Rare's sweep); null keeps the scene's. */
+  env: THREE.Texture | null;
+  geometry: { face: THREE.ShapeGeometry; edge: THREE.BufferGeometry };
+  onPointerDown: (i: number, e: ThreeEvent<PointerEvent>) => void;
+  onPointerMove: (i: number, e: ThreeEvent<PointerEvent>) => void;
+  onPointerUp: (i: number, e: ThreeEvent<PointerEvent>) => void;
+  onPointerCancel: (i: number, e: ThreeEvent<PointerEvent>) => void;
+  onPointerLeave: (i: number, e: ThreeEvent<PointerEvent>) => void;
+}
+
+/**
+ * Finishes. Masks (drawn in lib/pack/textures.ts) confine each effect: the
+ * metallic border, the foil window, the etched pattern. The reverse is quiet
+ * paper on every rarity. Everything here reads under the studio environment.
+ */
+function frontMaterial(card: Card): THREE.MeshPhysicalMaterial {
+  const m = new THREE.MeshPhysicalMaterial({
+    color: "#e9ebe3",
+    roughness: 1, // roughness comes from the mask
+    metalness: 1, // metalness comes from the mask
+    envMapIntensity: 0.5,
+    transparent: true,
+    alphaTest: 0.02,
+  });
+  switch (card.rarity) {
+    case "uncommon":
+      // Silver-sage frame: a proper metal, reflecting the studio streaks.
+      m.envMapIntensity = 1.3;
+      m.clearcoat = 0.3;
+      m.clearcoatRoughness = 0.3;
+      break;
+    case "rare":
+      m.envMapIntensity = 0.8;
+      m.clearcoat = 0.3;
+      m.clearcoatRoughness = 0.35;
+      m.iridescence = 1; // masked to the art window
+      m.iridescenceIOR = 1.3;
+      m.iridescenceThicknessRange = [180, 620];
+      break;
+    case "ultra":
+      m.envMapIntensity = 0.9;
+      m.clearcoat = 0.4;
+      m.clearcoatRoughness = 0.3;
+      m.iridescence = 0.8;
+      m.iridescenceIOR = 1.35;
+      m.iridescenceThicknessRange = [140, 720];
+      m.bumpScale = 0.0025;
+      break;
+    case "special":
+      // The Special Rare's front is ink, paper and one metallic edge: the
+      // spectral film is the laminate's job, masked to the art. The clearcoat
+      // is confined to the edge band by its map; the bump carries the bevel.
+      m.envMapIntensity = 0.9;
+      m.clearcoat = 0.7;
+      m.clearcoatRoughness = 0.12;
+      m.bumpScale = 0.006;
+      break;
+    default:
+      m.clearcoat = 0.05;
+      m.clearcoatRoughness = 0.65;
+  }
+  return m;
+}
+
+/**
+ * The art plane: the video is always unlit so it never blows out. Holographic
+ * cards get a thin foil laminate on top of it (see foilMaterial).
+ */
+function artMaterial(): THREE.MeshBasicMaterial {
+  return new THREE.MeshBasicMaterial({ color: "#d9ded6", toneMapped: false, transparent: true });
+}
+
+/**
+ * The laminate over holographic art: a dark, smooth, half-metal film whose
+ * only contribution is the studio's reflection, added on top of the video.
+ * Iridescence turns each streak into a band of colour as the card tilts.
+ */
+function foilMaterial(card: Card): THREE.MeshPhysicalMaterial | null {
+  const layout = layoutOf(card);
+  if (layout === "common" || layout === "uncommon") return null;
+  const full = layout === "full";
+  const m = new THREE.MeshPhysicalMaterial({
+    color: full ? "#6e6e6e" : "#777777",
+    metalness: 1,
+    roughness: full ? 0.1 : 0.16,
+    envMapIntensity: layout === "rare" ? 0.5 : full ? 0.7 : 0.6,
+    // The Special Rare's film turns in broad quiet bands; the others sparkle.
+    iridescence: full ? 0.85 : 1,
+    iridescenceIOR: 1.4,
+    iridescenceThicknessRange: full ? [250, 750] : [120, 1000],
+    transparent: true,
+    opacity: 1,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  return m;
+}
+
+/** Video aspect (640 × 800) and card aspect, for object-fit: cover inside the window. */
+const VIDEO_ASPECT = 640 / 800;
+
+/**
+ * Map the art onto the window with a cover fit: repeat/offset in card UV
+ * space. Only the transform changes here; a video texture must not be
+ * marked for upload before it has a frame, or the renderer allocates it
+ * from an empty element and it stays black.
+ */
+function fitVideo(tex: THREE.Texture, win: { x: number; y: number; w: number; h: number }) {
+  const winAspect = (win.w * CARD.width) / (win.h * CARD.height);
+  const sx = winAspect >= VIDEO_ASPECT ? 1 : winAspect / VIDEO_ASPECT;
+  const sy = winAspect >= VIDEO_ASPECT ? VIDEO_ASPECT / winAspect : 1;
+  const v0 = 1 - win.y - win.h; // window bottom in UV (v runs upward)
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.repeat.set(sx / win.w, sy / win.h);
+  tex.offset.set(0.5 - sx / 2 - (sx * win.x) / win.w, 0.5 - sy / 2 - (sy * v0) / win.h);
+}
+
+export function CardMesh({
+  index,
+  card,
+  rig,
+  textures,
+  backRange,
+  env,
+  geometry,
+  onPointerDown,
+  onPointerMove,
+  onPointerUp,
+  onPointerCancel,
+  onPointerLeave,
+}: CardMeshProps) {
+  const poseGroup = useRef<THREE.Group>(null);
+  const tiltGroup = useRef<THREE.Group>(null);
+  const flipGroup = useRef<THREE.Group>(null);
+  const backMesh = useRef<THREE.Mesh>(null);
+  const markMesh = useRef<THREE.Mesh>(null);
+  /** A rounded outline in ink, drawn once, for the calendar day under the pointer or focus. */
+  const markMaterial = useMemo(() => {
+    if (card.id !== "github") return null;
+    const c = document.createElement("canvas");
+    c.width = 64;
+    c.height = 64;
+    const ctx = c.getContext("2d")!;
+    ctx.strokeStyle = "rgba(39, 42, 41, 0.85)";
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.roundRect(5, 5, 54, 54, 12);
+    ctx.stroke();
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    return new THREE.MeshBasicMaterial({
+      map: tex,
+      transparent: true,
+      depthWrite: false,
+      toneMapped: false,
+    });
+  }, [card.id]);
+  useEffect(
+    () => () => {
+      markMaterial?.map?.dispose();
+      markMaterial?.dispose();
+    },
+    [markMaterial],
+  );
+
+  const invalidate = useThree((s) => s.invalidate);
+  const gl = useThree((s) => s.gl);
+  const camera = useThree((s) => s.camera);
+  const scene = useThree((s) => s.scene);
+  const mats = useMemo(
+    () => ({
+      front: frontMaterial(card),
+      back: new THREE.MeshPhysicalMaterial({
+        color: "#f4f5f0",
+        roughness: 0.9,
+        metalness: 0,
+        envMapIntensity: 0.08,
+      }),
+      edge: new THREE.MeshStandardMaterial({ color: "#c9cbc0", roughness: 0.85, metalness: 0 }),
+      art: artMaterial(),
+      foil: foilMaterial(card),
+    }),
+    [card],
+  );
+  useEffect(() => () => Object.values(mats).forEach((m) => m?.dispose()), [mats]);
+  // Clean paper laid over the printed reverse: it fades in as the card flies
+  // into the page and out once the page has gone, so the print never cuts.
+  const veilMat = useMemo(
+    () => Object.assign(mats.back.clone(), { transparent: true, depthWrite: false }),
+    [mats],
+  );
+  const veil = useRef<THREE.Mesh>(null);
+  useEffect(() => () => veilMat.dispose(), [veilMat]);
+  useEffect(() => {
+    if (process.env.NODE_ENV === "production") return;
+    const w = window as unknown as { __packMats?: Record<number, unknown> };
+    (w.__packMats ??= {})[index] = mats;
+  }, [mats, index]);
+
+  useEffect(() => {
+    if (!textures) return;
+    mats.front.map = textures.fronts[index];
+    mats.front.color.set("#ffffff");
+    mats.front.needsUpdate = true;
+    mats.back.color.set("#ffffff");
+    mats.back.needsUpdate = true;
+    veilMat.map = textures.blanks[index];
+    veilMat.color.set("#ffffff");
+    veilMat.needsUpdate = true;
+    const art = mats.art;
+    const win = artWindow(card);
+    const video = textures.videos[index];
+    const el = video.image as HTMLVideoElement;
+    fitVideo(video, win);
+    const poster = textures.posters[index];
+    if (poster) fitVideo(poster, win);
+    art.color.set("#ffffff");
+    art.alphaMap = textures.artMasks[index];
+    // The poster holds the window until the video can show a frame.
+    const showVideo = () => {
+      art.map = video;
+      art.needsUpdate = true;
+      invalidate();
+    };
+    if (el.readyState >= 2) showVideo();
+    else {
+      art.map = poster;
+      art.needsUpdate = true;
+      el.addEventListener("loadeddata", showVideo, { once: true });
+    }
+    const masks = textures.masks[index];
+    const cleanup = () => el.removeEventListener("loadeddata", showVideo);
+    if (mats.foil) {
+      mats.foil.alphaMap = masks.foil ?? textures.artMasks[index];
+      mats.foil.iridescenceThicknessMap = masks.thickness;
+      if (masks.emboss) {
+        mats.foil.bumpMap = masks.emboss;
+        mats.foil.bumpScale = 0.045;
+      }
+      mats.foil.needsUpdate = true;
+    }
+    mats.front.metalnessMap = masks.metal;
+    mats.front.roughnessMap = masks.rough;
+    if (mats.front.iridescence > 0) mats.front.iridescenceMap = masks.irid;
+    if (masks.bump) mats.front.bumpMap = masks.bump;
+    if (masks.clearcoat) mats.front.clearcoatMap = masks.clearcoat;
+    mats.front.needsUpdate = true;
+    // The veil's program is its own (a transparent reverse). The cards'
+    // background link covers it only while they are still in the pack; out of
+    // it (a direct link, a tear before the prints landed) link it here, so the
+    // first unfold never links on its click frame.
+    if (veil.current && !rig.cardsInPack)
+      precompile(gl, veil.current, camera, scene).catch(() => {});
+    return cleanup;
+  }, [textures, mats, veilMat, index, card, invalidate, gl, camera, scene, rig]);
+
+  useEffect(() => {
+    mats.front.envMap = env;
+    mats.front.needsUpdate = true;
+    if (mats.foil) {
+      mats.foil.envMap = env;
+      mats.foil.needsUpdate = true;
+    }
+  }, [env, mats]);
+
+  // A decoded art frame wakes the demand renderer. Do not render the entire
+  // studio at display refresh rate between identical video frames. Playback
+  // remains owned by SceneContent; gestures and timelines invalidate normally.
+  useEffect(() => {
+    const video = textures?.videos[index]?.image as HTMLVideoElement | undefined;
+    if (!video || typeof video.requestVideoFrameCallback !== "function") return;
+    let request = 0;
+    const onFrame = () => {
+      if (!video.paused && video.readyState >= 2) invalidate();
+      request = video.requestVideoFrameCallback(onFrame);
+    };
+    request = video.requestVideoFrameCallback(onFrame);
+    return () => video.cancelVideoFrameCallback(request);
+  }, [textures, index, invalidate]);
+
+  // Older engines keep the original rendering path.
+  useFrame(() => {
+    const v = textures?.videos[index]?.image as HTMLVideoElement | undefined;
+    if (v && typeof v.requestVideoFrameCallback !== "function" && !v.paused && v.readyState >= 2)
+      invalidate();
+  });
+
+  useEffect(() => {
+    rig.objects.cards[index] = poseGroup.current;
+    rig.objects.cardTiltGroups[index] = tiltGroup.current;
+    rig.objects.cardFlipGroups[index] = flipGroup.current;
+    rig.objects.cardBacks[index] = backMesh.current;
+    const mark = markMesh.current;
+    if (mark) rig.objects.calendarMark = mark;
+    return () => {
+      rig.objects.cards[index] = null;
+      rig.objects.cardTiltGroups[index] = null;
+      rig.objects.cardFlipGroups[index] = null;
+      rig.objects.cardBacks[index] = null;
+      if (rig.objects.calendarMark === mark) rig.objects.calendarMark = null;
+    };
+  }, [rig, index]);
+
+  // The reverse in use: the printed back for the chosen range, under the
+  // veil of clean paper while a page owns the body copy (rig.ink). Also the
+  // rig's per-card opacity (receded cards fade to 55%).
+  const backApplied = useRef<THREE.Texture | null>(null);
+  const opacityApplied = useRef(1);
+  useFrame(() => {
+    const o = rig.opacity[index].v;
+    if (o !== opacityApplied.current) {
+      opacityApplied.current = o;
+      for (const m of [mats.front, mats.back, mats.edge, mats.art]) {
+        m.opacity = o;
+        m.transparent = o < 1 || m === mats.front || m === mats.art;
+        m.depthWrite = o >= 0.999;
+      }
+      if (mats.foil) mats.foil.opacity = o;
+    }
+    if (!textures) return;
+    const want = (backRange === 1 && textures.backsEarlier[index]) || textures.backs[index];
+    if (want !== backApplied.current) {
+      mats.back.map = want;
+      mats.back.needsUpdate = true;
+      backApplied.current = want;
+      invalidate();
+    }
+    const k = 1 - rig.ink[index].v;
+    const vm = veil.current;
+    if (vm && (vm.visible !== k > 0.001 || veilMat.opacity !== k * o)) {
+      vm.visible = k > 0.001;
+      veilMat.opacity = k * o;
+      invalidate();
+    }
+  });
+
+  const t = CARD.thickness;
+  return (
+    <group
+      ref={poseGroup}
+      onPointerDown={(e) => onPointerDown(index, e)}
+      onPointerMove={(e) => onPointerMove(index, e)}
+      onPointerUp={(e) => onPointerUp(index, e)}
+      onPointerCancel={(e) => onPointerCancel(index, e)}
+      onPointerLeave={(e) => onPointerLeave(index, e)}
+    >
+      <group ref={tiltGroup}>
+        <group ref={flipGroup}>
+          {/* The art plane is the card's whole silhouette for the shadow map (the
+              front face is cut out around the window); every face receives. */}
+          <mesh
+            geometry={geometry.face}
+            material={mats.art}
+            position={[0, 0, t / 2 - 0.004]}
+            castShadow
+            receiveShadow
+          />
+          {mats.foil && (
+            <mesh
+              geometry={geometry.face}
+              material={mats.foil}
+              position={[0, 0, t / 2 - 0.002]}
+              renderOrder={1}
+            />
+          )}
+          <mesh
+            geometry={geometry.face}
+            material={mats.front}
+            position={[0, 0, t / 2]}
+            receiveShadow
+          />
+          <mesh
+            ref={backMesh}
+            geometry={geometry.face}
+            material={mats.back}
+            position={[0, 0, -t / 2]}
+            rotation={[0, Math.PI, 0]}
+            castShadow
+            receiveShadow
+          >
+            {/* Clean paper over the print, a hair off the face; hidden at rest and
+                never raycast, so a press always reaches the reverse itself. */}
+            <mesh
+              ref={veil}
+              geometry={geometry.face}
+              material={veilMat}
+              position={[0, 0, 0.002]}
+              renderOrder={1}
+              visible={false}
+              receiveShadow
+              raycast={() => null}
+            />
+            {/* The mark is only ever looked at: never raycast, or a press on the shown
+                day would hit it first and hand its own uv to the card's handlers. */}
+            {markMaterial && (
+              <mesh
+                ref={markMesh}
+                material={markMaterial}
+                visible={false}
+                renderOrder={2}
+                raycast={() => null}
+              >
+                <planeGeometry args={[1, 1]} />
+              </mesh>
+            )}
+          </mesh>
+          <mesh geometry={geometry.edge} material={mats.edge} castShadow receiveShadow />
+        </group>
+      </group>
+    </group>
+  );
+}

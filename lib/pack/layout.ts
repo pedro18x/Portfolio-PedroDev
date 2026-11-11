@@ -1,0 +1,251 @@
+/**
+ * Layout math shared by the scene (world poses) and the HTML layer
+ * (projected bounds). Pixel values are CSS px in the stage; conversions go
+ * through the visible world height at the z = 0 plane, so the scene composes
+ * like a 2D layout while staying real 3D.
+ */
+import { SET_SIZE } from "../cards";
+import { CAMERA, CARD, MOBILE_MAX_WIDTH, PACK } from "./tunables";
+
+export interface Pose {
+  x: number;
+  y: number;
+  z: number;
+  rx: number; // radians
+  ry: number;
+  rz: number;
+  s: number; // uniform scale
+}
+
+export const pose = (p: Partial<Pose> = {}): Pose => ({
+  x: 0,
+  y: 0,
+  z: 0,
+  rx: 0,
+  ry: 0,
+  rz: 0,
+  s: 1,
+  ...p,
+});
+
+export interface Viewport {
+  width: number; // CSS px
+  height: number;
+}
+
+/** Visible world height (cm) at z = 0 for the fixed product camera. */
+export const worldHeight = (): number =>
+  2 * CAMERA.distance * Math.tan((CAMERA.fov * Math.PI) / 360);
+
+/** World units per CSS pixel at z = 0. */
+export const worldPerPx = (vp: Viewport): number => worldHeight() / vp.height;
+
+export const isMobile = (vp: Viewport): boolean => vp.width < MOBILE_MAX_WIDTH;
+
+const deg = (d: number): number => (d * Math.PI) / 180;
+
+/**
+ * Screen-space design sizes (CSS px). Scaled by stage height so short
+ * viewports keep the composition instead of clipping.
+ */
+function metrics(vp: Viewport) {
+  const mobile = isMobile(vp);
+  const wpp = worldPerPx(vp);
+  const ratio = CARD.height / CARD.width;
+  // Everything scales with the viewport height so a large screen gets a large
+  // pack and hand, not a small one floating in the middle. Width still caps
+  // narrow screens.
+  const handCardPx = mobile
+    ? Math.min(300, vp.width * 0.7 * ratio)
+    : Math.min(vp.height * 0.45, (vp.width / 5.2) * ratio);
+  const inspectCardPx = Math.min(
+    mobile ? vp.width * 0.9 * ratio : vp.width * 0.42 * ratio,
+    vp.height * (mobile ? 0.72 : 0.7),
+  );
+  const packPx = Math.min(vp.height * 0.62, mobile ? vp.width * 1.05 : vp.width * 0.5);
+  return { mobile, wpp, handCardPx, inspectCardPx, packPx };
+}
+
+/** Sealed pack: slightly above centre, turned a little like a product shot. */
+export function packPose(vp: Viewport): Pose {
+  const m = metrics(vp);
+  const s = (m.packPx * m.wpp) / PACK.height;
+  return pose({ y: 0.4, rx: deg(-6), ry: deg(-14), rz: deg(-4), s });
+}
+
+/**
+ * Cards while still inside the pack: a stack under the film, 72% of the
+ * pouch's height (the design's 63 × 88 card in a 70 × 100 pouch, with room
+ * for the crimp and the pinch), centred a little below the pouch's centre.
+ * The hand cards are 45% of the viewport against a pack of 62%, so the
+ * stack keeps its size when it leaves the wrapper.
+ */
+export function stackPose(i: number, packP: Pose): Pose {
+  const s = (packP.s * PACK.height * 0.72) / CARD.height;
+  return pose({
+    x: packP.x + i * 0.022 * packP.s,
+    y: packP.y - 0.45 * packP.s,
+    // Nudged toward the front and packed close: the back sheet is flatter
+    // (PACK.backInflation), and a looser stack pokes through it at the edges.
+    // In the pouch's own centimetres, so the stack stays under the film at
+    // every pack size (in world units it broke through on phones).
+    z: packP.z + packP.s * (0.034 + (i - 2) * CARD.thickness * 0.87),
+    rx: packP.rx,
+    ry: packP.ry,
+    rz: packP.rz,
+    s,
+  });
+}
+
+type Vec = [number, number, number];
+/** `v` turned by `rx`, then `ry`: three.js's XYZ Euler order, without the roll. */
+const turn = ([x, y, z]: Vec, rx: number, ry: number): Vec => {
+  const x1 = x * Math.cos(ry) + z * Math.sin(ry);
+  const z1 = -x * Math.sin(ry) + z * Math.cos(ry);
+  return [x1, y * Math.cos(rx) - z1 * Math.sin(rx), y * Math.sin(rx) + z1 * Math.cos(rx)];
+};
+/** The inverse of `turn`. */
+const unturn = ([x, y, z]: Vec, rx: number, ry: number): Vec => {
+  const y1 = y * Math.cos(rx) + z * Math.sin(rx);
+  const z1 = -y * Math.sin(rx) + z * Math.cos(rx);
+  return [x * Math.cos(ry) - z1 * Math.sin(ry), y1, x * Math.sin(ry) + z1 * Math.cos(ry)];
+};
+const mix = (a: number, b: number, t: number): number => a + (b - a) * t;
+
+/**
+ * A card on its way from the hand into the pack (a put-away). The hand
+ * squares to the pouch's tilt as one body, turning about the pack's centre:
+ * cards turned about their own centres side by side change which is in
+ * front where they overlap, at once. The cards slide home in that turning
+ * frame. `back` (world units) moves the whole hand straight away from the
+ * camera, so it can wait behind the pouch's face without leaving the
+ * pouch's outline on screen. `u` is the slide's progress, `r` the turn's.
+ */
+export function gatherPose(
+  from: Pose,
+  to: Pose,
+  packP: Pose,
+  u: number,
+  r: number,
+  back: number,
+): Pose {
+  const a = unturn([from.x - packP.x, from.y - packP.y, from.z - packP.z], from.rx, from.ry);
+  const b = unturn([to.x - packP.x, to.y - packP.y, to.z - packP.z], to.rx, to.ry);
+  const rx = mix(from.rx, to.rx, r);
+  const ry = mix(from.ry, to.ry, r);
+  const [x, y, z] = turn([mix(a[0], b[0], u), mix(a[1], b[1], u), mix(a[2], b[2], u)], rx, ry);
+  return pose({
+    x: packP.x + x,
+    y: packP.y + y,
+    z: packP.z + z - back,
+    rx,
+    ry,
+    rz: mix(from.rz, to.rz, r),
+    s: mix(from.s, to.s, u),
+  });
+}
+
+/** Cards in the hand. `focus` only matters on mobile. */
+export function handPose(vp: Viewport, i: number, focus: number): Pose {
+  const m = metrics(vp);
+  const s = (m.handCardPx * m.wpp) / CARD.height;
+  const d = i - (m.mobile ? focus : 2);
+  if (m.mobile) {
+    const gapPx = vp.width * 0.17;
+    return pose({
+      x: d * gapPx * m.wpp,
+      // Slightly above the middle between the status line and the controls.
+      y: 1.2,
+      z: -Math.abs(d) * 0.9,
+      rz: deg(d * -5),
+      s: d === 0 ? s : s * 0.86,
+    });
+  }
+  // Spec: at .55 scale, x = (i − 2) · 215, y = |i − 2| · 16, rotZ = (i − 2) · 7°,
+  // expressed here as fractions of the card's on-screen width.
+  const cardWidthPx = m.handCardPx / (CARD.height / CARD.width);
+  const gapPx = Math.min(cardWidthPx * 0.776, (vp.width - cardWidthPx - 40) / 4);
+  return pose({
+    x: d * gapPx * m.wpp,
+    // Slightly above the middle between the status line and the hint.
+    y: -Math.abs(d) * 0.058 * cardWidthPx * m.wpp + 1.0,
+    z: i * 0.03,
+    rz: deg(d * -7),
+    s,
+  });
+}
+
+/** The lifted, centred card in inspection. */
+export function inspectPose(vp: Viewport): Pose {
+  const m = metrics(vp);
+  const z = 2.5;
+  const depth = (CAMERA.distance - z) / CAMERA.distance;
+  // On short screens the printed reverse must finish above the controls.
+  // Keep the approved composition wherever it fits; constrain only the
+  // inspected card, leaving the pack, entrance and hand layouts unchanged.
+  // Clear of the status line, so the card never crowds it.
+  const top = 92;
+  const bottom = m.mobile ? 200 : 144;
+  const available = Math.max(80, vp.height - top - bottom);
+  const constrained = m.inspectCardPx / depth > available;
+  const height = constrained ? available * depth : m.inspectCardPx;
+  const s = (height * m.wpp) / CARD.height;
+  const y = constrained ? ((bottom - top) / 2) * m.wpp * depth : 0.55;
+  // Slightly above centre so the hint and the pills sit below the card.
+  return pose({ y, z, s });
+}
+
+/**
+ * The card flown toward the camera until its paper fills the viewport: the
+ * moment it stops being a card and becomes the page.
+ */
+export function zoomPose(vp: Viewport): Pose {
+  const base = inspectPose(vp);
+  return pose({ x: 0, y: 0.35 * base.s, z: CAMERA.distance - 9.5, s: base.s });
+}
+
+/** Half the inspection controls' row width (four pills), in CSS px. */
+const CONTROLS_HALF_PX = 180;
+
+/**
+ * Where the non-selected cards rest while one is inspected: small (.28 of
+ * print scale against .9 for the lifted card), two either side of the
+ * controls along the bottom edge with their top quarter peeking in, at 55%
+ * opacity; below the edge where the controls span the screen.
+ */
+export function recededPose(vp: Viewport, i: number, selected: number): Pose {
+  const m = metrics(vp);
+  const z = -4;
+  // Apparent sizes and positions are set at the z = 0 plane, then scaled to depth.
+  const depth = (CAMERA.distance - z) / CAMERA.distance;
+  const inspect = inspectPose(vp);
+  const inspectDepth = (CAMERA.distance - inspect.z) / CAMERA.distance;
+  const s = inspect.s * (0.28 / 0.9) * (depth / inspectDepth);
+  const apparentW = (CARD.width * s) / depth;
+  const apparentH = (CARD.height * s) / depth;
+  const n = SET_SIZE - 1;
+  const j = i < selected ? i : i - 1; // position among the others
+  const d = j - (n - 1) / 2;
+  const spacing = Math.min(apparentW * 1.2, ((vp.width - 32) * m.wpp) / n);
+  // The controls own the bottom centre: the others rest in two pairs either
+  // side of them. On a phone the row spans the screen, so they rest just
+  // below the edge instead.
+  const aside = !m.mobile && vp.width >= 900;
+  const clear = (CONTROLS_HALF_PX + 24) * m.wpp + apparentW / 2;
+  const x = aside ? Math.sign(d) * (clear + (Math.abs(d) - 0.5) * spacing) : d * spacing;
+  const peek = m.mobile || !aside ? -0.04 : 0.26; // fraction of the card above the bottom edge
+  return pose({
+    x: x * depth,
+    y: (-(vp.height / 2) * m.wpp - apparentH * (0.5 - peek)) * depth,
+    z,
+    rz: deg(d * -2.5),
+    s,
+  });
+}
+
+export interface Rect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}

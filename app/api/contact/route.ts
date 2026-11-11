@@ -2,7 +2,15 @@ import { Resend } from "resend";
 import { ContactEmail } from "@/emails/contact-email";
 import { NextResponse } from "next/server";
 
-const resend = new Resend(process.env.RESEND_API_KEY);
+/**
+ * The Resend client is created per request, never at module load: a missing
+ * key must produce a clear 503 from this route, not a crashed module and a
+ * generic 500 page for every request (including invalid ones).
+ */
+function mailer(): Resend | null {
+  const key = process.env.RESEND_API_KEY;
+  return key ? new Resend(key) : null;
+}
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const LIMITS = { name: 200, email: 320, message: 5000 } as const;
@@ -53,7 +61,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
     if (rateLimited(ip)) {
       return NextResponse.json(
-        { error: "Too many messages. Please try again later." },
+        { error: "Not sent. Too many messages; try again in 10 minutes." },
         { status: 429 },
       );
     }
@@ -64,7 +72,26 @@ export async function POST(request: Request): Promise<NextResponse> {
     const message = cleanField(body?.message, "message");
 
     if (!name || !email || !message) {
-      return NextResponse.json({ error: "All fields are required." }, { status: 400 });
+      // The form runs the same checks before it sends; this answers a request
+      // that skipped them, naming the one limit a visitor can actually hit.
+      const long = typeof body?.message === "string" && body.message.trim().length > LIMITS.message;
+      return NextResponse.json(
+        {
+          error: long
+            ? "Not sent. Messages can be up to 5,000 characters."
+            : "Not sent. Check the fields and try again.",
+        },
+        { status: 400 },
+      );
+    }
+
+    const resend = mailer();
+    if (!resend) {
+      console.error("Contact route: RESEND_API_KEY is not set.");
+      return NextResponse.json(
+        { error: "Not sent. Sending is off right now; email me instead." },
+        { status: 503 },
+      );
     }
 
     const { error } = await resend.emails.send({
@@ -82,12 +109,12 @@ export async function POST(request: Request): Promise<NextResponse> {
 
     if (error) {
       console.error("Resend API Error:", error);
-      return NextResponse.json({ error: "Failed to send the email." }, { status: 500 });
+      return NextResponse.json({ error: "Not sent. Try again, or email me." }, { status: 500 });
     }
 
     return NextResponse.json({ message: "Email sent successfully!" });
   } catch (error) {
     console.error("Internal Server Error:", error);
-    return NextResponse.json({ error: "Internal server error." }, { status: 500 });
+    return NextResponse.json({ error: "Not sent. Try again, or email me." }, { status: 500 });
   }
 }

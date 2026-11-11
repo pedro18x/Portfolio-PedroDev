@@ -1,10 +1,15 @@
 import type { Metadata } from "next";
 import { GeistSans } from "geist/font/sans";
+import { GeistMono } from "geist/font/mono";
 import "./globals.css";
 import { site } from "@/lib/content";
 import { cn } from "@/lib/utils";
 
 const title = `${site.name} | ${site.role}`;
+
+/** The share card. A new path (not /og-image.png) so cached link previews refresh. */
+const shareImage = "/og-pack.png";
+const shareAlt = `The name ${site.name} and the words ${site.role} beside a sealed card pack.`;
 
 /**
  * Metadados para SEO e compartilhamento em redes sociais.
@@ -21,15 +26,8 @@ export const metadata: Metadata = {
     title,
     description: site.description,
     url: site.url,
-    siteName: `${site.name} Portfolio`,
-    images: [
-      {
-        url: "/og-image.png",
-        width: 1200,
-        height: 630,
-        alt: `${site.name}, ${site.role}`,
-      },
-    ],
+    siteName: site.name,
+    images: [{ url: shareImage, width: 1200, height: 630, alt: shareAlt }],
     locale: "en_US",
     type: "website",
   },
@@ -37,7 +35,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title,
     description: site.description,
-    images: ["/og-image.png"],
+    images: [{ url: shareImage, alt: shareAlt }],
   },
 };
 
@@ -51,15 +49,23 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  // The inline script below marks <html> before hydration by design, so the
+  // attribute it adds is not a mismatch worth a warning.
   return (
-    <html lang="en" className={cn("font-sans", GeistSans.variable)}>
+    <html
+      lang="en"
+      className={cn("font-sans", GeistSans.variable, GeistMono.variable)}
+      suppressHydrationWarning
+    >
       <body className="text-base leading-[1.6]">
-        {/* Sem JS os reveals do motion nasceriam com opacity:0 inline e a
-            página ficaria em branco abaixo do rail; aqui eles falham
-            visíveis (o hook data-reveal já existe para o print) */}
-        <noscript>
-          <style>{`[data-reveal]{opacity:1!important;transform:none!important;filter:none!important}`}</style>
-        </noscript>
+        {/* Before the first paint: a direct card link or an already opened
+            session must not show the sealed pack's poster at all. */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html:
+              "try{if(/[?&]card=/.test(location.search)||sessionStorage.getItem('pack-opened')==='1')document.documentElement.dataset.packSkip='1'}catch(e){}",
+          }}
+        />
         {children}
       </body>
     </html>

@@ -1,36 +1,36 @@
 "use client";
 
-import {
-  FormEvent,
-  KeyboardEvent,
-  MouseEvent,
-  ReactNode,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
+import { FormEvent, KeyboardEvent, ReactNode, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
-import { useMorphingText } from "./use-morphing-text";
+import { useMorphedValue, useMorphingText } from "./use-morphing-text";
+import { playSound } from "@/lib/pack/sound";
 
 type FieldName = "name" | "email" | "message";
 type Phase = "idle" | "sending" | "sent";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+/** A message the contact route chose to show the visitor. */
+class ServerMessage extends Error {}
+
 const MESSAGES: Record<FieldName, string> = {
-  name: "Please enter your name.",
+  name: "Enter your name.",
   email: "Enter a valid email address.",
-  message: "Please write a short message.",
+  message: "Write a message.",
 };
+
+/** The route's own cap (app/api/contact/route.ts), checked here first so a long paste keeps its text. */
+const MESSAGE_MAX = 5000;
 
 function validate(field: FieldName, value: string): string | undefined {
   const v = value.trim();
   if (field === "email") return EMAIL_RE.test(v) ? undefined : MESSAGES.email;
+  if (field === "message" && v.length > MESSAGE_MAX) return "Keep it to 5,000 characters.";
   return v ? undefined : MESSAGES[field];
 }
 
@@ -68,7 +68,12 @@ interface ContactFieldProps {
  * linguagem do site: rótulo mono em caixa alta, hairline inferior e o
  * sublinhado de foco que cresce da esquerda (.focus-line).
  */
-function ContactField({ id, name, label, error, children }: ContactFieldProps) {
+function ContactField({ id, label, error, children }: ContactFieldProps) {
+  // The line blurs across a change of message and fades out when it clears.
+  // A new one is drawn from `error` until the hook takes it over, so it is on
+  // screen in the same render that marks the field invalid (aria-describedby).
+  const shown = useMorphedValue(error ?? "");
+  const line = shown.text || error;
   return (
     <Field
       className="field gap-1.5 data-[invalid=true]:text-foreground"
@@ -82,10 +87,19 @@ function ContactField({ id, name, label, error, children }: ContactFieldProps) {
         {label}
       </FieldLabel>
       {children}
+      {/* `block` over .morphable's inline-block, which would set the line in
+          the page's taller line box and grow this row as it appears. */}
       <div className="min-h-[1.1rem]">
-        {error && (
-          <FieldError id={`${id}-error`} className="text-[0.8125rem] leading-tight">
-            {error}
+        {line && (
+          <FieldError
+            id={`${id}-error`}
+            className={cn(
+              "pack-fade-in morphable block text-[0.8125rem] leading-tight",
+              shown.morphing && "morphing",
+              shown.leaving && "leaving",
+            )}
+          >
+            {line}
           </FieldError>
         )}
       </div>
@@ -96,7 +110,7 @@ function ContactField({ id, name, label, error, children }: ContactFieldProps) {
 /**
  * Formulário de contato: validação inline (após blur, depois em tempo real),
  * envio via /api/contact (Resend), botão que morfa para spinner e depois
- * desenha um check no sucesso — sem toasts.
+ * desenha um check no sucesso — sem toasts. One press sends.
  */
 export function ContactForm() {
   const [phase, setPhase] = useState<Phase>("idle");
@@ -104,66 +118,27 @@ export function ContactForm() {
   const [errors, setErrors] = useState<Partial<Record<FieldName, string>>>({});
   const [touched, setTouched] = useState<Partial<Record<FieldName, boolean>>>({});
   const { text: buttonText, morphing, morph } = useMorphingText("Send message");
-
-  // Segurar para enviar: a tinta inunda o botão durante a pressão (700ms);
-  // soltar cedo volta com a mola e ensina o gesto. Teclado (click detail 0)
-  // e movimento reduzido enviam com clique simples.
-  const formRef = useRef<HTMLFormElement>(null);
-  const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const holdDone = useRef(false);
-  const reducedRef = useRef(false);
-  const [holding, setHolding] = useState(false);
-  const [hint, setHint] = useState("");
-
+  const statusM = useMorphedValue(status);
+  // A press clears the last line, and the next one goes up only once the
+  // hook has dropped it, however slow the page is: a fast answer never brings
+  // the old line back. With nothing on screen it goes up at once.
+  const [nextStatus, setNextStatus] = useState<string | null>(null);
   useEffect(() => {
-    // a preferência pode mudar no meio da sessão: assinar, não amostrar
-    const mq = matchMedia("(prefers-reduced-motion: reduce)");
-    reducedRef.current = mq.matches;
-    const onChange = () => {
-      reducedRef.current = mq.matches;
-    };
-    mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
-  }, []);
+    if (nextStatus === null || statusM.text) return;
+    setStatus(nextStatus);
+    setNextStatus(null);
+  }, [nextStatus, statusM.text]);
 
-  function startHold() {
-    if (phase !== "idle" || reducedRef.current) return;
-    holdDone.current = false;
-    setHolding(true);
-    holdTimer.current = setTimeout(() => {
-      holdDone.current = true;
-      setHolding(false);
-      formRef.current?.requestSubmit();
-    }, 700);
-  }
+  const resetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const request = useRef<AbortController | null>(null);
 
-  function endHold() {
-    if (holdTimer.current) {
-      clearTimeout(holdTimer.current);
-      holdTimer.current = null;
-    }
-    setHolding((was) => {
-      if (was && !holdDone.current) setHint("Hold to send, or press again.");
-      return false;
-    });
-  }
-
-  // Cliques de ponteiro não submetem direto (o gesto é segurar), MAS uma
-  // segunda ativação em 2s passa: VoiceOver/Voice Control/Switch Control
-  // sintetizam toques curtos que jamais completariam os 700ms — sem esta
-  // porta o formulário seria impossível para essas tecnologias. Teclado
-  // (detail === 0) e movimento reduzido submetem normalmente.
-  const lastBlockedAt = useRef(0);
-  function guardClick(event: MouseEvent<HTMLButtonElement>) {
-    if (reducedRef.current || event.detail === 0) return;
-    const now = performance.now();
-    if (now - lastBlockedAt.current < 2000) {
-      lastBlockedAt.current = 0;
-      return; // segunda ativação: deixa o clique submeter
-    }
-    lastBlockedAt.current = now;
-    event.preventDefault();
-  }
+  useEffect(
+    () => () => {
+      if (resetTimer.current) clearTimeout(resetTimer.current);
+      request.current?.abort();
+    },
+    [],
+  );
 
   // "Recompensa cedo, cobra tarde": sair de um campo VAZIO não gera erro
   // (obrigatoriedade só é cobrada no envio); sair com conteúdo inválido
@@ -174,9 +149,11 @@ export function ContactForm() {
     setErrors((e) => ({ ...e, [field]: validate(field, value) }));
   }
 
+  // While typing, an error already shown keeps up with the value (it clears,
+  // or names the new problem); a new one waits for the field to be left or sent.
   function handleChange(field: FieldName, value: string) {
     if (!touched[field]) return;
-    setErrors((e) => ({ ...e, [field]: validate(field, value) }));
+    setErrors((e) => (e[field] ? { ...e, [field]: validate(field, value) } : e));
   }
 
   // Enter num campo de linha única avança para o próximo em vez de submeter
@@ -192,7 +169,12 @@ export function ContactForm() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (phase !== "idle") return;
+    if (phase !== "idle" || request.current) return;
+    // A new press clears the last line (the receipt or a failure); the next
+    // one waits for that clear to finish (see nextStatus).
+    setNextStatus(null);
+    setStatus("");
+    const showStatus = (line: string) => setNextStatus(line);
 
     const form = event.currentTarget;
     const data = new FormData(form);
@@ -217,40 +199,52 @@ export function ContactForm() {
     }
 
     setPhase("sending");
-    setStatus("");
-    setHint("");
     morph("Sending…");
+    playSound("send");
 
+    const controller = new AbortController();
+    request.current = controller;
     try {
       const response = await fetch("/api/contact", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(values),
+        signal: controller.signal,
       });
       if (!response.ok) {
-        throw new Error(`Request failed with status ${response.status}`);
+        const data = (await response.json().catch(() => null)) as { error?: unknown } | null;
+        throw new ServerMessage(typeof data?.error === "string" ? data.error : "");
       }
 
       setPhase("sent");
       morph("");
-      setStatus("Thanks, I'll get back to you soon.");
+      playSound("success");
+      showStatus("Sent. I'll reply by email.");
       form.reset();
       setTouched({});
       setErrors({});
-      setTimeout(() => {
+      // The button comes back; the receipt stays until the next press.
+      resetTimer.current = setTimeout(() => {
+        resetTimer.current = null;
         morph("Send message");
-        setStatus("");
         setPhase("idle");
       }, 2600);
-    } catch {
+    } catch (err) {
+      if (controller.signal.aborted) return;
       morph("Send message");
-      setStatus("Something went wrong. Please email me instead.");
+      // The route's own wording when it has one (not configured, rate limited);
+      // network failures get the generic line.
+      const own = err instanceof ServerMessage && err.message ? err.message : "";
+      playSound("error", { volume: 0.7 });
+      showStatus(own || "Not sent. Try again, or email me.");
       setPhase("idle");
+    } finally {
+      request.current = null;
     }
   }
 
   return (
-    <form ref={formRef} onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
+    <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
       <FieldGroup className="gap-3">
         {/* Nome e email lado a lado quando a COLUNA comporta (variante de
             contêiner): com o rail ao lado, viewport largo ≠ coluna larga */}
@@ -310,7 +304,7 @@ export function ContactForm() {
             aria-describedby={
               touched.message && errors.message ? "contact-message-error" : undefined
             }
-            className={cn(inputClasses, "min-h-[6.5rem] resize-y")}
+            className={cn(inputClasses, "min-h-[10rem] resize-y")}
             onBlur={(e) => handleBlur("message", e.currentTarget.value)}
             onChange={(e) => handleChange("message", e.currentTarget.value)}
           />
@@ -322,34 +316,40 @@ export function ContactForm() {
           type="submit"
           size="lg"
           disabled={phase !== "idle"}
-          data-holding={holding ? "true" : undefined}
-          onPointerDown={startHold}
-          onPointerUp={endHold}
-          onPointerCancel={endHold}
-          onPointerLeave={endHold}
-          onClick={guardClick}
-          className="relative min-w-[9rem] rounded-md text-[0.9375rem] transition-transform duration-[272ms] [transition-timing-function:var(--spring)] active:scale-[0.98] active:duration-100 active:ease-out disabled:opacity-100"
+          aria-describedby="contact-send-help"
+          className="relative min-h-11 min-w-[9rem] rounded-full text-[0.9375rem] transition-[scale,transform,background-color] duration-[272ms] [transition-timing-function:var(--spring)] active:scale-[0.98] active:duration-100 active:ease-out disabled:opacity-100"
         >
+          {/* The icons follow the label, so every swap happens under its blur. */}
           <span
             className={cn(
               "morphable inline-flex items-center justify-center gap-2",
               morphing && "morphing",
             )}
           >
-            {phase === "sending" && (
+            {buttonText === "Sending…" && (
               <Spinner data-icon="inline-start" className="[animation-duration:600ms]" />
             )}
-            {phase === "sent" ? <CheckDraw /> : buttonText}
+            {buttonText === "" ? <CheckDraw /> : buttonText}
           </span>
-          {/* A tinta que inunda durante a pressão (ver .holdfill) */}
-          {phase === "idle" && (
-            <span className="holdfill" aria-hidden="true">
-              Send message
+        </Button>
+        {/* One quiet line for the state of the send. It fades in as it
+            appears, blurs across a change and fades out when it clears. */}
+        <p
+          id="contact-send-help"
+          role="status"
+          className="min-h-[1.4em] text-sm text-muted-foreground"
+        >
+          {statusM.text && (
+            <span
+              className={cn(
+                "morphable pack-fade-in-place",
+                statusM.morphing && "morphing",
+                statusM.leaving && "leaving",
+              )}
+            >
+              {statusM.text}
             </span>
           )}
-        </Button>
-        <p role="status" className="min-h-[1.4em] text-sm text-muted-foreground">
-          {status || hint}
         </p>
       </div>
     </form>

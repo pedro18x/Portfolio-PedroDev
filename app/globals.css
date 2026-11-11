@@ -1,6 +1,5 @@
 @import "tailwindcss";
 @import "shadcn/tailwind.css";
-@import "tw-animate-css";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -132,6 +131,12 @@
     opacity: 0.55;
     transition-duration: 0ms;
   }
+  /* Buttons show the hand, like links and the cards on the canvas. A
+     disabled one keeps the arrow, which also says it is off. */
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
   @media (hover: hover) and (pointer: fine) {
     a:not(.plain) {
       transition:
@@ -236,10 +241,6 @@
      Estado escondido SÓ nos keyframes (fill both): se a animação nunca
      rodar (keyframe perdido, CSS corrompido em dev), o elemento fica
      visível em vez de preso em opacity 0 — falha-visível, nunca sumido. */
-  .reveal {
-    animation: rise 400ms var(--ease-strong) both;
-    animation-delay: calc(var(--i, 0) * 45ms);
-  }
 
   /* Crossfade mascarado por blur para trocas de texto (técnica emil-design-eng) */
   .morphable {
@@ -252,276 +253,18 @@
     opacity: 0.5;
     filter: blur(2px);
   }
-
-  /*
-   * Eco de peso (plano "ink under pressure"): rótulos ganham massa de tinta
-   * no hover via eixo variável da Geist — o verbo do site em escala de fio.
-   */
-  .wecho {
-    font-variation-settings: "wght" 500;
-    transition: font-variation-settings var(--spring-snappy) var(--spring);
-  }
-  .wecho-big {
-    font-variation-settings: "wght" 600;
-    transition: font-variation-settings var(--spring-gentle) var(--spring);
-  }
-  @media (hover: hover) and (pointer: fine) {
-    .wecho:hover {
-      font-variation-settings: "wght" 640;
-    }
-    .wecho-big:hover {
-      font-variation-settings: "wght" 780;
-    }
-  }
-
-  /* Odômetro tipográfico (rolling-digits.tsx) */
-  .odo-track {
-    display: inline-flex;
-    overflow: hidden;
-    height: 1em;
-    line-height: 1;
-  }
-  .odo-col {
-    display: inline-block;
-    transition-property: transform;
-    transition-timing-function: var(--spring);
-    will-change: transform;
-  }
-  .odo-col > span {
-    display: block;
-    height: 1em;
-  }
-
-  /*
-   * Segurar para enviar: a tinta inunda o botão enquanto o ponteiro está
-   * pressionado (clip-path); soltar cedo volta com a mola. Teclado e
-   * movimento reduzido enviam com clique simples (sem inundação).
-   */
-  .holdfill {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: var(--primary);
-    color: var(--primary-foreground);
-    border-radius: inherit;
-    clip-path: inset(0 100% 0 0);
-    transition: clip-path 250ms var(--spring);
-    pointer-events: none;
-  }
-  [data-holding="true"] .holdfill {
-    clip-path: inset(0 0 0 0);
-    transition: clip-path 700ms linear;
-  }
-
-  /* A seta ↗ dos links externos avança na direção do gesto ao passar o mouse */
-  .ext-arrow {
-    display: inline-block;
-    transition: transform var(--spring-snappy) var(--spring);
-  }
-  @media (hover: hover) and (pointer: fine) {
-    .work-row:hover .ext-arrow {
-      transform: translate(2px, -2px);
-    }
-  }
-
-  /*
-   * Barra de navegação flutuante (apple-design §12): material translúcido que
-   * surge quando o cabeçalho da página sai de vista. Entra e sai pelo mesmo
-   * caminho (§7) com a mola suave; transições CSS a mantêm interrompível.
-   * `visibility` é adiada na saída para que links ocultos não recebam Tab.
-   */
-  .fnav {
-    position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
-    z-index: 50;
-    /* Material mais denso (0.82): o conteúdo passa por baixo sem virar
-       "mancha" legível sob o wordmark em capturas estáticas */
-    background: rgba(255, 255, 255, 0.82);
-    -webkit-backdrop-filter: blur(20px) saturate(180%);
-    backdrop-filter: blur(20px) saturate(180%);
-    /* Fio inferior: sem ele a barra some no branco entre seções e o texto
-       que passa por baixo desmancha sem fronteira alguma */
-    border-bottom: 1px solid var(--border);
-    transform: translateY(-100%);
+  /* A line that clears fades all the way out before it goes. */
+  .morphable.morphing.leaving {
     opacity: 0;
-    visibility: hidden;
-    transition:
-      transform var(--spring-gentle) var(--spring),
-      opacity var(--spring-gentle) var(--spring),
-      visibility 0s linear var(--spring-gentle);
   }
-  .fnav[data-visible="true"] {
-    transform: translateY(0);
+  /* A line cleared during its entry fade fades out through the filter
+     instead: pack-fade-in holds opacity until it ends, and the status line's
+     pack-fade-in-place runs toward the line's own opacity, which would drop
+     it to 0 in one frame (a second press on Send). */
+  .pack-fade-in.morphable.morphing.leaving,
+  .pack-fade-in-place.morphable.morphing.leaving {
     opacity: 1;
-    visibility: visible;
-    transition:
-      transform var(--spring-gentle) var(--spring),
-      opacity var(--spring-gentle) var(--spring),
-      visibility 0s;
-  }
-  /* Vibrância: peso e tracking levemente maiores para legibilidade no material */
-  .fnav-inner {
-    font-weight: 500;
-    letter-spacing: 0.01em;
-  }
-
-  /*
-   * Proof Pull (proof-pull.tsx): a folha do site descola da "chapa" pela
-   * orelha no canto inferior direito. A página inteira (o <main>) vira a
-   * folha: recebe clip-path durante o arrasto e some quando a folha abre.
-   * Sem transform/contain na folha: a fnav é fixed dentro dela e um
-   * ancestral transformado a re-ancoraria no documento.
-   */
-  .proof-sheet {
-    transition: opacity 120ms linear;
-  }
-  .proof-sheet.is-peeling {
-    will-change: clip-path;
-  }
-  .proof-sheet.is-hidden {
-    opacity: 0;
-    pointer-events: none;
-  }
-  body.plate-view {
-    touch-action: none;
-  }
-  .proof-plate {
-    position: fixed;
-    /* --proof-sbc: compensação da barra de rolagem clássica durante o
-       travamento do scroll — chapa, aba e orelha encolhem junto da folha */
-    inset: 0 var(--proof-sbc, 0px) 0 0;
-    z-index: 0;
-    overflow: hidden;
-    visibility: hidden;
-    background: #0a0a0a;
-  }
-  .proof-plate[data-on="true"] {
-    visibility: visible;
-  }
-  .proof-sheen {
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    background: linear-gradient(
-      115deg,
-      transparent 40%,
-      rgba(255, 255, 255, 0.04) 50%,
-      transparent 60%
-    );
-  }
-  .proof-flap {
-    position: fixed;
-    inset: 0 var(--proof-sbc, 0px) 0 0;
-    z-index: 60;
-    pointer-events: none;
-    display: none;
-    transition: opacity 150ms linear;
-  }
-  .proof-flap[data-on="true"] {
-    display: block;
-  }
-  .proof-dogear {
-    position: fixed;
-    right: var(--proof-sbc, 0px);
-    bottom: 0;
-    z-index: 70;
-    width: 44px;
-    height: 44px;
-    padding: 0;
-    background: none;
-    border: 0;
-    cursor: grab;
-    touch-action: none;
-    -webkit-tap-highlight-color: transparent;
-  }
-  .proof-dogear:active {
-    cursor: grabbing;
-  }
-  .proof-dogear:focus-visible {
-    outline-offset: -2px;
-  }
-  body.plate-view .proof-dogear:focus-visible {
-    outline-color: #ffffff;
-  }
-  .proof-dogear svg {
-    position: absolute;
-    right: 0;
-    bottom: 0;
-    width: 24px;
-    height: 24px;
-    transform-origin: 100% 100%;
-    transition:
-      transform var(--spring-snappy) var(--spring),
-      filter var(--spring-snappy) var(--spring);
-    filter: drop-shadow(-1px -1px 2px rgba(0, 0, 0, 0.1));
-  }
-  /* Hover atrás do gate de ponteiro fino: no toque, o tap dispararia um
-     hover falso e deixaria o canto preso em 1.33 depois do gesto */
-  @media (hover: hover) and (pointer: fine) {
-    .proof-dogear:hover svg {
-      transform: scale(1.33);
-      filter: drop-shadow(-2px -2px 4px rgba(0, 0, 0, 0.18));
-    }
-  }
-  .proof-dogear:focus-visible svg {
-    transform: scale(1.33);
-    filter: drop-shadow(-2px -2px 4px rgba(0, 0, 0, 0.18));
-  }
-  .proof-dogear[data-peeling="true"] {
-    visibility: hidden;
-  }
-  .proof-dogear[data-open="true"] {
-    cursor: pointer;
-  }
-  .proof-tri-plate {
-    fill: #0a0a0a;
-  }
-  .proof-tri-flap {
-    fill: #ffffff;
-    stroke: var(--color-softline);
-    stroke-width: 1;
-  }
-  .proof-dogear[data-open="true"] .proof-tri-plate {
-    fill: #f0f0f0;
-  }
-  .proof-dogear[data-open="true"] .proof-tri-flap {
-    fill: #0a0a0a;
-    stroke: #3a3a3a;
-  }
-  .proof-settle svg {
-    animation: proof-settle 260ms var(--spring);
-  }
-}
-
-@keyframes proof-settle {
-  0% {
-    transform: scale(1.55);
-  }
-  45% {
-    transform: scale(0.88);
-  }
-  75% {
-    transform: scale(1.07);
-  }
-  100% {
-    transform: scale(1);
-  }
-}
-
-@keyframes rise {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-    filter: blur(2px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-    filter: blur(0);
+    filter: blur(2px) opacity(0);
   }
 }
 
@@ -564,7 +307,7 @@
 .check-draw path {
   stroke-dasharray: 1;
   stroke-dashoffset: 1;
-  animation: draw-check 450ms var(--spring) 80ms forwards;
+  animation: draw-check 450ms var(--spring) forwards;
 }
 @keyframes draw-check {
   to {
@@ -578,116 +321,460 @@
   }
 }
 
-@keyframes fade-only {
+/*
+ * The pack. The stage is a white studio sweep: paper white, a touch brighter
+ * behind the pack, falling off very gently toward the corners. The cards and
+ * the pouch carry the depth (shadows, reflections); the page stays clean.
+ */
+.pack-backdrop {
+  /* A seamless sweep: paper white with a broad, low lift behind the pack and
+     a falloff of a few percent toward the far corners. Wider than the
+     viewport, so nothing reads as a circle or a spotlight. */
+  background: radial-gradient(
+    140% 110% at 50% 40%,
+    #fbfcfa 0%,
+    #fafbf9 38%,
+    #f6f8f4 70%,
+    #f1f3ef 100%
+  );
+}
+
+/*
+ * The poster: the opening scene's first frame, rendered by the scene itself
+ * at the camera's vertical field. Height-matched and centred it is the live
+ * frame pixel for pixel on any viewport narrower than its render; the live
+ * scene takes over on the same pixels. Under reduced motion the still is the
+ * settled pack instead, laid out by the same rule as the 3D pack (62% of the
+ * viewport height, width-capped, centre 2.77vh above the middle).
+ */
+.pack-poster {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  /* Same duration and curve as the canvas wrapper's fade. Into the opening
+     shot the hand-over is a cut instead, and under reduced motion the stills
+     inside fade on their own (both below). */
+  transition: opacity 300ms var(--ease-strong);
+  --pack-px: min(62vh, 50vw);
+}
+@media (max-width: 599px) {
+  .pack-poster {
+    --pack-px: min(62vh, 105vw);
+  }
+}
+.pack-poster[data-shown="0"],
+html[data-pack-skip] .pack-poster {
+  opacity: 0;
+}
+/* Into the opening shot: a cut, not a fade (see cutToScene). */
+.pack-poster[data-cut="1"] {
+  transition: none;
+}
+.pack-poster-motion img {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  height: 100%;
+  width: auto;
+  max-width: none;
+  transform: translateX(-50%);
+  /* Its own layer from the first paint: the push-in (PREROLL_CSS, in the
+     poster's markup) runs on the compositor while the scene loads. */
+  will-change: transform;
+}
+.pack-poster-still {
+  position: absolute;
+  left: 50%;
+  top: calc(50% - 2.77vh);
+  width: calc(var(--pack-px) * 1.3);
+  height: calc(var(--pack-px) * 1.3);
+  max-width: none;
+  transform: translate(-50%, -50%);
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pack-poster-motion {
+    display: none;
+  }
+  .pack-poster-still {
+    display: block;
+  }
+  /* The live pack fades in over the still in two layers. Two stacked layers
+     fading at once let the studio show through the pack (a quarter of it at
+     the midpoint, a flash of light), so a copy of the pack stays whole until
+     the live frame is nearly opaque. Clipped to the pack's outline, the copy
+     drops the faint contact shadow, which the still underneath hands to the
+     live shadow at the live frame's pace, so the shadow never doubles. A
+     clip, not a mask: a mask image is fetched and decoded again, and could
+     hold back the still's first paint. The poster itself waits until the
+     stills are out (300 ms), then hides as in normal motion, so nothing of
+     it shows if reduced motion is turned off later. */
+  .pack-poster[data-shown="0"] {
+    transition: opacity 0s linear 300ms;
+  }
+  .pack-poster-still {
+    transition: opacity 300ms var(--ease-strong);
+  }
+  .pack-poster[data-shown="0"] .pack-poster-still {
+    opacity: 0;
+  }
+  .pack-poster-solid {
+    /* The pack's convex hull in /pack-rest.webp, from its alpha, 1 px out.
+       Trace it again if the still is rendered again. */
+    clip-path: polygon(
+      27.11% 12.84%,
+      27.63% 12.07%,
+      30.2% 11.94%,
+      78.28% 12.46%,
+      78.8% 13.36%,
+      78.42% 22.09%,
+      74.3% 89.6%,
+      73.65% 90.62%,
+      22.1% 86.64%,
+      21.71% 85.74%
+    );
+    transition: opacity 140ms cubic-bezier(0.77, 0, 0.175, 1) 80ms;
+  }
+  /* Into the opening shot it is still a cut. */
+  .pack-poster[data-cut="1"],
+  .pack-poster[data-cut="1"] .pack-poster-still {
+    transition: none;
+  }
+}
+
+/* Text actions that appear as the pack settles: a short fade with a strong
+   ease-out, played once. Reduced motion keeps the fade and drops the rise.
+   `backwards`, not `both`: a held end state would outrank the press feedback
+   (.press:active) for the life of the element. */
+.pack-fade-in {
+  animation: pack-fade-in 240ms var(--ease-strong) backwards;
+}
+@keyframes pack-fade-in {
   from {
     opacity: 0;
+    transform: translateY(3px);
   }
   to {
     opacity: 1;
+    transform: none;
   }
 }
-
-/* Impressão / PDF: conteúdo sempre visível — revelações neutralizadas
-   (os estilos inline do motion perdem para !important). Cromo interativo
-   fixo (orelha/aba/chapa) não pertence ao papel: elementos fixed repetem
-   em TODA página impressa. */
-@media print {
-  .fnav,
-  .proof-dogear,
-  .proof-flap,
-  .proof-plate {
-    display: none !important;
-  }
-  [data-reveal],
-  .reveal {
-    opacity: 1 !important;
-    transform: none !important;
-    filter: none !important;
-    animation: none !important;
-  }
-}
-
-/* Primitivas tw-animate (tooltip, hover-card, dialog, acordeão) sob
-   movimento reduzido: fades sobrevivem, deslocamento e zoom não. */
-@media (prefers-reduced-motion: reduce) {
-  [data-slot="tooltip-content"],
-  [data-slot="hover-card-content"] {
-    --tw-enter-translate-x: 0;
-    --tw-enter-translate-y: 0;
-    --tw-enter-scale: 1;
-    --tw-exit-translate-x: 0;
-    --tw-exit-translate-y: 0;
-    --tw-exit-scale: 1;
-  }
-  [data-slot="accordion-content"] > div {
-    transition-duration: 1ms;
-  }
-}
-
-/* Movimento reduzido: mantém feedback de opacidade/cor, remove deslocamentos */
-@media (prefers-reduced-motion: reduce) {
-  .wecho,
-  .wecho-big {
-    transition: none;
-  }
-  .proof-dogear svg,
-  .proof-settle svg {
-    transition: none;
-    animation: none;
-  }
-  .odo-col {
-    transition: none;
-  }
-  .reveal {
-    animation: fade-only 200ms ease both;
-    animation-delay: 0ms;
-  }
-  .focus-line {
-    transition: opacity 150ms ease;
-    transform: scaleX(1);
+/* No `to`: the fade ends at the element's own opacity (a disabled pill lands at 0.35). */
+@keyframes pack-fade-in-still {
+  from {
     opacity: 0;
   }
-  .field:focus-within .focus-line {
-    opacity: 1;
+}
+/* A control row that takes over from another in the same place: opacity
+   only, so a repeated control never moves (its box is final from its first
+   frame). The row it replaces fades out over it (the ghost layer in
+   pack-experience.tsx). */
+.pack-fade-in-place {
+  animation: pack-fade-in-still 240ms var(--ease-strong) backwards;
+}
+/* Reduced motion: both fades flat, on one curve and inside 0.2 s, so a row
+   and the hint above it fade together. After the rules above on purpose. */
+@media (prefers-reduced-motion: reduce) {
+  .pack-fade-in,
+  .pack-fade-in-place {
+    animation: pack-fade-in-still 200ms var(--ease-strong) backwards;
   }
-  .work-row:hover .ext-arrow {
-    transform: none;
-  }
-  .fnav,
-  .fnav[data-visible="true"] {
-    transform: none;
-    transition:
-      opacity 200ms ease,
-      visibility 0s linear 200ms;
-  }
-  .fnav[data-visible="true"] {
-    transition:
-      opacity 200ms ease,
-      visibility 0s;
+}
+/* The calendar's range comes up where the hint stood, once the hint has
+   faded out (100 ms). This outranks the shorthands above, reduced motion
+   included. */
+.pack-calendar-range.pack-fade-in-place {
+  animation-delay: 100ms;
+}
+/* Reduced motion: the same wait, a shorter fade, so the range lands by 0.2 s. */
+@media (prefers-reduced-motion: reduce) {
+  .pack-calendar-range.pack-fade-in-place {
+    animation-duration: 100ms;
   }
 }
 
-/* Transparência reduzida: material fica sólido, sem blur (apple-design §14) */
-@media (prefers-reduced-transparency: reduce) {
-  .fnav {
-    background: #ffffff;
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
+/* A day on the printed calendar: a small paper tooltip anchored to its cell. */
+.pack-tooltip {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 20;
+  pointer-events: none;
+  opacity: 1;
+  transition: opacity 120ms ease-out;
+}
+.pack-tooltip[data-shown="0"] {
+  opacity: 0;
+}
+/* The card grows in from the cell it points at (origin on the edge nearest
+   the cell); moving between cells swaps the content with no animation. */
+.pack-tooltip-card {
+  scale: 1;
+  transform-origin: 50% 100%;
+  transition: scale 120ms var(--ease-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 150px;
+  padding: 8px 11px 9px;
+  border-radius: 8px;
+  background: #fafbf9;
+  border: 1px solid #dfe3dd;
+  box-shadow:
+    0 1px 0 rgba(0, 0, 0, 0.05),
+    0 8px 20px -12px rgba(0, 0, 0, 0.28);
+  transform: translate(-50%, calc(-100% - 12px));
+  white-space: nowrap;
+}
+.pack-tooltip[data-place="below"] .pack-tooltip-card {
+  transform: translate(-50%, 12px);
+  transform-origin: 50% 0;
+}
+@starting-style {
+  .pack-tooltip-card {
+    scale: 0.97;
   }
-  .fnav::after {
-    display: none;
+}
+.pack-tooltip-date {
+  font-size: 13px;
+  line-height: 1.3;
+  color: #272a29;
+}
+.pack-tooltip-count {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #6a6e69;
+}
+
+/* Text actions: underlined, quiet until hovered. Anything you press reads in
+   the sans at 13 px; the mono is kept for labels and numbers. */
+.pack-action-type {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+/* Focus moved by a pointer pick stays quiet until a key is pressed. */
+[data-quiet-focus]:focus-visible {
+  outline: none;
+}
+.pack-text-action {
+  text-decoration: underline;
+  text-underline-offset: 5px;
+  text-decoration-thickness: 1px;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+  transition:
+    text-decoration-color 150ms ease,
+    color 150ms ease,
+    opacity 150ms ease;
+}
+/* The press (.press:active) lands at once; only the release eases. */
+.pack-text-action:active {
+  transition-duration: 0ms;
+}
+.pack-text-action-quiet {
+  text-decoration-color: color-mix(in srgb, currentColor 30%, transparent);
+}
+.pack-text-action:disabled {
+  opacity: 0.45;
+}
+@media (hover: hover) and (pointer: fine) {
+  .pack-text-action:hover:not(:disabled) {
+    text-decoration-color: currentColor;
+  }
+  .pack-stage .pack-text-action-quiet:hover:not(:disabled) {
+    color: #272a29;
   }
 }
 
-/* Mais contraste: fundo sólido com borda definida (apple-design §14) */
-@media (prefers-contrast: more) {
-  .fnav {
+/* Controls: text on 44 px paper pills with a hairline, outside the card. */
+.pack-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 16px;
+  border-radius: 999px;
+  background: #f7f8f3;
+  border: 1px solid #dfe3dd;
+  color: #272a29;
+  font-size: 13px;
+  line-height: 1;
+  font-weight: 400;
+  white-space: nowrap;
+  box-shadow:
+    0 1px 0 rgba(0, 0, 0, 0.05),
+    0 8px 20px -12px rgba(0, 0, 0, 0.28);
+  transition:
+    transform 160ms cubic-bezier(0.23, 1, 0.32, 1),
+    background-color 150ms ease,
+    opacity 150ms ease;
+}
+.pack-pill-primary {
+  font-weight: 500;
+}
+/* A pill label that changes in place (Turn card, Turn back): both words
+   share one cell, so the pill never resizes, and they cross-fade through the
+   same blur as the other text changes. */
+.pack-swap {
+  display: inline-grid;
+}
+.pack-swap > span {
+  grid-area: 1 / 1;
+  transition:
+    opacity 100ms ease,
+    filter 100ms ease;
+}
+.pack-swap > span[data-shown="0"] {
+  opacity: 0;
+  filter: blur(2px);
+}
+.pack-pill:disabled {
+  opacity: 0.35;
+}
+.pack-pill:active:not(:disabled) {
+  transform: scale(0.97);
+}
+@media (hover: hover) and (pointer: fine) {
+  .pack-pill:hover:not(:disabled) {
     background: #ffffff;
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-    border-bottom: 1px solid #111111;
   }
-  .fnav::after {
-    display: none;
+}
+
+/* The sound toggle: a speaker whose waves give way to a stroke across it.
+   The two cross-fade with a little scale from the speaker's side, so the
+   change reads as one icon changing, not two swapping. */
+.pack-sound {
+  transition:
+    color 150ms ease,
+    opacity 150ms ease;
+}
+/* The press (.press:active) lands at once; only the release eases. */
+.pack-sound:active {
+  transition-duration: 0ms;
+}
+.pack-sound .pack-sound-waves,
+.pack-sound .pack-sound-off {
+  transform-box: fill-box;
+  transform-origin: 0% 50%;
+  transition:
+    opacity 160ms var(--ease-strong),
+    transform 220ms var(--ease-strong);
+}
+.pack-sound[data-on="0"] .pack-sound-waves,
+.pack-sound[data-on="1"] .pack-sound-off {
+  opacity: 0;
+  transform: scale(0.7);
+}
+@media (hover: hover) and (pointer: fine) {
+  .pack-sound:hover {
+    color: #272a29;
   }
+}
+
+/* The list page fades in over the scene, which stays drawn under it, and
+   fades back out over the finished frame. */
+.pack-list {
+  animation: pack-fade-in-still 200ms var(--ease-strong) backwards;
+}
+/* Leaving, it is out of the flow (the stage under it is back to its own
+   height at once) and held where the visitor left it (pack-experience.tsx). */
+.pack-list.pack-list-leaving {
+  position: fixed;
+  inset: 0 0 auto;
+  animation: none;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 180ms var(--ease-strong);
+}
+/* The list's return control stays put; the paper fades under it as the text scrolls. */
+.pack-list-bar::after,
+.pack-page-bar::after {
+  content: "";
+  position: absolute;
+  inset: 100% 0 auto 0;
+  height: 14px;
+  background: linear-gradient(#f7f8f3, rgba(247, 248, 243, 0));
+  pointer-events: none;
+}
+
+/* The repeated controls never move when a face, action or calendar changes.
+   Context grows upward into the clearance already reserved by inspectPose. */
+.pack-inspect-controls {
+  position: relative;
+  display: grid;
+  grid-template-columns: 44px 104px 88px 44px;
+  gap: 8px;
+}
+.pack-inspect-controls > .pack-pill {
+  padding-inline: 0;
+}
+.pack-inspect-context {
+  position: absolute;
+  bottom: calc(100% + 12px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+}
+.pack-hand-controls > .pack-pill-primary {
+  width: min(200px, calc(100vw - 144px));
+}
+@media (max-width: 599px) {
+  .pack-inspect-context {
+    flex-direction: column-reverse;
+    gap: 8px;
+    bottom: calc(100% + 8px);
+  }
+  .pack-calendar-range {
+    gap: 6px;
+  }
+  .pack-calendar-range .pack-pill {
+    padding-inline: 12px;
+  }
+}
+@media (max-width: 359px) {
+  .pack-inspect-controls {
+    grid-template-columns: 44px 92px 80px 44px;
+    gap: 6px;
+  }
+  /* The hand's pills span the same 278 px as the grid above (44 + 6 + 178 +
+     6 + 44), so the arrows that carry over between them stand still. Below
+     318 px the pill narrows, keeping the row 20 px from each edge as before. */
+  .pack-hand-controls {
+    gap: 6px;
+  }
+  .pack-hand-controls > .pack-pill-primary {
+    width: min(178px, calc(100vw - 140px));
+  }
+  .pack-calendar-range > span {
+    max-width: 120px;
+    line-height: 1.4;
+  }
+}
+
+/* The contact form on the paper page: fields need an edge on paper. */
+.pack-page .field-input {
+  background: #ffffff;
+  border-color: #dfe3dd;
+}
+.pack-page .field-input:focus,
+.pack-page .field-input:focus-visible {
+  border-color: #9aa396;
+  box-shadow: 0 0 0 3px rgba(39, 42, 41, 0.06);
+}
+/* An invalid field keeps its red edge on paper: these outrank the rules above. */
+.pack-page .field-input[aria-invalid="true"] {
+  border-color: color-mix(in srgb, var(--destructive) 55%, transparent);
+}
+.pack-page .field-input[aria-invalid="true"]:focus {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--destructive) 8%, transparent);
 }
