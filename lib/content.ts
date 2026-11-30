@@ -95,7 +95,7 @@ export const projects: ProjectItem[] = [
   {
     name: "Contradictions in court rulings",
     url: THESIS_URL,
-    description: "My thesis, written with two classmates. The code and the results are there.",
+    description: "My thesis. The code and the results are there.",
     tags: ["Thesis", "Python", "NLP"],
   },
   {
