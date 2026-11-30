@@ -52,7 +52,6 @@ export const MIX = {
   seal: hit("snap", -32),
   pick: hit("select", -34),
   sent: hit("success", -34),
-  match: hit("select", -35),
   error: hit("error", -35),
   expand: hit("expand", -35),
   turn: hit("swipe", -36),
@@ -71,17 +70,16 @@ export const MIX = {
   toggleOff: hit("toggle-off", -37),
   rise: hit("swipe", -37),
   close: hit("close", -38),
-  tile: hit("swipe", -38),
   browse: hit("select", -38),
-  win: hit("select", -38),
   grip: hit("drag-start", -38),
   release: hit("release", -38),
   /** The empty wrapper falling away, under the rise. */
   fall: hit("swipe", -39, 0.84),
   fan: hit("select", -39),
+  /** The kite's loop. */
+  loop: hit("swipe", -39, 1.12),
   pageSwap: hit("expand", -39),
   leave: hit("swipe", -41, 0.9),
-  miss: hit("swipe", -42, 0.88),
   range: hit("swipe", -42),
   tick: hit("typing", -43),
 } satisfies Record<string, Hit>;

@@ -14,7 +14,6 @@ import {
 } from "../cards";
 import { CARD, PACK } from "./tunables";
 import { drawMark } from "./mark";
-import { PAIR_KINDS } from "./pairs";
 import {
   CALENDAR_INK,
   monthLabels,
@@ -654,10 +653,10 @@ export function drawBackScene(
 
 /**
  * Card reverse: the mark and the number, a heading, a few plain sentences or
- * rows (the On GitHub card adds its calendar, Interests leaves its lower part
- * to the game), and a scene below (drawBackScene). No frames or rules: they
- * carried nothing (2026-11-30). `blank` keeps only the paper: the clean sheet
- * that flies into the camera when a card unfolds into a page.
+ * rows (the On GitHub card adds its calendar), and a scene below
+ * (drawBackScene). No frames or rules: they carried nothing (2026-11-30).
+ * `blank` keeps only the paper: the clean sheet that flies into the camera
+ * when a card unfolds into a page.
  */
 export function drawCardBack(
   card: Card,
@@ -899,92 +898,6 @@ function drawCalendar(
     upper: true,
   });
   return y + 30;
-}
-
-/* ------------------------------------------------------------- the pairs game */
-
-/** One cell of the tiles' atlas, in px: a card's proportions. */
-export const PAIR_CELL = { w: 252, h: 352, cols: 4, rows: 2 };
-/** The tiles' shared back follows the pictures in the atlas. */
-export const PAIR_BACK = PAIR_KINDS;
-/** Each picture's crop, as fractions of its source: the part that reads at 60 px. */
-const PAIR_CROPS = [
-  { x: 0.2, y: 0.2, w: 0.6 },
-  { x: 0.38, y: 0.08, w: 0.6 },
-  { x: 0.02, y: 0.24, w: 0.56 },
-  { x: 0.42, y: 0.16, w: 0.56 },
-  { x: 0.4, y: 0.17, w: 0.56 },
-  { x: 0.1, y: 0.14, w: 0.8 },
-];
-/** The mark on a tile's back: its size, px of the cell, and its quiet grey. */
-const TILE_MARK = { size: 112, color: "#7f857f" };
-
-/** Draws into one cell of the atlas, clipped to it. */
-function inCell(ctx: CanvasRenderingContext2D, k: number, draw: () => void): void {
-  const { w, h, cols } = PAIR_CELL;
-  ctx.save();
-  ctx.translate((k % cols) * w, Math.floor(k / cols) * h);
-  ctx.beginPath();
-  ctx.rect(0, 0, w, h);
-  ctx.clip();
-  draw();
-  ctx.restore();
-}
-
-/**
- * The tiles' pictures, the five cards' art and the pack's front, each to the
- * card's edge; then the shared back, plain white with a small grey mark. A
- * hairline closes every one of them.
- */
-export function drawPairsAtlas(
-  sources: readonly (HTMLImageElement | HTMLCanvasElement | null)[],
-  fonts: Fonts,
-): HTMLCanvasElement {
-  const { w, h, cols, rows } = PAIR_CELL;
-  const [c, ctx] = canvas(w * cols, h * rows);
-  const hairline = (alpha: number) => {
-    ctx.strokeStyle = `rgba(39,42,41,${alpha})`;
-    ctx.lineWidth = 3;
-    rrect(ctx, 1.5, 1.5, w - 3, h - 3, 18);
-    ctx.stroke();
-  };
-  sources.forEach((img, kind) =>
-    inCell(ctx, kind, () => {
-      ctx.fillStyle = "#c9cdc6";
-      ctx.fillRect(0, 0, w, h);
-      if (img) {
-        const crop = PAIR_CROPS[kind];
-        const iw = img instanceof HTMLImageElement ? img.naturalWidth : img.width;
-        const ih = img instanceof HTMLImageElement ? img.naturalHeight : img.height;
-        const sw = iw * crop.w;
-        const sh = (sw * h) / w;
-        ctx.drawImage(img, iw * crop.x, Math.min(ih * crop.y, ih - sh), sw, sh, 0, 0, w, h);
-      }
-      hairline(0.28);
-    }),
-  );
-  inCell(ctx, PAIR_BACK, () => {
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, w, h);
-    const { size, color } = TILE_MARK;
-    drawMark(ctx, (w - size) / 2, h / 2 - size * 0.46, size, fonts.sans, color, "#ffffff");
-    hairline(0.28);
-  });
-  return c;
-}
-
-/** The soft shadow under a tile, white on black (an alpha map reads the colour): its material gives it the ink. */
-export function drawTileShadow(): HTMLCanvasElement {
-  const [c, ctx] = canvas(192, 256);
-  ctx.fillStyle = "#000000";
-  ctx.fillRect(0, 0, 192, 256);
-  ctx.shadowColor = "#ffffff";
-  ctx.shadowBlur = 30;
-  ctx.shadowOffsetX = 400;
-  ctx.fillStyle = "#ffffff";
-  rrect(ctx, 36 - 400, 36, 120, 184, 14);
-  ctx.fill();
-  return c;
 }
 
 /** Seeded pixel field for the pouch (design: seed 7, LCG, 28 px grid, 20 × 25 cells). */

@@ -6,7 +6,7 @@
 import * as THREE from "three";
 import { CARD } from "./tunables";
 
-export function roundedRectShape(w: number, h: number, r: number): THREE.Shape {
+function roundedRectShape(w: number, h: number, r: number): THREE.Shape {
   const s = new THREE.Shape();
   const x = -w / 2;
   const y = -h / 2;
@@ -39,13 +39,10 @@ export function cardFaceGeometry(): THREE.ShapeGeometry {
   return geo;
 }
 
-/** The edge of a card this size: see edgeGeometry. */
-export const cardEdgeGeometry = (): THREE.BufferGeometry =>
-  edgeGeometry(CARD.width, CARD.height, CARD.cornerRadius, CARD.thickness);
-
 /** Thin edge ring between z = -t/2 and z = +t/2, normals pointing outward. */
-export function edgeGeometry(w: number, h: number, r: number, t: number): THREE.BufferGeometry {
-  const points = roundedRectShape(w, h, r).getPoints(16);
+export function cardEdgeGeometry(): THREE.BufferGeometry {
+  const points = roundedRectShape(CARD.width, CARD.height, CARD.cornerRadius).getPoints(16);
+  const t = CARD.thickness;
   const positions: number[] = [];
   const normals: number[] = [];
   const uvs: number[] = [];

@@ -209,9 +209,8 @@ export const reverseText = (card: Card): string[] => [
   ...(card.reverseRows ?? []).map((r) => `${r.title}, ${r.note}.${r.text ? ` ${r.text}` : ""}`),
 ];
 
-/** The one-ink scene printed on a card's lower reverse; Interests has its game there. */
-export const reverseScene = (card: Card): string | null =>
-  card.id === "interests" ? null : `/backs/${card.id}`;
+/** The one-ink scene printed on a card's lower reverse. */
+export const reverseScene = (card: Card): string => `/backs/${card.id}`;
 
 /** "01 / 05" */
 export const collectorString = (card: Card): string =>

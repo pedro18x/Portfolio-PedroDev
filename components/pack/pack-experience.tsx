@@ -22,18 +22,6 @@ import {
   type GithubSnapshot,
 } from "@/lib/pack/github-card";
 import type { CalendarCell } from "./scene";
-import {
-  closeAll,
-  closeTiles,
-  dealPairs,
-  faceUp,
-  PAIR_COLS,
-  PAIR_KINDS,
-  pairsDone,
-  pairsLine,
-  turnTile,
-  type Pairs,
-} from "@/lib/pack/pairs";
 import { createRig } from "@/lib/pack/rig";
 import { HOME_ROUTE, isDetailRoute, pageTitle, type DetailRoute } from "@/lib/pack/routes";
 import {
@@ -60,8 +48,6 @@ import { SoundLab } from "@/components/pack/sound-lab";
 import {
   hitForTransition,
   playHit,
-  playDeal,
-  playWin,
   setSoundEnabled,
   SOUND,
   soundEnabled,
@@ -79,14 +65,6 @@ import { SceneBoundary } from "./scene-boundary";
  * browser; everything a search engine or a no-WebGL visitor needs is real
  * HTML here.
  */
-/** The pairs' pictures by name, in the deck's order (lib/pack/pairs.ts). */
-const PAIR_NAMES = ["About", "Education", "Interests", "On GitHub", "Work", "the pack"];
-/** How long two tiles that differ stay up, and how long every tile takes to close before a new deal. */
-const PAIR_LOOK_MS = 900;
-/** When a turning tile's picture can be read: its turn slows into the landing. */
-const PAIR_LANDS_MS = 260;
-const PAIR_LANDS_KEYED_MS = 150;
-const PAIR_CLOSE_MS = 420;
 
 type SceneComponent = typeof import("./scene").Scene;
 let sceneModule: Promise<SceneComponent> | null = null;
@@ -373,71 +351,8 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
     setCalendar(null);
     setCalendarRange(range);
   };
-  /** Find the pairs, on the Interests reverse; dealt on the client, kept while the visit lasts. */
-  const [pairs, setPairs] = useState<Pairs | null>(null);
-  const pairsNow = useRef<Pairs | null>(null);
-  const [tileFocus, setTileFocus] = useState<number | null>(null);
-  const [tileKeyed, setTileKeyed] = useState(false);
-  const pairsTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const shuffling = useRef(false);
-  const [deals, setDeals] = useState(0);
-  const showPairs = useCallback((next: Pairs) => {
-    pairsNow.current = next;
-    setPairs(next);
-  }, []);
-  useEffect(() => {
-    showPairs(dealPairs());
-    return () => clearTimeout(pairsTimer.current);
-  }, [showPairs]);
-  /** A tile turns with the cards' own cue; a pair that matches lands on the hand's. */
-  const pressTile = useCallback(
-    (tile: number, keyed: boolean) => {
-      const was = pairsNow.current;
-      if (!was || shuffling.current) return;
-      const next = turnTile(was, tile);
-      if (next === was) return;
-      clearTimeout(pairsTimer.current);
-      setTileKeyed(keyed);
-      showPairs(next);
-      playHit(MIX.tile);
-      // What the turn found is heard once it can be seen: as the tile lands.
-      const lands = reducedMotion ? 0 : keyed ? PAIR_LANDS_KEYED_MS : PAIR_LANDS_MS;
-      if (next.won.some((w, i) => w && !was.won[i])) {
-        setTimeout(() => playHit(MIX.match), lands);
-        if (pairsDone(next)) setTimeout(() => playWin(PAIR_KINDS), lands + 240);
-      }
-      // Two that differ are left up long enough to be looked at.
-      if (next.open.length === 2)
-        pairsTimer.current = setTimeout(() => {
-          if (!pairsNow.current) return;
-          playHit(MIX.miss);
-          showPairs(closeTiles(pairsNow.current));
-        }, PAIR_LOOK_MS);
-    },
-    [showPairs, reducedMotion],
-  );
-  const onTile = useCallback((tile: number) => pressTile(tile, false), [pressTile]);
-  /** Every tile goes face down, then the new deal lies where the old one did. */
-  const shufflePairs = () => {
-    if (!pairsNow.current || shuffling.current) return;
-    clearTimeout(pairsTimer.current);
-    shuffling.current = true;
-    showPairs(closeAll(pairsNow.current));
-    setDeals((n) => n + 1);
-    playHit(MIX.leave);
-    pairsTimer.current = setTimeout(
-      () => {
-        shuffling.current = false;
-        showPairs(dealPairs());
-        playDeal();
-      },
-      reducedMotion ? 0 : PAIR_CLOSE_MS,
-    );
-  };
-  const game = useMemo(
-    () => (pairs ? { pairs, focus: tileFocus, keyed: tileKeyed, deals } : null),
-    [pairs, tileFocus, tileKeyed, deals],
-  );
+  /** The kite on the Interests reverse goes into a loop. */
+  const onLoop = useCallback(() => playHit(MIX.loop), []);
   const onCalendar = useCallback((cell: CalendarCell | null, source: "pointer" | "keyboard") => {
     setCalendar((cur) => {
       // A pointer leaving never dismisses a day chosen from the keyboard.
@@ -1200,29 +1115,6 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
     state.side === "back" &&
     cards[state.index].id === "github" &&
     !!github;
-  const gameShown =
-    state.phase === "inspecting" &&
-    state.side === "back" &&
-    cards[state.index].id === "interests" &&
-    !!pairs;
-  const tileGrid = useRef<HTMLDivElement>(null);
-  const onTileKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (e.ctrlKey || e.altKey || e.metaKey || tileFocus === null) return;
-    const col = tileFocus % PAIR_COLS;
-    const step: Record<string, number> = {
-      ArrowRight: col < PAIR_COLS - 1 ? 1 : 0,
-      ArrowLeft: col > 0 ? -1 : 0,
-      ArrowDown: PAIR_COLS,
-      ArrowUp: -PAIR_COLS,
-    };
-    if (!(e.key in step)) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const next = tileFocus + step[e.key];
-    tileGrid.current
-      ?.querySelector<HTMLButtonElement>(`[data-tile="${next}"]`)
-      ?.focus({ preventScroll: true });
-  };
   const span = github ? rangeWeeks(github, calendarRange) : { offset: 0, count: 0 };
   const cols = span.count;
   // The grid's day names (7 × 26) change only with the snapshot and the half
@@ -1777,8 +1669,7 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
                 calendar={calendar}
                 calendarRange={calendarRange}
                 onCalendar={onCalendar}
-                game={game}
-                onTile={onTile}
+                onLoop={onLoop}
                 tooltipRef={tooltip}
                 onHover={onHover}
                 willArrive={arrivePlan}
@@ -2082,19 +1973,6 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
                   </button>
                 </div>
               )}
-              {gameShown && pairs && (
-                <div
-                  data-row="range"
-                  className="pack-calendar-range pack-fade-in-place pointer-events-auto flex items-center gap-3 text-[13px] text-[#6a6e69]"
-                >
-                  <span role="status" className="[font-variant-numeric:tabular-nums]">
-                    {pairsLine(pairs)}
-                  </span>
-                  <button type="button" className="pack-pill" onClick={shufflePairs}>
-                    {pairsDone(pairs) ? "Play again" : "Shuffle"}
-                  </button>
-                </div>
-              )}
             </div>
             <button type="button" className="pack-pill pack-fade-in-place" onClick={putBack}>
               Put back
@@ -2112,33 +1990,6 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
             >
               →
             </button>
-          </div>
-        )}
-
-        {/* The pairs game for keyboards and screen readers: one tab stop, arrows
-            move, Enter turns the tile, which is marked on the card. */}
-        {gameShown && pairs && (
-          <div
-            ref={tileGrid}
-            role="group"
-            aria-label="Find the pairs. Twelve cards, face down. Arrow keys move, Enter turns one over."
-            className="sr-only pointer-events-auto"
-            onKeyDown={onTileKey}
-            onBlur={(e) => {
-              if (!e.currentTarget.contains(e.relatedTarget)) setTileFocus(null);
-            }}
-          >
-            {pairs.deck.map((kind, i) => (
-              <button
-                type="button"
-                key={i}
-                data-tile={i}
-                tabIndex={(tileFocus ?? 0) === i ? 0 : -1}
-                aria-label={`Card ${i + 1}, ${faceUp(pairs, i) ? PAIR_NAMES[kind] : "face down"}${pairs.won[i] ? ", found" : ""}`}
-                onFocus={() => setTileFocus(i)}
-                onClick={() => pressTile(i, true)}
-              />
-            ))}
           </div>
         )}
 
