@@ -28,6 +28,7 @@ import {
   dealPairs,
   faceUp,
   PAIR_COLS,
+  PAIR_KINDS,
   pairsDone,
   pairsLine,
   turnTile,
@@ -57,14 +58,16 @@ import type { EntranceBeat } from "@/lib/pack/entrance";
 import { EntranceScrubber } from "@/components/pack/entrance-scrubber";
 import { SoundLab } from "@/components/pack/sound-lab";
 import {
-  cueForTransition,
-  playSound,
+  hitForTransition,
+  playHit,
+  playWin,
   setSoundEnabled,
   SOUND,
   soundEnabled,
   unlockSound,
   warmAudio,
 } from "@/lib/pack/sound";
+import { BACK_RATE, MIX } from "@/lib/pack/sound-levels";
 import { PEMark } from "./pe-mark";
 import { SceneBoundary } from "./scene-boundary";
 
@@ -79,6 +82,9 @@ import { SceneBoundary } from "./scene-boundary";
 const PAIR_NAMES = ["About", "Education", "Interests", "On GitHub", "Work", "the pack"];
 /** How long two tiles that differ stay up, and how long every tile takes to close before a new deal. */
 const PAIR_LOOK_MS = 900;
+/** When a turning tile's picture can be read: its turn slows into the landing. */
+const PAIR_LANDS_MS = 260;
+const PAIR_LANDS_KEYED_MS = 150;
 const PAIR_CLOSE_MS = 340;
 
 type SceneComponent = typeof import("./scene").Scene;
@@ -358,7 +364,11 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
   const [calendar, setCalendar] = useState<CalendarCell | null>(null);
   /** Which half year the calendar prints: 0 the latest, 1 the one before. */
   const [calendarRange, setCalendarRange] = useState<0 | 1>(0);
+  /** The print turning to the other half year: earlier a shade lower. */
+  const rangeSound = (range: 0 | 1) =>
+    playHit(range === 1 ? { ...MIX.range, rate: BACK_RATE } : MIX.range);
   const showRange = (range: 0 | 1) => {
+    rangeSound(range);
     setCalendar(null);
     setCalendarRange(range);
   };
@@ -387,15 +397,22 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
       clearTimeout(pairsTimer.current);
       setTileKeyed(keyed);
       showPairs(next);
-      const matched = next.won.some((w, i) => w && !was.won[i]);
-      playSound(matched ? "select" : "swipe", { volume: SOUND.quiet });
+      playHit(MIX.tile);
+      // What the turn found is heard once it can be seen: as the tile lands.
+      const lands = reducedMotion ? 0 : keyed ? PAIR_LANDS_KEYED_MS : PAIR_LANDS_MS;
+      if (next.won.some((w, i) => w && !was.won[i])) {
+        setTimeout(() => playHit(MIX.match), lands);
+        if (pairsDone(next)) setTimeout(() => playWin(PAIR_KINDS), lands + 240);
+      }
       // Two that differ are left up long enough to be looked at.
       if (next.open.length === 2)
         pairsTimer.current = setTimeout(() => {
-          if (pairsNow.current) showPairs(closeTiles(pairsNow.current));
+          if (!pairsNow.current) return;
+          playHit(MIX.miss);
+          showPairs(closeTiles(pairsNow.current));
         }, PAIR_LOOK_MS);
     },
-    [showPairs],
+    [showPairs, reducedMotion],
   );
   const onTile = useCallback((tile: number) => pressTile(tile, false), [pressTile]);
   /** Every tile goes face down, then the new deal lies where the old one did. */
@@ -404,7 +421,7 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
     clearTimeout(pairsTimer.current);
     shuffling.current = true;
     showPairs(closeAll(pairsNow.current));
-    playSound("swipe", { volume: SOUND.quiet });
+    playHit(MIX.tile);
     pairsTimer.current = setTimeout(
       () => {
         shuffling.current = false;
@@ -746,7 +763,7 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
     setListLeaving(false);
     setListOpen(true);
     listTracking.current = true;
-    playSound("open", { volume: SOUND.quiet });
+    playHit(MIX.open);
   };
   /** `scrolled`: where the list stood, when the page's scroll has already been put back (a Back). */
   const closeList = (scrolled?: number) => {
@@ -758,7 +775,7 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
     };
     setListOpen(false);
     setListLeaving(true);
-    playSound("close", { volume: SOUND.quiet });
+    playHit(MIX.close);
   };
   /** Back to the pack and Escape: back through the list's entry when this page added it. */
   const leaveList = () => {
@@ -838,8 +855,8 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
   useEffect(() => {
     const prev = soundPrev.current;
     soundPrev.current = state;
-    const cue = cueForTransition(prev, state);
-    if (cue) playSound(cue.name, cue.options);
+    const hit = hitForTransition(prev, state);
+    if (hit) playHit(hit);
   }, [state]);
   useEffect(() => {
     const arm = () => unlockSound();
@@ -1242,11 +1259,13 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
     else if (e.key === "End") next = { week: cols - 1, day };
     else if (e.key === "PageUp" && canGoEarlier) {
       e.preventDefault();
+      rangeSound(1);
       setCalendarRange(1);
       setCalendar({ week, day, source: "keyboard" });
       return;
     } else if (e.key === "PageDown" && calendarRange === 1) {
       e.preventDefault();
+      rangeSound(0);
       setCalendarRange(0);
       setCalendar({ week, day, source: "keyboard" });
       return;

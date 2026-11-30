@@ -3,8 +3,9 @@
  * audio files), played on state transitions and a few HTML moments, never
  * from pointer handlers. Rules: nothing before the first trusted gesture
  * (browsers refuse it anyway, so the entrance stays silent), nothing on hover,
- * focus or the calendar, keys sound like gestures, moves that repeat while
- * browsing stay quiet. The pack and the master volume live here.
+ * focus or the calendar's days, keys sound like gestures, and a sound answers
+ * what is seen when it is seen: a landing at the landing. How loud each plays
+ * is in sound-levels.ts.
  */
 import {
   createUISFX,
@@ -13,18 +14,17 @@ import {
   type PlayOptions,
   type UISFXPlayer,
 } from "uisfx";
+import { BACK_RATE, gainFor, MASTER, MIX, riffleRate, type Hit } from "./sound-levels";
 import type { PackState } from "./state";
 
 export const SOUND = {
   /** "zen": paper folds, soft brush, warm wood. Dev: `?sound=<pack>` auditions another. */
   pack: "zen" as PackName,
-  /** Master volume; each cue carries its own gain on top. */
-  volume: 0.35,
+  /** Master volume; the mix (sound-levels.ts) is measured against it. */
+  volume: MASTER,
   enabledByDefault: true,
   /** localStorage key for the visitor's choice: "on" | "off". */
   storageKey: "pack-sound",
-  /** Volume multiplier for cues that repeat while browsing the cards. */
-  quiet: 0.55,
 } as const;
 
 const PACKS: readonly PackName[] = [
@@ -43,7 +43,7 @@ const PACKS: readonly PackName[] = [
 ];
 
 let player: UISFXPlayer | null = null;
-let armed = false;
+let warming = false;
 let muting = 0;
 
 /** Development only: `?sound=<pack>` auditions another sound pack. */
@@ -127,26 +127,31 @@ export function warmAudio(): void {
   }
 }
 
-/** Call from a trusted gesture (the first press or key). Safe to repeat. */
+/**
+ * Call from every trusted gesture. The first one unlocks sound; a later one
+ * takes it back after a call, Siri or the lock screen interrupted it (iOS
+ * leaves the context stopped, and only a gesture may start it again). With
+ * sound off nothing is opened.
+ */
 export function unlockSound(): void {
   const p = soundPlayer();
-  if (!p || armed) return;
+  if (!p || !p.isEnabled()) return;
   p.unlock()
     .then((ok) => {
-      armed = ok;
-      if (ok) warmCues(p);
+      if (!ok || warming) return;
+      warming = true;
+      warmCues(p);
     })
     .catch(() => {});
 }
 
 /**
- * A cue is synthesised on the main thread the first time it plays: the
- * opening's cues (the seal giving, the stack rising, the fan) would each cost
- * a dropped frame at the moment they play. They are rendered ahead, one per
- * idle moment, once sound is unlocked.
+ * A cue is synthesised on the main thread the first time it plays, which can
+ * cost a frame at the very moment it answers. Every cue in the mix is
+ * rendered ahead, one per idle moment, once sound is unlocked.
  */
 function warmCues(p: UISFXPlayer): void {
-  const queue = Array.from(new Set((Object.keys(MOMENTS) as Moment[]).map((m) => momentCue(m))));
+  const queue = Array.from(new Set(Object.values(MIX).map((h: Hit) => h.cue)));
   const later = (fn: () => void) => {
     if (typeof window.requestIdleCallback === "function")
       window.requestIdleCallback(fn, { timeout: 500 });
@@ -162,7 +167,7 @@ function warmCues(p: UISFXPlayer): void {
   later(next);
 }
 
-export function playSound(cue: CueName, options?: PlayOptions): void {
+function playSound(cue: CueName, options?: PlayOptions): void {
   const p = soundPlayer();
   if (!p || !p.isEnabled()) return;
   try {
@@ -170,6 +175,11 @@ export function playSound(cue: CueName, options?: PlayOptions): void {
   } catch {
     /* a sound is never worth an error */
   }
+}
+
+/** Plays a hit of the mix. */
+export function playHit(h: Hit, options?: PlayOptions): void {
+  playSound(h.cue, { volume: gainFor(h.cue, h.lufs), playbackRate: h.rate, ...options });
 }
 
 export function soundEnabled(): boolean {
@@ -188,21 +198,17 @@ export function setSoundEnabled(on: boolean): void {
   if (on) {
     muting++;
     p.setEnabled(true);
-    p.play("toggle-on");
+    playHit(MIX.toggleOn);
     return;
   }
   const token = ++muting;
-  const cue = p.play("toggle-off");
+  const { cue: off, lufs } = MIX.toggleOff;
+  const cue = p.play(off, { volume: gainFor(off, lufs) });
   const mute = () => {
     if (token === muting) p.setEnabled(false);
   };
   if (cue) cue.ended.then(mute, mute);
   else mute();
-}
-
-export interface Cue {
-  name: CueName;
-  options?: PlayOptions;
 }
 
 /**
@@ -211,60 +217,54 @@ export interface Cue {
  * in the cards' own vocabulary (movement, selection, input) so the sequence
  * reads as one language with the hand. Development only: `?cue=tick:typing,
  * seal:release` overrides a moment, `?soundlab=1` shows the lab. Production
- * plays the defaults.
+ * plays the mix.
  */
 export type Moment = "grip" | "tick" | "seal" | "rise" | "fan" | "release";
 
-export interface MomentSpec {
+interface MomentSpec {
   label: string;
   /** When it plays. */
   when: string;
-  cue: CueName;
+  hit: Hit;
   candidates: readonly CueName[];
-  volume?: number;
 }
 
 export const MOMENTS: Record<Moment, MomentSpec> = {
   grip: {
     label: "Grip",
     when: "the hand pinches the strip's corner",
-    cue: "drag-start",
+    hit: MIX.grip,
     candidates: ["drag-start", "press", "long-press", "focus"],
-    volume: SOUND.quiet,
   },
   tick: {
     label: "Seam",
     when: "every twelfth of the seam torn, following the hand, rising in pitch",
-    cue: "typing",
+    hit: MIX.tick,
     candidates: ["typing", "hover", "progress-step", "seek", "check"],
-    volume: 0.4,
   },
   seal: {
     label: "Seal gives",
     when: "the last of the seam rips and the strip lets go",
-    cue: "snap",
+    hit: MIX.seal,
     candidates: ["snap", "release", "drop", "reorder", "open"],
   },
   rise: {
     label: "Stack rises",
     when: "the cards slide up through the mouth",
-    cue: "swipe",
+    hit: MIX.rise,
     candidates: ["swipe", "drag-start", "seek", "hover"],
-    volume: SOUND.quiet,
   },
   fan: {
     label: "Fan",
     when: "each card lands in the hand, five in a riffle (the hand's own cue)",
-    cue: "select",
+    hit: MIX.fan,
     candidates: ["select", "reorder", "check", "hover", "typing"],
-    volume: SOUND.quiet,
   },
   release: {
     label: "Tear abandoned",
     when: "the strip is let go before the seam commits and lies back down",
-    cue: "release",
+    hit: MIX.release,
     candidates: ["release", "cancel", "undo", "drop", "deselect"],
-    volume: SOUND.quiet,
   },
 };
 
@@ -287,15 +287,11 @@ function readUrlOverrides(): void {
 
 export function momentCue(moment: Moment): CueName {
   readUrlOverrides();
-  return momentOverrides[moment] ?? MOMENTS[moment].cue;
+  return momentOverrides[moment] ?? MOMENTS[moment].hit.cue;
 }
 
-const cueFor = (moment: Moment): Cue => {
-  const v = MOMENTS[moment].volume;
-  return v === undefined
-    ? { name: momentCue(moment) }
-    : { name: momentCue(moment), options: { volume: v } };
-};
+/** A moment's hit, with the lab's cue when it chose another. */
+const hitFor = (moment: Moment): Hit => ({ ...MOMENTS[moment].hit, cue: momentCue(moment) });
 
 /** Development only: the lab sets a moment's cue for this page and writes it to the URL. */
 export function setMomentCue(moment: Moment, cue: CueName): void {
@@ -304,7 +300,7 @@ export function setMomentCue(moment: Moment, cue: CueName): void {
   momentOverrides[moment] = cue;
   const url = new URL(window.location.href);
   const parts = (Object.keys(MOMENTS) as Moment[])
-    .filter((m) => momentOverrides[m] && momentOverrides[m] !== MOMENTS[m].cue)
+    .filter((m) => momentOverrides[m] && momentOverrides[m] !== MOMENTS[m].hit.cue)
     .map((m) => `${m}:${momentOverrides[m]}`);
   if (parts.length) url.searchParams.set("cue", parts.join(","));
   else url.searchParams.delete("cue");
@@ -313,8 +309,8 @@ export function setMomentCue(moment: Moment, cue: CueName): void {
 
 /** Development only: hear a moment as it would play now. */
 export function playMoment(moment: Moment, cue?: CueName): void {
-  const c = cueFor(moment);
-  playSound(cue ?? c.name, c.options);
+  const h = hitFor(moment);
+  playHit(cue ? { ...h, cue } : h);
 }
 
 export const SOUND_PACKS = PACKS;
@@ -333,27 +329,34 @@ export function setSoundPack(pack: PackName): void {
 /* ------------------------------------------------------------ the seam */
 
 /** The seam ticks in twelfths; each tick a little higher than the last. */
-export const SEAM = { steps: 12, rateFrom: 0.9, rateTo: 1.35, retriggerMs: 30 } as const;
+const SEAM = { steps: 12, rateFrom: 0.9, rateTo: 1.35, gapMs: 14 } as const;
 
 let seamStep = 0;
 
-/** The pouch calls this with the tear progress while the hand is on the strip or the timeline runs it. */
+/**
+ * The pouch calls this with the tear progress while the hand is on the strip
+ * or the timeline runs it. A frame that crosses two twelfths still ticks
+ * twice, a moment apart.
+ */
 export function tearProgress(p: number): void {
   const step = Math.floor(p * SEAM.steps + 1e-6);
   if (step <= seamStep) {
     if (step < seamStep) seamStep = step; // the strip laid back down a little
     return;
   }
+  const from = seamStep + 1;
   seamStep = step;
-  if (step >= SEAM.steps) return; // the last twelfth is the seal giving
-  const c = cueFor("tick");
-  const rate = SEAM.rateFrom + ((SEAM.rateTo - SEAM.rateFrom) * step) / (SEAM.steps - 1);
-  playSound(c.name, {
-    ...c.options,
-    playbackRate: rate,
-    retrigger: "overlap",
-    cooldownMs: SEAM.retriggerMs,
-  });
+  const tick = (k: number) =>
+    playHit(hitFor("tick"), {
+      playbackRate: SEAM.rateFrom + ((SEAM.rateTo - SEAM.rateFrom) * k) / (SEAM.steps - 1),
+      retrigger: "overlap",
+      cooldownMs: 0,
+    });
+  // The last twelfth is the seal giving.
+  for (let k = from; k <= Math.min(step, SEAM.steps - 1); k++) {
+    if (k === from) tick(k);
+    else setTimeout(() => tick(k), (k - from) * SEAM.gapMs);
+  }
 }
 
 export function resetSeam(): void {
@@ -367,52 +370,85 @@ interface Scorable {
   call: (fn: () => void, params?: unknown[], position?: string | number) => unknown;
 }
 
-/** Five quick cues, one per card, the fan's own stagger. */
-function riffle(tl: Scorable, at: string | number, stagger: number, count: number): void {
-  const c = cueFor("fan");
+/** Five quick cues, one per card, the fan's own stagger; rising as they land, falling as they gather. */
+function riffle(
+  tl: Scorable,
+  at: string | number,
+  stagger: number,
+  count: number,
+  rising: boolean,
+): void {
+  const h = hitFor("fan");
   for (let i = 0; i < count; i++) {
     const pos = typeof at === "number" ? at + stagger * i : `${at}+=${(stagger * i).toFixed(3)}`;
     tl.call(
-      () => playSound(c.name, { ...c.options, retrigger: "overlap", cooldownMs: 0 }),
+      () =>
+        playHit(h, {
+          playbackRate: riffleRate(i, count, rising),
+          retrigger: "overlap",
+          cooldownMs: 0,
+        }),
       undefined,
       pos,
     );
   }
 }
 
+/** Something lands: the wood and the click over it, together. */
+const landing = (wood: Hit, click: Hit) => () => {
+  playHit(wood, { retrigger: "overlap" });
+  playHit(click, { retrigger: "overlap" });
+};
+
 /**
- * The opening, from the choreographer's labels: the seal gives at `free`,
- * the stack rises at `rise`, the cards land from `fan` with the fan's stagger.
+ * The opening, from the choreographer's labels: the seal gives at `free`, the
+ * stack rises at `rise`, the empty wrapper falls away under it from `drop`,
+ * the stack lands as the fan takes it, and the cards riffle out from `fan`.
  */
 export function scoreOpening(
   tl: Scorable,
-  labels: { free: string; rise: string; fan: string },
+  labels: { free: string; rise: string; drop: string; fan: string },
   fanStagger: number,
   count: number,
 ): void {
-  const seal = cueFor("seal");
-  const rise = cueFor("rise");
-  tl.call(() => playSound(seal.name, seal.options), undefined, labels.free);
-  tl.call(() => playSound(rise.name, rise.options), undefined, labels.rise);
-  riffle(tl, labels.fan, fanStagger, count);
+  tl.call(() => playHit(hitFor("seal")), undefined, labels.free);
+  tl.call(() => playHit(hitFor("rise")), undefined, labels.rise);
+  // The wrapper eases into its fall: it is seen to go a little after it starts.
+  tl.call(() => playHit(MIX.fall, { retrigger: "overlap" }), undefined, `${labels.drop}+=0.22`);
+  tl.call(landing(MIX.settle, MIX.settleClick), undefined, `${labels.fan}-=0.05`);
+  riffle(tl, labels.fan, fanStagger, count, true);
 }
 
 /** Reduced motion: no ceremony, so the seal and the riffle land together. */
 export function scoreOpeningBrief(tl: Scorable, count: number): void {
-  const seal = cueFor("seal");
-  tl.call(() => playSound(seal.name, seal.options), undefined, 0);
-  riffle(tl, 0.04, 0.035, count);
+  tl.call(() => playHit(hitFor("seal")), undefined, 0);
+  riffle(tl, 0.04, 0.035, count, true);
 }
 
-/** The put-away: the cards gather in a riffle, then the pack is whole again. */
+/** The put-away: the cards gather in a falling riffle, then the pack is whole again. */
 export function scoreReplay(tl: Scorable, duration: number, count: number): void {
-  riffle(tl, 0, Math.min(0.05, duration / (count + 2)), count);
-  const seal = cueFor("seal");
-  tl.call(
-    () => playSound(seal.name, { ...seal.options, volume: SOUND.quiet }),
-    undefined,
-    Math.max(0, duration - 0.06),
-  );
+  riffle(tl, 0, Math.min(0.05, duration / (count + 2)), count, false);
+  tl.call(landing(MIX.settle, MIX.wholeAgain), undefined, Math.max(0, duration - 0.06));
+}
+
+/** A card put back: it leaves at once, and lands when it is home (the flight is all but done there). */
+export function scorePutBack(tl: Scorable, duration: number): void {
+  tl.call(() => playHit(MIX.leave), undefined, 0);
+  tl.call(landing(MIX.land, MIX.landClick), undefined, duration * 0.58);
+}
+
+/** Every pair found: the fan's riffle, rising, one for each. */
+export function playWin(count: number): void {
+  for (let i = 0; i < count; i++)
+    setTimeout(
+      () =>
+        playHit(MIX.win, {
+          playbackRate: 0.94 + 0.05 * i,
+          retrigger: "overlap",
+          cooldownMs: 0,
+        }),
+      i * 55,
+    );
 }
 
 /** Development only: the lab's "In sequence", with the real timeline's gaps. */
@@ -424,13 +460,12 @@ export function previewOpening(): void {
   const tl: Scorable = {
     call: (fn, _p, at) => setTimeout(fn, run + Number(at ?? 0) * 1000),
   };
-  const seal = cueFor("seal");
-  const rise = cueFor("rise");
-  tl.call(() => playSound(seal.name, seal.options), undefined, 0);
-  tl.call(() => playSound(rise.name, rise.options), undefined, 0.24);
-  // The opening's `fan` label: rise 0.24 + drop 0.52 + stack 0.45 + 0.38 s into
-  // the descent (the fan takes over 0.08 s before the stack lands).
-  riffle(tl, 1.59, 0.05, 5);
+  // The opening's labels from `free`: rise 0.24, drop 0.76, fan 1.59 s.
+  tl.call(() => playHit(hitFor("seal")), undefined, 0);
+  tl.call(() => playHit(hitFor("rise")), undefined, 0.24);
+  tl.call(() => playHit(MIX.fall, { retrigger: "overlap" }), undefined, 0.98);
+  tl.call(landing(MIX.settle, MIX.settleClick), undefined, 1.54);
+  riffle(tl, 1.59, 0.05, 5, true);
   setTimeout(() => {
     const fake: Scorable = { call: (fn, _p, at) => setTimeout(fn, Number(at ?? 0) * 1000) };
     scoreReplay(fake, 0.5, 5);
@@ -439,40 +474,38 @@ export function previewOpening(): void {
 
 export const currentSoundPack = (): PackName => devPack() ?? SOUND.pack;
 
+/** Back and left sit a shade lower than on and right. */
+const toward = (h: Hit, from: number, to: number): Hit =>
+  to < from ? { ...h, rate: BACK_RATE } : h;
+
 /**
- * The cue a transition earns, if any. Reading the state machine keeps every
+ * The hit a transition earns, if any. Reading the state machine keeps every
  * sound in one place and out of the gesture code.
  */
-export function cueForTransition(prev: PackState, next: PackState): Cue | null {
+export function hitForTransition(prev: PackState, next: PackState): Hit | null {
   if (prev === next) return null;
-  // The tear and the opening are scored on the choreographer's timeline.
-  if (next.phase === "tearing") return prev.phase === "sealed" ? cueFor("grip") : null;
+  // The tear, the opening and a put back are scored on the choreographer's timeline.
+  if (next.phase === "tearing") return prev.phase === "sealed" ? hitFor("grip") : null;
   if (next.phase === "opening") return null;
   if (next.phase === "inspecting") {
-    if (prev.phase === "hand") return { name: "select" };
-    if (prev.phase === "unfolded") return { name: "collapse" };
+    if (prev.phase === "hand") return MIX.pick;
+    if (prev.phase === "unfolded") return MIX.collapse;
     if (prev.phase === "inspecting") {
-      if (prev.side !== next.side) return { name: "swipe" };
-      if (prev.index !== next.index) return { name: "select", options: { volume: SOUND.quiet } };
+      if (prev.side !== next.side) return MIX.turn;
+      if (prev.index !== next.index) return toward(MIX.step, prev.index, next.index);
     }
     return null;
   }
   if (next.phase === "hand") {
-    if (prev.phase === "inspecting") return { name: "drop" };
-    // A swipe or a pill moves the fan with the quiet select; keys and Tab focus stay silent.
+    // A swipe or a pill moves the fan; keys and Tab focus stay silent.
     if (prev.phase === "hand" && prev.focus !== next.focus && next.via !== "keyboard")
-      return { name: "select", options: { volume: SOUND.quiet } };
+      return toward(MIX.browse, prev.focus, next.focus);
     return null;
   }
-  if (next.phase === "unfolded")
-    // Page to page (Write to me from /work) is the same cue, quieter: the
-    // paper stays up and only its page changes.
-    return prev.phase === "unfolded"
-      ? { name: "expand", options: { volume: SOUND.quiet } }
-      : { name: "expand" };
-  if (next.phase === "sealed") {
-    if (prev.phase === "tearing") return cueFor("release");
-    // A put-away is scored on its timeline (the riffle back, then the seal).
-  }
+  // Page to page (Write to me from /work) is the same cue, quieter: the paper
+  // stays up and only its page changes.
+  if (next.phase === "unfolded") return prev.phase === "unfolded" ? MIX.pageSwap : MIX.expand;
+  if (next.phase === "sealed" && prev.phase === "tearing") return hitFor("release");
+  // A put-away is scored on its timeline (the riffle back, then the seal).
   return null;
 }

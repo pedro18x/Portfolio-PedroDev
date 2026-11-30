@@ -29,7 +29,13 @@ import {
 } from "@/lib/pack/entrance";
 import type { PackEvent, PackState } from "@/lib/pack/state";
 import { CARD, EASE, ENTRANCE, IDLE, PACK, SPIN, TEAR, TIMING } from "@/lib/pack/tunables";
-import { resetSeam, scoreOpening, scoreOpeningBrief, scoreReplay } from "@/lib/pack/sound";
+import {
+  resetSeam,
+  scoreOpening,
+  scoreOpeningBrief,
+  scorePutBack,
+  scoreReplay,
+} from "@/lib/pack/sound";
 
 interface ChoreographerProps {
   state: PackState;
@@ -709,7 +715,7 @@ export function Choreographer({
         });
         scoreOpening(
           timeline,
-          { free: "free", rise: "rise", fan: "fan" },
+          { free: "free", rise: "rise", drop: "drop", fan: "fan" },
           TIMING.fanStagger,
           rig.cards.length,
         );
@@ -732,6 +738,7 @@ export function Choreographer({
               : skipped
                 ? d(0.5)
                 : 0;
+        if (fromInspect !== null) scorePutBack(timeline, dur);
         rig.cards.forEach((c, i) => {
           const { z, ...target } = handPose(vp, i, state.focus);
           const returning = fromInspect === i;

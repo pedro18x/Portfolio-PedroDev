@@ -106,7 +106,7 @@ export function SoundLab() {
                   onClick={() => hear(m, c)}
                 >
                   {c}
-                  {c === spec.cue ? " *" : ""}
+                  {c === spec.hit.cue ? " *" : ""}
                 </button>
               ))}
             </div>

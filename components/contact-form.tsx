@@ -8,7 +8,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import { useMorphedValue, useMorphingText } from "./use-morphing-text";
-import { playSound } from "@/lib/pack/sound";
+import { playHit } from "@/lib/pack/sound";
+import { MIX } from "@/lib/pack/sound-levels";
 import {
   CONTACT_LIMITS,
   HONEYPOT_FIELD,
@@ -283,7 +284,7 @@ export function ContactForm() {
 
     setPhase("sending");
     morph("Sending…");
-    playSound("send");
+    playHit(MIX.send);
 
     const controller = new AbortController();
     request.current = controller;
@@ -308,7 +309,7 @@ export function ContactForm() {
 
       setPhase("sent");
       morph("");
-      playSound("success");
+      playHit(MIX.sent);
       showStatus("Sent. I'll reply by email.");
       // The field grows with its text (field-sizing), so emptying a long
       // message would shrink it in one frame and lift the Send row under the
@@ -336,7 +337,7 @@ export function ContactForm() {
       // The route's own wording when it has one (not configured, rate limited);
       // network failures get the generic line.
       const own = err instanceof ServerMessage && err.message ? err.message : "";
-      playSound("error", { volume: 0.7 });
+      playHit(MIX.error);
       showStatus(own || "Not sent. Try again, or email me.", true);
       setPhase("idle");
     } finally {
