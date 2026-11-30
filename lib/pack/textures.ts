@@ -916,11 +916,8 @@ const PAIR_CROPS = [
   { x: 0.4, y: 0.17, w: 0.56 },
   { x: 0.1, y: 0.14, w: 0.8 },
 ];
-/** Where the mark sits on a tile's back, px of its cell. */
-const TILE_MARK = { size: 150, x: PAIR_CELL.w / 2 - 75, y: PAIR_CELL.h / 2 - 66 };
-/** The back's graphite stock and the silver pressed into it. */
-const TILE_STOCK = "#313233";
-const TILE_SILVER = "#f0f1f2";
+/** The mark on a tile's back: its size, px of the cell, and its quiet grey. */
+const TILE_MARK = { size: 112, color: "#7f857f" };
 
 /** Draws into one cell of the atlas, clipped to it. */
 function inCell(ctx: CanvasRenderingContext2D, k: number, draw: () => void): void {
@@ -936,8 +933,8 @@ function inCell(ctx: CanvasRenderingContext2D, k: number, draw: () => void): voi
 
 /**
  * The tiles' pictures, the five cards' art and the pack's front, each to the
- * card's edge with a hairline the paper cannot swallow; then the shared back,
- * plain stock with the mark in silver.
+ * card's edge; then the shared back, plain white with a small grey mark. A
+ * hairline closes every one of them.
  */
 export function drawPairsAtlas(
   sources: readonly (HTMLImageElement | HTMLCanvasElement | null)[],
@@ -945,6 +942,12 @@ export function drawPairsAtlas(
 ): HTMLCanvasElement {
   const { w, h, cols, rows } = PAIR_CELL;
   const [c, ctx] = canvas(w * cols, h * rows);
+  const hairline = (alpha: number) => {
+    ctx.strokeStyle = `rgba(39,42,41,${alpha})`;
+    ctx.lineWidth = 3;
+    rrect(ctx, 1.5, 1.5, w - 3, h - 3, 18);
+    ctx.stroke();
+  };
   sources.forEach((img, kind) =>
     inCell(ctx, kind, () => {
       ctx.fillStyle = "#c9cdc6";
@@ -957,54 +960,16 @@ export function drawPairsAtlas(
         const sh = (sw * h) / w;
         ctx.drawImage(img, iw * crop.x, Math.min(ih * crop.y, ih - sh), sw, sh, 0, 0, w, h);
       }
-      ctx.strokeStyle = "rgba(39,42,41,0.3)";
-      ctx.lineWidth = 3;
-      rrect(ctx, 1.5, 1.5, w - 3, h - 3, 18);
-      ctx.stroke();
+      hairline(0.28);
     }),
   );
   inCell(ctx, PAIR_BACK, () => {
-    ctx.fillStyle = TILE_STOCK;
+    ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, w, h);
-    // The cut edge, a shade lighter, so gathered cards never merge.
-    ctx.strokeStyle = "rgba(255,255,255,0.2)";
-    ctx.lineWidth = 3;
-    rrect(ctx, 1.5, 1.5, w - 3, h - 3, 18);
-    ctx.stroke();
-    drawMark(ctx, TILE_MARK.x, TILE_MARK.y, TILE_MARK.size, fonts.sans, TILE_SILVER, TILE_STOCK);
+    const { size, color } = TILE_MARK;
+    drawMark(ctx, (w - size) / 2, h / 2 - size * 0.46, size, fonts.sans, color, "#ffffff");
+    hairline(0.28);
   });
-  return c;
-}
-
-/**
- * The back's surface, for three maps at once: height (R), a fine paper tooth
- * with the mark pressed in; roughness (G); metalness (B), the mark alone.
- */
-export function drawPairsSurface(fonts: Fonts): HTMLCanvasElement {
-  const { w, h, cols, rows } = PAIR_CELL;
-  const [c, ctx] = canvas(w * cols, h * rows);
-  ctx.fillStyle = "rgb(150,190,0)";
-  ctx.fillRect(0, 0, c.width, c.height);
-  inCell(ctx, PAIR_BACK, () =>
-    drawMark(
-      ctx,
-      TILE_MARK.x,
-      TILE_MARK.y,
-      TILE_MARK.size,
-      fonts.sans,
-      "rgb(96,84,150)",
-      "rgb(150,190,0)",
-    ),
-  );
-  const x0 = (PAIR_BACK % cols) * w;
-  const y0 = Math.floor(PAIR_BACK / cols) * h;
-  const img = ctx.getImageData(x0, y0, w, h);
-  let seed = 11;
-  for (let i = 0; i < img.data.length; i += 4) {
-    seed = (seed * 16807) % 2147483647;
-    if (img.data[i + 2] < 30) img.data[i] += Math.round((seed / 2147483647 - 0.5) * 34);
-  }
-  ctx.putImageData(img, x0, y0);
   return c;
 }
 

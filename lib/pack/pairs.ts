@@ -58,7 +58,7 @@ export const pairsLine = (p: Pairs): string => {
 /** The reverse in design units (lib/pack/textures.ts draws in the same ones). */
 const CARD_W = 504;
 const CARD_H = 704;
-const GRID = { x: 40, y: 220, w: 424, gap: 10 };
+const GRID = { x: 40, y: 222, w: 424, gap: 12 };
 export const TILE_W = (GRID.w - GRID.gap * (PAIR_COLS - 1)) / PAIR_COLS;
 /** A card's own proportions, 63 by 88. */
 export const TILE_H = (TILE_W * 88) / 63;

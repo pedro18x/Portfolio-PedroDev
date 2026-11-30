@@ -16,26 +16,20 @@ const W = (TILE_W / 504) * CARD.width;
 const H = (TILE_H / 504) * CARD.width;
 const RADIUS = W * 0.072;
 /** Its own thickness, and how high its middle lies at rest. */
-const THICK = 0.045;
+const THICK = 0.03;
 const REST = 0.012 + THICK / 2;
 /** Off the reverse: an open card waiting for its pair, one under the pointer, one held down. */
-const OPEN = 0.1;
-const HOVER = 0.09;
+const OPEN = 0.08;
+const HOVER = 0.07;
 const PRESS = -0.012;
 
-/** A tile's place: its slot, and the hair off square a hand leaves (fixed per slot). */
+/** A tile's place on the reverse. */
 const PLACES = Array.from({ length: PAIR_KINDS * 2 }, (_, i) => {
   const r = tileRect(i);
-  const a = Math.sin(i * 12.9898 + 4.1) * 43758.5453;
-  const b = Math.sin(i * 78.233 + 1.7) * 12543.123;
-  const wobble = a - Math.floor(a) - 0.5;
-  const drift = b - Math.floor(b) - 0.5;
-  return {
-    x: (r.x - 0.5) * CARD.width + drift * 0.03,
-    y: (0.5 - r.y) * CARD.height + wobble * 0.03,
-    rz: wobble * 0.034,
-  };
+  return { x: (r.x - 0.5) * CARD.width, y: (0.5 - r.y) * CARD.height };
 });
+/** How each card lies in the pile, off square as a gathered stack is. */
+const pileTurn = (i: number): number => (((i * 5) % 12) - 5.5) * 0.012;
 /** The middle of the grid, where the cards gather to be shuffled. */
 const PILE = {
   x: PLACES.reduce((s, p) => s + p.x, 0) / PLACES.length,
@@ -62,20 +56,18 @@ interface PairTilesProps {
   index: number;
   game: PairsGame;
   atlas: THREE.Texture;
-  surface: THREE.Texture;
   reducedMotion: boolean;
 }
 
 /**
- * The game's twelve tiles, small cards lying on the Interests reverse: matte
- * stock with the mark inlaid in silver, art to the edge on the other side, a
- * thickness and a shadow of their own. A tile lifts by its own half width as
- * it turns, so it never cuts into the card under it. An open one stays
- * raised until its pair is found; a found pair lies flat. They are looked at,
- * never raycast: presses reach the reverse, and the scene finds the tile from
- * its uv (tileAt).
+ * The game's twelve tiles, small white cards lying on the Interests reverse,
+ * art to the edge on the other side. A tile lifts by its own half width as it
+ * turns, so it never cuts into the card under it. An open one stays raised
+ * until its pair is found; a found pair lies flat. They are looked at, never
+ * raycast: presses reach the reverse, and the scene finds the tile from its
+ * uv (tileAt).
  */
-export function PairTiles({ rig, index, game, atlas, surface, reducedMotion }: PairTilesProps) {
+export function PairTiles({ rig, index, game, atlas, reducedMotion }: PairTilesProps) {
   const { pairs, focus, keyed, deals } = game;
   const invalidate = useThree((s) => s.invalidate);
   const root = useRef<THREE.Group>(null);
@@ -106,30 +98,14 @@ export function PairTiles({ rig, index, game, atlas, surface, reducedMotion }: P
   const mats = useMemo(() => {
     const shadowMap = new THREE.CanvasTexture(drawTileShadow());
     return {
-      picture: new THREE.MeshPhysicalMaterial({
-        map: atlas,
-        roughness: 0.9,
-        envMapIntensity: 0.08,
-      }),
-      // Matte stock; only the mark is metal, and only it takes the studio.
-      back: new THREE.MeshPhysicalMaterial({
-        map: atlas,
-        roughnessMap: surface,
-        metalnessMap: surface,
-        bumpMap: surface,
-        bumpScale: 0.35,
-        roughness: 1,
-        metalness: 1,
-        envMapIntensity: 1.1,
-      }),
-      edge: new THREE.MeshStandardMaterial({ color: "#b9bdb7", roughness: 0.85 }),
+      face: new THREE.MeshPhysicalMaterial({ map: atlas, roughness: 0.9, envMapIntensity: 0.08 }),
+      edge: new THREE.MeshStandardMaterial({ color: "#d9ddd6", roughness: 0.85 }),
       shadowMap,
     };
-  }, [atlas, surface]);
+  }, [atlas]);
   useEffect(
     () => () => {
-      mats.picture.dispose();
-      mats.back.dispose();
+      mats.face.dispose();
       mats.edge.dispose();
       mats.shadowMap.dispose();
     },
@@ -248,7 +224,7 @@ export function PairTiles({ rig, index, game, atlas, surface, reducedMotion }: P
     if (root.current) root.current.visible = up || (rig.cardsInPack && !drawn.current);
     if (!up) return;
     const o = rig.opacity[index].v;
-    for (const m of [mats.picture, mats.back, mats.edge]) {
+    for (const m of [mats.face, mats.edge]) {
       if (m.opacity === o) continue;
       m.opacity = o;
       m.transparent = o < 1;
@@ -278,13 +254,13 @@ export function PairTiles({ rig, index, game, atlas, surface, reducedMotion }: P
         // Gathered, they stack by a card's thickness and travel above the ones still down.
         REST + lift + t.pile * (0.03 + i * THICK) + Math.sin(t.pile * Math.PI) * 0.12,
       );
-      g.rotation.set(0, a, p.rz * home + t.pile * p.rz * 3);
+      g.rotation.set(0, a, t.pile * pileTurn(i));
       // The key light is up and to the right: a raised card's shadow slips down and left, softer.
       const rise = Math.min(1, lift / 0.5);
       s.position.set(g.position.x - 0.025 - lift * 0.22, g.position.y - 0.045 - lift * 0.3, 0.004);
       s.rotation.z = g.rotation.z;
       s.scale.set(Math.max(0.12, Math.abs(Math.cos(a))) * (1 + rise * 0.14), 1 + rise * 0.1, 1);
-      shade[i].opacity = o * (0.3 - rise * 0.14) * (1 - t.pile * 0.8);
+      shade[i].opacity = o * (0.13 - rise * 0.04) * (1 - t.pile * 0.8);
     });
     const m = mark.current;
     if (m) {
@@ -323,7 +299,7 @@ export function PairTiles({ rig, index, game, atlas, surface, reducedMotion }: P
         >
           <mesh
             geometry={geo.faces[PAIR_BACK]}
-            material={mats.back}
+            material={mats.face}
             position={[0, 0, THICK / 2]}
             onAfterRender={() => {
               drawn.current = true;
@@ -333,7 +309,7 @@ export function PairTiles({ rig, index, game, atlas, surface, reducedMotion }: P
           />
           <mesh
             geometry={geo.faces[kind]}
-            material={mats.picture}
+            material={mats.face}
             position={[0, 0, -THICK / 2]}
             rotation={[0, Math.PI, 0]}
             receiveShadow

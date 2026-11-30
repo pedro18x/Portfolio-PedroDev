@@ -524,7 +524,6 @@ export function CardMesh({
                 index={index}
                 game={game}
                 atlas={textures.pairs}
-                surface={textures.pairsSurface}
                 reducedMotion={reducedMotion}
               />
             )}

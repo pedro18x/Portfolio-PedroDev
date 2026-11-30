@@ -14,7 +14,6 @@ import {
   drawCardFront,
   drawFinishMasks,
   drawPairsAtlas,
-  drawPairsSurface,
   drawPouch,
   loadFonts,
   pouchAlpha,
@@ -49,8 +48,6 @@ export interface CardTextures {
   blanks: THREE.CanvasTexture[];
   /** The Interests game's tiles: every picture and the shared back. */
   pairs: THREE.CanvasTexture;
-  /** The tiles' back: height, roughness and metalness. */
-  pairsSurface: THREE.CanvasTexture;
   masks: {
     metal: THREE.CanvasTexture;
     rough: THREE.CanvasTexture;
@@ -252,11 +249,9 @@ export function usePackTextures(
         if (!alive) return bail();
       }
       const pairs = made(wrap(drawPairsAtlas([...first.covers, front.map], fonts)));
-      const pairsSurface = made(wrap(drawPairsSurface(fonts), false));
       await idle();
       if (!alive) {
         pairs.dispose();
-        pairsSurface.dispose();
         return bail();
       }
       // The scene samples each video once per screen refresh. A loop plays
@@ -269,7 +264,6 @@ export function usePackTextures(
       const quick = (await period) < 10 && !window.matchMedia("(pointer: coarse)").matches;
       if (!alive) {
         pairs.dispose();
-        pairsSurface.dispose();
         return bail();
       }
       const fast = forced === "60" || (forced !== "30" && quick);
@@ -340,7 +334,6 @@ export function usePackTextures(
         backsEarlier,
         blanks,
         pairs,
-        pairsSurface,
         masks,
       };
       if (process.env.NODE_ENV !== "production") {
@@ -368,7 +361,6 @@ export function usePackTextures(
         );
         cardsMade.backsEarlier.forEach((t) => t?.dispose());
         cardsMade.pairs.dispose();
-        cardsMade.pairsSurface.dispose();
       }
     };
   }, [gl, invalidate, github]);
