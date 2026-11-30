@@ -1,0 +1,99 @@
+import { expect, test } from "@playwright/test";
+import { dragSeam, flickSeam, loadSealed, phase } from "./helpers";
+
+test.describe("opening the pack", () => {
+  test.skip(({ isMobile }) => !!isMobile, "desktop project only");
+
+  test("a short drag settles back sealed", async ({ page }) => {
+    await loadSealed(page);
+    await dragSeam(page, 72, 6);
+    await expect(page.locator('main[data-phase="tearing"]')).toBeVisible();
+    await page.mouse.up();
+    await expect(page.locator('main[data-phase="sealed"]')).toBeVisible();
+    await expect(page.getByRole("button", { name: "Open the pack" })).toBeVisible();
+  });
+
+  test("a drag along the seam opens exactly once and lands in the hand", async ({ page }) => {
+    await loadSealed(page);
+    await dragSeam(page, 360, 14, -10);
+    await page.mouse.up();
+    await expect(page.locator('main[data-phase="opening"]')).toBeVisible();
+    // A second release or tap during the opening must not restart it.
+    await page.mouse.click(720, 450);
+    await expect(page.locator('main[data-phase="hand"]')).toBeVisible({ timeout: 15000 });
+    await expect(page.getByRole("button", { name: "Put the pack away" })).toBeVisible();
+    await expect(page.getByText("Five cards ready")).toBeAttached();
+  });
+
+  test("a diagonal drag still tears (vertical movement only lifts the hand)", async ({ page }) => {
+    await loadSealed(page);
+    await dragSeam(page, 364, 14, 150);
+    await page.mouse.up();
+    await expect(page.locator('main[data-phase="hand"]')).toBeVisible({ timeout: 15000 });
+  });
+
+  test("a quick flick commits by velocity", async ({ page }) => {
+    await loadSealed(page);
+    await flickSeam(page, 200, 5);
+    await expect(page.locator('main[data-phase="opening"]')).toBeVisible();
+    await expect(page.locator('main[data-phase="hand"]')).toBeVisible({ timeout: 15000 });
+  });
+
+  test("tap, button and keyboard run the same choreography", async ({ page }) => {
+    await loadSealed(page);
+    await page.mouse.click(720, 450);
+    await expect(page.locator('main[data-phase="opening"]')).toBeVisible();
+    await expect(page.locator('main[data-phase="hand"]')).toBeVisible({ timeout: 15000 });
+    await page.getByRole("button", { name: "Put the pack away" }).click();
+    await expect(page.locator('main[data-phase="sealed"]')).toBeVisible();
+    // The pressed control goes with the hand, so its focus moves to this one.
+    await expect(page.getByRole("button", { name: "Open the pack" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.locator('main[data-phase="hand"]')).toBeVisible({ timeout: 15000 });
+  });
+
+  test("replay resets the pack and it opens again", async ({ browser }) => {
+    // The replay path is what this checks (the sealed case's reset, then a
+    // second opening); the ceremony itself is covered above. Under reduced
+    // motion each opening is one short cut, so two of them stay well inside
+    // the budget even when the suite's other workers load the machine.
+    const context = await browser.newContext({
+      reducedMotion: "reduce",
+      viewport: { width: 1440, height: 900 },
+    });
+    const page = await context.newPage();
+    await loadSealed(page);
+    await page.waitForTimeout(4000);
+    for (let i = 0; i < 2; i++) {
+      await page.mouse.click(720, 450);
+      await expect(page.locator('main[data-phase="hand"]')).toBeVisible({ timeout: 20000 });
+      await page.getByRole("button", { name: "Put the pack away" }).click();
+      await expect(page.locator('main[data-phase="sealed"]')).toBeVisible();
+      await page.waitForTimeout(150);
+    }
+    expect(await phase(page)).toBe("sealed");
+    await context.close();
+  });
+
+  test("reduced motion opens in one short cut", async ({ browser }) => {
+    const context = await browser.newContext({
+      reducedMotion: "reduce",
+      viewport: { width: 1440, height: 900 },
+    });
+    const page = await context.newPage();
+    await loadSealed(page);
+    // The full ceremony takes about 3.5 s on a GPU and 7 to 8 s under the
+    // software renderer these tests use; a reduced-motion cut is one 200 ms
+    // tween. Under that renderer its few frames are stretched by the card
+    // textures still drawing after the sealed state, so the textures get a
+    // moment first and the budget is generous but still well inside the
+    // ceremony's time.
+    await page.waitForTimeout(4000);
+    await page.mouse.click(720, 450);
+    await expect(page.locator('main[data-phase="opening"]')).toBeVisible({ timeout: 15000 });
+    const t0 = Date.now();
+    await expect(page.locator('main[data-phase="hand"]')).toBeVisible({ timeout: 5000 });
+    expect(Date.now() - t0).toBeLessThan(5000);
+    await context.close();
+  });
+});

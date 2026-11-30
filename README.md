@@ -1,46 +1,52 @@
-# Pedro Ernesto — Portfolio
+# Pedro Ernesto, Portfolio
 
-> Personal portfolio: [pedro-dev-five.vercel.app](https://pedro-dev-five.vercel.app/)
+> [pedroernesto.me](https://pedroernesto.me/)
 
-<div align="center">
-
-[![Next.js](https://img.shields.io/badge/Next.js-000000?style=for-the-badge&logo=next.js&logoColor=white)](https://nextjs.org/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-007ACC?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![React](https://img.shields.io/badge/React-20232A?style=for-the-badge&logo=react&logoColor=61DAFB)](https://reactjs.org/)
-[![TailwindCSS](https://img.shields.io/badge/Tailwind_CSS-38B2AC?style=for-the-badge&logo=tailwind-css&logoColor=white)](https://tailwindcss.com/)
-[![Framer Motion](https://img.shields.io/badge/Framer_Motion-0055FF?style=for-the-badge&logo=framer&logoColor=white)](https://www.framer.com/motion/)
-
-</div>
-
-## About
-
-I'm a full stack software engineer at [Maestro (mobile.dev)](https://maestro.dev), working on the open-source [Maestro CLI](https://github.com/mobile-dev-inc/maestro), Maestro Studio, and the Maestro MCP server. This site is where I keep my experience, stack, and current work.
+The website is a booster pack. A sealed foil pouch opens into five trading cards about me: who I am, what I'm studying, what I like, what I build on GitHub, and what I do at work. You tear the pack (or spin it around first), pick a card, turn it over by dragging, read it, and two of the cards unfold into full pages. No header, no nav, no footer: the interaction is the site.
 
 ## Tech
 
-- **[Next.js 14](https://nextjs.org/)** (App Router) with **[TypeScript](https://www.typescriptlang.org/)**
-- **[TailwindCSS](https://tailwindcss.com/)** for styling; all motion is hand-written CSS (no animation libraries)
-- **[Resend](https://resend.com/)** + **[React Email](https://react.email/)** for the contact form
+- **Next.js 14** (App Router) with **TypeScript**, **Tailwind CSS 4**, Geist Sans and Geist Mono via `next/font`
+- **Three.js** through **React Three Fiber** for the pack and the cards (real geometry, physical materials, video art), rendered on demand so the scene sleeps at rest
+- **GSAP** for the opening choreography, pickup, flip and return
+- The card reverse is printed on the card itself (a canvas texture drawn with the site's fonts) and stays a card while you read: it tilts, turns and follows the pointer; the printed action is a real link. The same five cards exist as plain HTML ("View as a list", and the no-WebGL fallback), and the unfolded pages are ordinary pages
+- **Resend** for the contact form; the GitHub card reads the public contribution calendar server-side (or GraphQL with a token), regenerated hourly
 
 ## Structure
 
 ```
-├── app/               # App Router: layout, page, icon, /api/contact
-├── components/        # Section wrapper, contact form, copy-email, morph hook
-├── emails/            # Contact notification template (React Email)
-├── lib/content.ts     # All site copy and data, typed
-└── public/            # og-image.png, resume placeholder
+app/                page (the pack), work, contact, api/contact
+components/pack/    experience (state + HTML layer), scene, pouch, cards, choreographer, unfolded page, PE mark
+lib/cards.ts        the five cards: copy, rarity, art, actions
+lib/pack/           reducer, layout math, textures, studio environment, geometry, gestures, tunables
+public/art/         the five looping art videos (webm + mp4 + poster)
+docs/booster/       spec, progress notes, evidence, design brief
 ```
 
 ## Running locally
 
 ```bash
 npm ci
-RESEND_API_KEY=<your-key> npm run dev
+cp .env.example .env.local   # both keys optional to build and run
+npm run dev
 ```
 
-`RESEND_API_KEY` is required for the build and for the contact form to send.
+`RESEND_API_KEY` is needed to send, not to build: without it the contact route answers 503 and the form says sending is off. `GITHUB_TOKEN` gives the GitHub card exact daily counts; without it the card reads the public profile.
 
-## Contact
+## Accessibility and fallbacks
 
-Use the form on the site or reach me on [LinkedIn](https://www.linkedin.com/in/pedroernestovogado/).
+Everything works with a keyboard (arrows, Space turns the card, Enter, Escape), announces state changes and reads the card text aloud, respects reduced motion (the opening collapses to one short transition), and renders the five cards as a plain readable list when WebGL is unavailable or on request. Card links are shareable: `/?card=github` opens that card directly.
+
+## Checks
+
+```bash
+npm run typecheck        # tsc
+npm run lint             # next lint (app, components, lib, emails, tests)
+npm run format:check     # prettier
+npm run test:unit        # seconds, no browser: the reducer, the GitHub data path, the contact route, geometry
+npm run test:e2e         # Playwright, against a running server (BASE_URL, default http://127.0.0.1:3457)
+```
+
+Every push runs the first four and a production build in CI (`.github/workflows/ci.yml`); the browser suite is heavy and runs by hand.
+
+The end-to-end suite drives real pointer, touch and keyboard input (tear, cancel, flick, replay, grab, reading, history, the calendar) in headless Chrome. Point `BASE_URL` at a production build; it never builds or starts anything itself.

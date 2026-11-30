@@ -1,0 +1,103 @@
+import { expect, test } from "@playwright/test";
+import { loadSealed } from "./helpers";
+
+test.describe("phone", () => {
+  test.skip(({ isMobile }) => !isMobile, "phone project only");
+
+  test("tap opens, swipe browses, the pill picks up and turns", async ({ page }) => {
+    await loadSealed(page);
+    const box = page.viewportSize()!;
+    await page.touchscreen.tap(box.width / 2, box.height / 2);
+    await expect(page.locator('main[data-phase="hand"]')).toBeVisible({ timeout: 15000 });
+    const pick = page.locator(".pack-pill-primary");
+    // The label stays "Pick up" while the hand moves; the name carries the card.
+    await expect(pick).toHaveText("Pick up");
+    await expect(pick).toHaveAccessibleName(/^Pick up \S/);
+    // the pill picks up the focused card; the pills follow the side
+    await pick.click();
+    await expect(page.locator('main[data-phase="inspecting"]')).toBeVisible({ timeout: 8000 });
+    await page.getByRole("button", { name: "Turn card" }).click();
+    await expect(page.getByRole("button", { name: "Turn back" })).toBeVisible();
+    await page.getByRole("button", { name: "Put back" }).click();
+    await expect(page.locator('main[data-phase="hand"]')).toBeVisible();
+  });
+
+  test("tapping the centre card picks it up without an error", async ({ page }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await loadSealed(page);
+    const box = page.viewportSize()!;
+    await page.touchscreen.tap(box.width / 2, box.height / 2);
+    await expect(page.locator('main[data-phase="hand"]')).toBeVisible({ timeout: 15000 });
+    await page.waitForTimeout(1500);
+    // A real touch: the pointer ends before the hand's hit regions unmount.
+    await page.touchscreen.tap(box.width / 2, box.height / 2);
+    await expect(page.locator('main[data-phase="inspecting"]')).toBeVisible({ timeout: 8000 });
+    await expect(page.getByRole("button", { name: "Turn card" })).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test("a flick steps the hand; a slow short drag settles back", async ({ page }) => {
+    await loadSealed(page);
+    const box = page.viewportSize()!;
+    await page.touchscreen.tap(box.width / 2, box.height / 2);
+    await expect(page.locator('main[data-phase="hand"]')).toBeVisible({ timeout: 15000 });
+    const pick = page.locator(".pack-pill-primary");
+    await expect(pick).toHaveAccessibleName(/^Pick up \S/);
+    // The focused card is in the pill's name (its label stays "Pick up").
+    const first = await pick.getAttribute("aria-label");
+    const cx = box.width / 2;
+    const cy = box.height / 2;
+    // Slow and short (24 px over about half a second): under both thresholds.
+    await page.mouse.move(cx, cy);
+    await page.mouse.down();
+    for (let i = 1; i <= 6; i++) {
+      await page.mouse.move(cx - 4 * i, cy);
+      await page.waitForTimeout(80);
+    }
+    await page.mouse.up();
+    await page.waitForTimeout(600);
+    await expect(pick).toHaveAccessibleName(first!);
+    // The same 24 px as a flick, with explicit 8 ms timestamps: speed commits.
+    const cdp = await page.context().newCDPSession(page);
+    let t = Date.now() / 1000;
+    const send = (type: "mousePressed" | "mouseMoved" | "mouseReleased", x: number) =>
+      cdp.send("Input.dispatchMouseEvent", {
+        type,
+        x,
+        y: cy,
+        button: "left",
+        buttons: type === "mouseReleased" ? 0 : 1,
+        clickCount: type === "mouseMoved" ? 0 : 1,
+        timestamp: (t += 0.008),
+      });
+    await send("mousePressed", cx);
+    for (let i = 1; i <= 4; i++) await send("mouseMoved", cx - 6 * i);
+    await send("mouseReleased", cx - 24);
+    await cdp.detach();
+    await expect(pick).not.toHaveAccessibleName(first!, { timeout: 3000 });
+    await expect(pick).toHaveAccessibleName(/^Pick up \S/);
+    await expect(pick).toHaveText("Pick up");
+  });
+
+  test("the swipe hint gives way once the hand has moved", async ({ page }) => {
+    await loadSealed(page);
+    const box = page.viewportSize()!;
+    await page.touchscreen.tap(box.width / 2, box.height / 2);
+    await expect(page.locator('main[data-phase="hand"]')).toBeVisible({ timeout: 15000 });
+    await expect(page.getByText("Swipe to browse.", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Next card" }).click();
+    await expect(page.getByText("Swipe to browse.", { exact: true })).toHaveCount(0, {
+      timeout: 3000,
+    });
+  });
+
+  test("no horizontal overflow with a card open", async ({ page }) => {
+    await page.goto("/?card=work");
+    await expect(page.locator('main[data-phase="inspecting"]')).toBeVisible();
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(overflow).toBeLessThanOrEqual(0);
+  });
+});

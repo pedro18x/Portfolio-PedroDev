@@ -1,6 +1,6 @@
-'use client';
+"use client";
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from "react";
 
 /**
  * Troca de texto com crossfade mascarado por blur (técnica emil-design-eng):
@@ -21,7 +21,32 @@ export function useMorphingText(initial: string) {
     }, 110);
   }, []);
 
+  /** Puts the text up at once, cancelling any morph in flight. */
+  const show = useCallback((next: string) => {
+    clearTimeout(timer.current);
+    setText(next);
+    setMorphing(false);
+  }, []);
+
   useEffect(() => () => clearTimeout(timer.current), []);
 
-  return { text, morphing, morph };
+  return { text, morphing, morph, show };
+}
+
+/**
+ * A derived string shown through the same crossfade: whenever `value`
+ * changes, the old text blurs out and the new one takes its place. A line
+ * that clears is `leaving`: it fades all the way out before it goes.
+ */
+export function useMorphedValue(value: string) {
+  const { text, morphing, morph, show } = useMorphingText(value);
+  const last = useRef(value);
+  useEffect(() => {
+    if (last.current === value) return;
+    last.current = value;
+    // Nothing on screen to cross-fade from: the new line arrives with its row.
+    if (!text) show(value);
+    else morph(value);
+  }, [value, text, morph, show]);
+  return { text, morphing, leaving: morphing && !value };
 }

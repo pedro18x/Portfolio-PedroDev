@@ -1,0 +1,1885 @@
+"use client";
+
+import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
+import gsap from "gsap";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type MutableRefObject,
+  type RefObject,
+} from "react";
+import * as THREE from "three";
+import { cards } from "@/lib/cards";
+import { cardEdgeGeometry, cardFaceGeometry } from "@/lib/pack/card-geometry";
+import { precompile } from "@/lib/pack/compile";
+import {
+  beginGesture,
+  ClickSuppressor,
+  gestureDelta,
+  moveGesture,
+  type Gesture,
+} from "@/lib/pack/gesture";
+import { entranceZoom } from "@/lib/pack/entrance";
+import { buildStudioEnvironment } from "@/lib/pack/environment";
+import { handOwner } from "@/lib/pack/hand-owner";
+import {
+  handPose,
+  isMobile,
+  liftAlong,
+  lowPowerDevice,
+  packPose,
+  worldPerPx,
+} from "@/lib/pack/layout";
+import { applyPose, tearY, type Rig, type Tilt, type Vec3 } from "@/lib/pack/rig";
+import { ensureSpin, packFacing, spinBy } from "@/lib/pack/spin";
+import type { PackEvent, PackState } from "@/lib/pack/state";
+import type { GithubSnapshot } from "@/lib/pack/github-card";
+import { tileAt, type Pairs } from "@/lib/pack/pairs";
+import {
+  actionPlates,
+  calendarCellAt,
+  calendarCellCentre,
+  calendarLayouts,
+  rowLinkAt,
+} from "@/lib/pack/textures";
+import {
+  CAMERA,
+  CARD,
+  ENTRANCE,
+  GESTURE,
+  HAND,
+  IDLE,
+  PACK,
+  SPIN,
+  TEAR,
+  TILT,
+  TIMING,
+} from "@/lib/pack/tunables";
+import type { EntranceBeat } from "@/lib/pack/entrance";
+import { CardMesh } from "./card-mesh";
+import { Choreographer } from "./choreographer";
+import { Pouch } from "./pouch";
+import { usePackTextures } from "./textures-hook";
+
+/** A day on the printed calendar and who chose it. */
+export interface CalendarCell {
+  week: number;
+  day: number;
+  source: "pointer" | "keyboard";
+}
+
+/** The pairs game as the scene shows it. */
+export interface PairsGame {
+  pairs: Pairs;
+  /** The tile the keyboard is on; null under a pointer. */
+  focus: number | null;
+  /** A key made the last turn: it runs at the keys' pace. */
+  keyed: boolean;
+}
+
+export interface SceneProps {
+  state: PackState;
+  github: GithubSnapshot | null;
+  dispatch: Dispatch<PackEvent>;
+  rig: Rig;
+  reducedMotion: boolean;
+  /** The text collection covers the scene without changing its phase. */
+  covered: boolean;
+  /** The calendar day currently shown (owned by the HTML layer). Weeks are columns of the shown range. */
+  calendar: CalendarCell | null;
+  /** Which half year the On GitHub reverse prints (owned by the HTML layer). */
+  calendarRange: 0 | 1;
+  onCalendar: (cell: CalendarCell | null, source: "pointer" | "keyboard") => void;
+  /** The Interests reverse's game (owned by the HTML layer); null until it is dealt. */
+  game: PairsGame | null;
+  /** A tap on one of the game's tiles. */
+  onTile: (tile: number) => void;
+  /** The tooltip element the scene keeps anchored to the day's cell. */
+  tooltipRef: RefObject<HTMLDivElement>;
+  /** Which hand card owns hover right now (null when none), for the HTML layer and tests. */
+  onHover?: (index: number | null) => void;
+  /** Whether the opening scene will play once the scene is ready (decided before the first frame). */
+  willArrive: boolean;
+  /** A beat of the opening scene began (the HTML layer shows the affordance on "invite"). */
+  onBeat?: (beat: EntranceBeat) => void;
+  onReady: () => void;
+  /** Every card texture is drawn and uploaded: the stage's heavy work is over. */
+  onTexturesReady?: () => void;
+  onFailed: () => void;
+}
+
+/**
+ * The hand's hit regions: one invisible plane per card at its settled layout
+ * pose, raised in front of anything a hover can lift, overlapping exactly as
+ * the fan does. Pointer arbitration happens here, never on the visual cards,
+ * so a card that rises, tilts or spreads its neighbours can never change
+ * which card is under the pointer, in either direction. The regions never
+ * move; only their owner changes (`handOwner`), so where the hover passes
+ * from a card to the next depends on which one is lifted, never on motion.
+ */
+function HandProxies({
+  focus,
+  geometry,
+  lifted,
+  onEnter,
+  onLeave,
+  onDown,
+  onMove,
+  onUp,
+  onCancel,
+}: {
+  focus: number;
+  geometry: THREE.BufferGeometry;
+  /** The hand card that owns the hover (the lifted one), read at each event. */
+  lifted: MutableRefObject<number | null>;
+  onEnter: (i: number, e: ThreeEvent<PointerEvent>) => void;
+  onLeave: (i: number, e: ThreeEvent<PointerEvent>) => void;
+  onDown: (i: number, e: ThreeEvent<PointerEvent>) => void;
+  onMove: (i: number, e: ThreeEvent<PointerEvent>) => void;
+  onUp: (i: number, e: ThreeEvent<PointerEvent>) => void;
+  onCancel: (i: number, e: ThreeEvent<PointerEvent>) => void;
+}) {
+  const size = useThree((s) => s.size);
+  const material = useMemo(
+    () => new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
+    [],
+  );
+  useEffect(() => () => material.dispose(), [material]);
+  const vp = { width: size.width, height: size.height };
+  return (
+    <group>
+      {cards.map((card, i) => {
+        const p = handPose(vp, i, focus);
+        // The ray passes through every overlapping proxy; one owns the event
+        // (handOwner: the lifted card's whole face, else the visible part of
+        // the fan), so no card claims a hover or a tap that belongs to the
+        // card the pointer is on.
+        const front = (e: ThreeEvent<PointerEvent>) => handOwner(e, lifted.current) === i;
+        // A proxy holding a press keeps its moves and its release when the
+        // finger has slid over a neighbour.
+        const owns = (e: ThreeEvent<PointerEvent>) =>
+          front(e) || !!(e.target as HTMLElement).hasPointerCapture?.(e.pointerId);
+        return (
+          <mesh
+            key={card.id}
+            geometry={geometry}
+            material={material}
+            position={[p.x, p.y, p.z + 2.4]}
+            rotation={[p.rx, p.ry, p.rz]}
+            scale={p.s}
+            userData={{ handIndex: i }}
+            onPointerEnter={(e) => front(e) && onEnter(i, e)}
+            onPointerLeave={(e) => onLeave(i, e)}
+            onPointerDown={(e) => front(e) && onDown(i, e)}
+            onPointerMove={(e) => owns(e) && onMove(i, e)}
+            onPointerUp={(e) => owns(e) && onUp(i, e)}
+            onPointerCancel={(e) => onCancel(i, e)}
+          />
+        );
+      })}
+    </group>
+  );
+}
+
+const GITHUB_INDEX = cards.findIndex((c) => c.id === "github");
+const INTERESTS_INDEX = cards.findIndex((c) => c.id === "interests");
+const cellWorld = new THREE.Vector3();
+
+/**
+ * Keeps the calendar mark on the card and the HTML tooltip anchored to the
+ * chosen day, every rendered frame, so both follow the card's tilt. Only
+ * the position is written here; the tooltip's content is React's.
+ */
+function CalendarDriver({
+  rig,
+  cell,
+  range,
+  tooltip,
+}: {
+  rig: Rig;
+  cell: CalendarCell | null;
+  range: 0 | 1;
+  tooltip: RefObject<HTMLDivElement>;
+}) {
+  const camera = useThree((s) => s.camera);
+  const size = useThree((s) => s.size);
+  const invalidate = useThree((s) => s.invalidate);
+  useEffect(() => {
+    invalidate();
+  }, [cell, invalidate]);
+  useFrame(() => {
+    const mark = rig.objects.calendarMark;
+    const back = rig.objects.cardBacks[GITHUB_INDEX];
+    const el = tooltip.current;
+    const layout = calendarLayouts.get(`github:${range}`);
+    if (!cell || !mark || !back || !layout) {
+      if (mark) mark.visible = false;
+      return;
+    }
+    const { u, v } = calendarCellCentre(layout, cell.week, cell.day);
+    const lx = (u - 0.5) * CARD.width;
+    const ly = (v - 0.5) * CARD.height;
+    mark.position.set(lx, ly, 0.035);
+    mark.scale.set(layout.cell * CARD.width * 1.6, layout.cellY * CARD.height * 1.6, 1);
+    mark.visible = true;
+    if (el) {
+      cellWorld.set(lx, ly, 0.06);
+      back.localToWorld(cellWorld);
+      cellWorld.project(camera);
+      const x = ((cellWorld.x + 1) / 2) * size.width;
+      const y = ((1 - cellWorld.y) / 2) * size.height;
+      const cx = Math.max(132, Math.min(size.width - 132, x));
+      el.style.transform = `translate(${cx.toFixed(1)}px, ${y.toFixed(1)}px)`;
+      el.dataset.place = y < 96 ? "below" : "above";
+    }
+  });
+  return null;
+}
+
+/**
+ * Procedural studios, built once: the cards keep the dark studio their
+ * finishes were tuned against (the scene default); the pouch and the Special
+ * Rare get their own via material.envMap.
+ */
+function useStudios(
+  later: boolean,
+  generation: number,
+): {
+  pouch: THREE.Texture | null;
+  cards: THREE.Texture | null;
+  special: THREE.Texture | null;
+} {
+  const gl = useThree((s) => s.gl);
+  const scene = useThree((s) => s.scene);
+  const invalidate = useThree((s) => s.invalidate);
+  // One generator for all three, so its programs link once.
+  const pmrem = useRef<THREE.PMREMGenerator | null>(null);
+  const [pouch, setPouch] = useState<THREE.Texture | null>(null);
+  const [rest, setRest] = useState<{ cards: THREE.Texture; special: THREE.Texture } | null>(null);
+  // The sealed first frame shows only the pouch: its studio comes first...
+  // `generation` rebuilds all three after a lost GPU context comes back: they
+  // are render targets with no copy on the CPU, so they return empty.
+  useEffect(() => {
+    pmrem.current = new THREE.PMREMGenerator(gl);
+    const t = buildStudioEnvironment(pmrem.current, "pouch");
+    setPouch(t);
+    invalidate();
+    return () => {
+      t.dispose();
+      pmrem.current?.dispose();
+      pmrem.current = null;
+    };
+  }, [gl, invalidate, generation]);
+  // ...and the cards' studios once the scene has been shown.
+  useEffect(() => {
+    if (!later) return;
+    const generator = pmrem.current ?? new THREE.PMREMGenerator(gl);
+    const cards = buildStudioEnvironment(generator, "cards");
+    const special = buildStudioEnvironment(generator, "special");
+    generator.dispose();
+    if (pmrem.current === generator) pmrem.current = null;
+    scene.environment = cards;
+    setRest({ cards, special });
+    invalidate();
+    return () => {
+      scene.environment = null;
+      cards.dispose();
+      special.dispose();
+    };
+  }, [later, scene, invalidate, gl, generation]);
+  return { pouch, cards: rest?.cards ?? null, special: rest?.special ?? null };
+}
+
+/**
+ * Allow context restoration; give up after a few seconds without it. The
+ * wait counts only while the tab is visible: a phone switching apps or a
+ * laptop asleep loses the context in the background and gets it back on
+ * return, which is no reason to fall back to the list.
+ */
+function ContextGuard({ onFailed, onRestored }: { onFailed: () => void; onRestored: () => void }) {
+  const gl = useThree((s) => s.gl);
+  const invalidate = useThree((s) => s.invalidate);
+  useEffect(() => {
+    const el = gl.domElement;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const wait = () => {
+      if (document.hidden) return;
+      document.removeEventListener("visibilitychange", wait);
+      timer = setTimeout(onFailed, 4000);
+    };
+    const lost = (e: Event) => {
+      e.preventDefault();
+      if (document.hidden) document.addEventListener("visibilitychange", wait);
+      else wait();
+    };
+    const restored = () => {
+      if (timer) clearTimeout(timer);
+      document.removeEventListener("visibilitychange", wait);
+      onRestored();
+      invalidate();
+    };
+    el.addEventListener("webglcontextlost", lost);
+    el.addEventListener("webglcontextrestored", restored);
+    return () => {
+      if (timer) clearTimeout(timer);
+      document.removeEventListener("visibilitychange", wait);
+      el.removeEventListener("webglcontextlost", lost);
+      el.removeEventListener("webglcontextrestored", restored);
+    };
+  }, [gl, invalidate, onFailed, onRestored]);
+  return null;
+}
+
+// three r185 deprecates THREE.Clock, which @react-three/fiber 8 still creates
+// for every canvas (fiber 9, which drops it, needs React 19): that one notice
+// is not ours to act on and printed on every visit. Everything else three
+// says goes to the console as before.
+THREE.setConsoleFunction((type: string, message: string, ...params: unknown[]) => {
+  if (type === "warn" && message.startsWith("THREE.Clock: This module has been deprecated")) return;
+  const out = type === "error" ? console.error : type === "warn" ? console.warn : console.log;
+  out(message, ...params);
+});
+
+const deg = (d: number) => (d * Math.PI) / 180;
+
+const tiltQuat = new THREE.Quaternion();
+const baseQuat = new THREE.Quaternion();
+const plainQuat = new THREE.Quaternion();
+const extraQuat = new THREE.Quaternion();
+const baseEuler = new THREE.Euler();
+const identityQuat = new THREE.Quaternion();
+const offset = new THREE.Vector3();
+const easeOut = (t: number) => 1 - Math.pow(1 - t, 3);
+const smooth01 = (x: number) => {
+  const t = Math.max(0, Math.min(1, x));
+  return t * t * (3 - 2 * t);
+};
+const rayLocal = new THREE.Ray();
+const invMat = new THREE.Matrix4();
+const handPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -TEAR.handZ);
+const hit = new THREE.Vector3();
+const clampN = (x: number, lo: number, hi: number) => (x < lo ? lo : x > hi ? hi : x);
+const W = PACK.width;
+
+/** The fastest a flick sends the sealed pack spinning, in radians per second. */
+const SPIN_CAP = 9;
+/**
+ * Under reduced motion a flicked pack still coasts (it never stops dead),
+ * but only for TIMING.reducedMotion: this decay brings the fastest flick
+ * down to SPIN.rest in 0.2 s (ln(450) / 0.2, about 30.5 per second, where
+ * SPIN.decay's 2.6 lets it coast for about 2.3 s).
+ */
+const REDUCED_SPIN_DECAY = Math.log(SPIN_CAP / SPIN.rest) / TIMING.reducedMotion;
+/**
+ * Milliseconds the text collection takes to hide the stage once it opens:
+ * its 200 ms fade in, plus the 40 ms a phone's row hand-over may hold it.
+ * The sealed pack's sway keeps drawing under it until then.
+ */
+const LIST_COVER_MS = 240;
+/**
+ * The landing of a drag-to-turn release: a cubic Hermite ease that leaves
+ * at the hand's own speed and arrives with none. `m0` is that speed as a
+ * multiple of the move's average (velocity × duration / distance). Above 3
+ * the card would pass its face and come back; below -1.28 a card still
+ * moving away from its face would carry on past where it was let go by
+ * more than about 8% of the way back. A negative m0 is right: the card
+ * carries on the way the hand moved, then comes back.
+ *
+ * A hand that is still, or slower than RELEASE_START toward the face, leaves
+ * at RELEASE_START: m0 = 0 alone would be smoothstep, which starts from rest
+ * (an ease-in). 1 is the landing's average speed: a still release lands like
+ * a gentle moving one. It stays under a normal drag's own m0 (about 1.16),
+ * so a moving release keeps its hand's speed; 1.5 would be a strict
+ * ease-out but would kick that drag 29% past its hand.
+ */
+const RELEASE_START = 1;
+const releaseEase = (m0: number) => {
+  const m = clampN(m0 < 0 ? m0 : Math.max(m0, RELEASE_START), -1.28, 3);
+  return (p: number) => m * (p * p * p - 2 * p * p + p) + p * p * (3 - 2 * p);
+};
+
+const camTarget = new THREE.Vector3();
+
+/** Applies the rig to the objects each rendered frame; damps tilt, integrates spin momentum. */
+function FrameDriver({
+  rig,
+  reducedMotion,
+  covered,
+}: {
+  rig: Rig;
+  reducedMotion: boolean;
+  covered: boolean;
+}) {
+  const invalidate = useThree((s) => s.invalidate);
+  const camera = useThree((s) => s.camera);
+  /** The resting sway's own clock, and how free the pack is of a hand (1 = untouched). */
+  const idleClock = useRef(0);
+  const idleFree = useRef(1);
+  /** When the text collection began to cover the stage; null while it does not. */
+  const coveredAt = useRef<number | null>(null);
+  // Behind the list the sway stops drawing (below); it is moving again on the
+  // first frame of the list's fade out.
+  useEffect(() => {
+    coveredAt.current = covered ? performance.now() : null;
+    invalidate();
+  }, [covered, invalidate]);
+  useFrame((_, delta) => {
+    const dt = Math.min(delta, 0.05);
+    // The camera: wherever the rig says (the opening scene moves it; every
+    // interactive phase keeps it on the product axis).
+    const c = rig.camera;
+    camera.position.set(c.x, c.y, c.z);
+    camTarget.set(c.tx, c.ty, c.tz);
+    camera.lookAt(camTarget);
+    // The lens: 1 except while the opening shot carries the still's push-in,
+    // read at this frame's time so the cut from the still changes no pixel.
+    const zoom = entranceZoom(rig);
+    if ((camera as THREE.PerspectiveCamera).zoom !== zoom) {
+      (camera as THREE.PerspectiveCamera).zoom = zoom;
+      camera.updateProjectionMatrix();
+    }
+    // The grazing light goes where the rig placed it and fades with its gain.
+    const graze = rig.objects.grazeLight;
+    if (graze) {
+      // Never toggled: a light appearing would recompile every material mid-shot.
+      graze.position.set(rig.graze.x, rig.graze.y, rig.graze.z);
+      graze.intensity = Math.max(0, rig.graze.gain);
+    }
+    const k = 1 - Math.exp(-TILT.damping * dt);
+    let moving = false;
+    const damp = (t: Tilt) => {
+      t.x += (t.tx - t.x) * k;
+      t.y += (t.ty - t.y) * k;
+      if (Math.abs(t.tx - t.x) > 0.0005 || Math.abs(t.ty - t.y) > 0.0005) moving = true;
+    };
+    rig.cardTilt.forEach(damp);
+
+    // Spin: momentum after release, or easing back to the front before opening.
+    if (rig.packReturn) {
+      const t = easeOut(Math.min(1, rig.packReturn.t));
+      rig.packSpin.slerpQuaternions(rig.packReturn.from, identityQuat, t);
+      if (rig.packReturn.t >= 1) {
+        rig.packSpin.identity();
+        rig.packReturn = null;
+      }
+      moving = true;
+    } else if (!rig.packGrabbed) {
+      const speed = Math.hypot(rig.packVel.x, rig.packVel.y);
+      if (speed > SPIN.rest) {
+        spinBy(rig, rig.packVel.x * dt, rig.packVel.y * dt);
+        const decay = Math.exp(-(reducedMotion ? REDUCED_SPIN_DECAY : SPIN.decay) * dt);
+        rig.packVel.x *= decay;
+        rig.packVel.y *= decay;
+        moving = true;
+      } else if (speed > 0) {
+        rig.packVel.x = 0;
+        rig.packVel.y = 0;
+      }
+    }
+
+    // Shadow softness follows what is lifted: tight near the wall, wide for a
+    // card held toward the camera.
+    const key = rig.objects.keyLight;
+    if (key) {
+      const radius = 8 + 22 * rig.shadowSoft;
+      if (Math.abs(key.shadow.radius - radius) > 0.01) key.shadow.radius = radius;
+    }
+
+    const pack = rig.objects.pack;
+    // Handling: the pouch leans a touch into the pull while its strip is torn,
+    // kicks back briefly when the lid lets go, and tips its mouth toward the
+    // camera as it opens, straightening again as the wrapper slides off.
+    const t = rig.tear;
+    const held = t.progress * (1 - smooth01(t.flight / 0.2));
+    const tip = t.mouth * (1 - smooth01(rig.withdraw / 0.7));
+    // The resting sway: gives way at once to a hand on the pack (a spin, a
+    // grip on the seal) and drifts back in slowly once it lets go.
+    const handled =
+      rig.packGrabbed ||
+      rig.packReturn !== null ||
+      Math.hypot(rig.packVel.x, rig.packVel.y) > SPIN.rest ||
+      t.holding ||
+      t.progress > 0;
+    const rate = handled ? IDLE.yieldRate : IDLE.returnRate;
+    idleFree.current += ((handled ? 0 : 1) - idleFree.current) * (1 - Math.exp(-rate * dt));
+    const sway = rig.idle.v * idleFree.current;
+    let swayY = 0;
+    let swayX = 0;
+    let swayYaw = 0;
+    let swayZ = 0;
+    if (sway > 0.0005) {
+      idleClock.current += dt;
+      const wave = (period: number) => Math.sin((2 * Math.PI * idleClock.current) / period);
+      const P = IDLE.periods;
+      swayYaw = sway * deg(IDLE.turn) * wave(P.turn);
+      swayX = sway * deg(IDLE.nod) * wave(P.nod);
+      swayZ = sway * deg(IDLE.lean) * wave(P.lean);
+      swayY = -sway * IDLE.float * PACK.height * rig.pack.s * wave(P.float);
+      // Once the list hides the stage nothing of it shows: it stops waking
+      // the renderer and picks up at the same phase when the list goes.
+      const hidden =
+        coveredAt.current !== null && performance.now() - coveredAt.current >= LIST_COVER_MS;
+      if (!hidden) moving = true;
+    } else if (rig.idle.v === 0) {
+      idleClock.current = 0;
+    }
+    baseEuler.set(rig.pack.rx, rig.pack.ry, rig.pack.rz);
+    plainQuat.setFromEuler(baseEuler);
+    baseEuler.set(
+      rig.pack.rx - 0.06 * t.recoil + 0.02 * held - 0.3 * tip + swayX,
+      rig.pack.ry + 0.05 * held + swayYaw,
+      rig.pack.rz - 0.03 * held + swayZ,
+    );
+    baseQuat.setFromEuler(baseEuler);
+    // The stack inside rides with everything the pouch does: spin and handling.
+    extraQuat.copy(rig.packSpin).multiply(baseQuat).multiply(plainQuat.invert());
+    if (pack) {
+      pack.position.set(rig.pack.x, rig.pack.y + swayY, rig.pack.z);
+      pack.scale.setScalar(rig.pack.s);
+      pack.quaternion.copy(rig.packSpin).multiply(baseQuat);
+    }
+    rig.cards.forEach((p, i) => {
+      const g = rig.objects.cards[i];
+      if (g) {
+        applyPose(g, p);
+        // The hover's lift, along the card's own tilt (liftAlong).
+        const up = liftAlong(p.rz, rig.lift[i].v);
+        g.position.x += up.x;
+        g.position.y += up.y;
+        if (rig.cardsInPack) {
+          // The stack rides inside the pouch: rotate about the pack's centre.
+          offset
+            .set(p.x - rig.pack.x, p.y - rig.pack.y, p.z - rig.pack.z)
+            .applyQuaternion(extraQuat);
+          g.position.set(
+            rig.pack.x + offset.x,
+            rig.pack.y + offset.y + swayY,
+            rig.pack.z + offset.z,
+          );
+          tiltQuat.setFromEuler(g.rotation);
+          g.quaternion.copy(extraQuat).multiply(tiltQuat);
+        }
+      }
+      const tg = rig.objects.cardTiltGroups[i];
+      if (tg) tg.rotation.set(rig.cardTilt[i].x, rig.cardTilt[i].y, 0);
+      const fg = rig.objects.cardFlipGroups[i];
+      if (fg) {
+        const f = rig.flip[i].v;
+        const gx = rig.grab[i].v;
+        fg.rotation.set(gx, f * Math.PI, 0);
+        // Edge-on it comes forward a little so it never clips what is behind it.
+        fg.position.z = Math.max(Math.abs(Math.sin(f * Math.PI)), Math.abs(Math.sin(gx))) * 0.9;
+      }
+    });
+    if (moving) invalidate();
+  });
+  return null;
+}
+
+/**
+ * The key light, the scene's only shadow caster. Variance shadow maps give
+ * clean soft edges; the blur radius is driven by the rig so shadows tighten
+ * when objects rest near the wall (sealed, hand) and widen when a card is
+ * lifted toward the camera (inspection), the way a contact shadow behaves.
+ */
+function KeyLight({
+  rig,
+  mapSize,
+  blurSamples,
+}: {
+  rig: Rig;
+  mapSize: number;
+  blurSamples: number;
+}) {
+  const ref = useRef<THREE.DirectionalLight>(null);
+  useEffect(() => {
+    rig.objects.keyLight = ref.current;
+    return () => {
+      rig.objects.keyLight = null;
+    };
+  }, [rig]);
+  return (
+    <directionalLight
+      ref={ref}
+      position={[3, 5.5, 12]}
+      intensity={0.72}
+      castShadow
+      shadow-mapSize={[mapSize, mapSize]}
+      shadow-bias={-0.0001}
+      shadow-normalBias={0.02}
+      shadow-radius={8}
+      shadow-blurSamples={blurSamples}
+      shadow-camera-left={-16}
+      shadow-camera-right={16}
+      shadow-camera-top={11}
+      shadow-camera-bottom={-11}
+      shadow-camera-near={1}
+      shadow-camera-far={40}
+    />
+  );
+}
+
+/**
+ * The grazing light of the opening scene: a narrow source, no shadow, that
+ * sweeps across the sealed corner and settles into a faint rim on the strip.
+ */
+function GrazeLight({ rig }: { rig: Rig }) {
+  const ref = useRef<THREE.DirectionalLight>(null);
+  useEffect(() => {
+    rig.objects.grazeLight = ref.current;
+    return () => {
+      rig.objects.grazeLight = null;
+    };
+  }, [rig]);
+  return <directionalLight ref={ref} position={[3.5, 7.5, 5.5]} intensity={ENTRANCE.graze.rest} />;
+}
+
+/**
+ * The stage behind everything: an invisible plane that only shows the
+ * shadows falling on it. It sits just behind the pack's back, so the pouch
+ * reads as grounded while lifted cards throw softer, wider shadows.
+ */
+function Wall() {
+  const size = useThree((s) => s.size);
+  const s = packPose({ width: size.width, height: size.height }).s;
+  return (
+    <mesh receiveShadow position={[0, 0, -1.05 * s]}>
+      <planeGeometry args={[120, 90]} />
+      <shadowMaterial transparent opacity={0.13} color="#2b332a" depthWrite={false} />
+    </mesh>
+  );
+}
+
+function SceneContent({
+  state,
+  dispatch,
+  rig,
+  reducedMotion,
+  covered,
+  github,
+  calendar,
+  calendarRange,
+  onCalendar,
+  game,
+  onTile,
+  tooltipRef,
+  onHover,
+  willArrive,
+  onBeat,
+  onReady,
+  onTexturesReady,
+  generation,
+}: Omit<SceneProps, "onFailed"> & { generation: number }) {
+  const calendarRangeRef = useRef(calendarRange);
+  calendarRangeRef.current = calendarRange;
+  const gameRef = useRef(game);
+  gameRef.current = game;
+  ensureSpin(rig);
+  const size = useThree((s) => s.size);
+  // The GPU budget follows the device, not the window's width (lowPowerDevice).
+  const lowPower = lowPowerDevice();
+  const shadowMap = lowPower ? 768 : 1024;
+  const invalidate = useThree((s) => s.invalidate);
+  const gl = useThree((s) => s.gl);
+  const textures = usePackTextures(github, state.phase !== "loading" && state.phase !== "arriving");
+  const [afterReady, setAfterReady] = useState(false);
+  const studios = useStudios(afterReady, generation);
+  const scene = useThree((s) => s.scene);
+  const camera = useThree((s) => s.camera);
+
+  // Ready means seen: once the pack's skin and the studios exist, the
+  // shaders are compiled, one frame is rendered with them, and only then the
+  // HTML layer is told the scene may be shown. Never twice.
+  // Nothing renders before that frame: every partial frame (no studio yet,
+  // no print yet) linked its own shader programs, about two thirds of the
+  // wait. The cards stay out of it too: they are hidden inside the sealed
+  // pack, and compile in the background once the scene is showing.
+  const armed = useRef(false);
+  const announced = useRef(false);
+  const cardsGroup = useRef<THREE.Group>(null);
+  useLayoutEffect(() => {
+    if (announced.current) return;
+    scene.visible = false;
+    if (cardsGroup.current) cardsGroup.current.visible = false;
+  }, [scene]);
+  useEffect(() => {
+    if (!textures.pouch || !studios.pouch || announced.current) return;
+    scene.visible = true;
+    for (const child of scene.children)
+      if (child !== cardsGroup.current) gl.compile(child, camera, scene);
+    armed.current = true;
+    invalidate();
+  }, [textures.pouch, studios.pouch, gl, scene, camera, invalidate]);
+  useFrame(() => {
+    if (!armed.current || announced.current) return;
+    announced.current = true;
+    armed.current = false;
+    // After this frame is presented.
+    requestAnimationFrame(() => {
+      onReady();
+      setAfterReady(true);
+    });
+  });
+  useEffect(() => {
+    const g = cardsGroup.current;
+    if (!studios.special || !g) return;
+    let alive = true;
+    precompile(gl, g, camera, scene).then(() => {
+      if (!alive) return;
+      g.visible = true;
+      invalidate();
+    });
+    return () => {
+      alive = false;
+    };
+  }, [studios.special, gl, camera, scene, invalidate]);
+  // The cards' own textures arrive after the settle and change their shader
+  // programs; linked at render time that froze the resting sway for about
+  // 90 ms. While the cards are still inside the sealed pack (unseen), hide
+  // them, let two frames apply the new maps, link in the background, then
+  // show them one card every other frame: each card's first draw uploads its
+  // loop's first frame (about 7 ms), and all five in one frame still dropped
+  // two frames of the sway (measured 33 ms).
+  useLayoutEffect(() => {
+    const g = cardsGroup.current;
+    if (!textures.cards || !g || !rig.cardsInPack || !announced.current) return;
+    g.visible = false;
+    let alive = true;
+    const every = () => g.children.forEach((c) => (c.visible = true));
+    const reveal = (k: number) => {
+      if (!alive) return;
+      if (k >= g.children.length) return;
+      g.children[k].visible = true;
+      invalidate();
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => reveal(k + 1));
+      });
+    };
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        precompile(gl, g, camera, scene).then(() => {
+          if (!alive) return;
+          g.children.forEach((c) => (c.visible = false));
+          g.visible = true;
+          reveal(0);
+        });
+      });
+    });
+    invalidate();
+    return () => {
+      alive = false;
+      cancelAnimationFrame(frame);
+      every();
+      g.visible = true;
+    };
+  }, [textures.cards, rig, gl, camera, scene, invalidate]);
+  useEffect(() => {
+    if (textures.cards) onTexturesReady?.();
+  }, [textures.cards, onTexturesReady]);
+  const geometry = useMemo(() => ({ face: cardFaceGeometry(), edge: cardEdgeGeometry() }), []);
+  useEffect(
+    () => () => {
+      geometry.face.dispose();
+      geometry.edge.dispose();
+    },
+    [geometry],
+  );
+
+  // One owner for playback, including live preference and visibility changes.
+  // Pausing keeps the approved artwork's current frame, or its loaded poster.
+  // Every loop also runs while the sealed pack shows it on its cover.
+  useEffect(() => {
+    if (!textures.cards) return;
+    const onVisibility = () => {
+      const hidden = document.visibilityState === "hidden" || reducedMotion || covered;
+      const shown =
+        state.phase === "opening" || state.phase === "hand" || state.phase === "inspecting";
+      const packShown =
+        state.phase === "arriving" || state.phase === "sealed" || state.phase === "tearing";
+      textures.cards!.videos.forEach((t) => {
+        const v = t.image as HTMLVideoElement;
+        if (hidden || !(shown || packShown)) v.pause();
+        else v.play().catch(() => {});
+      });
+      if (!hidden) invalidate();
+    };
+    onVisibility();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [textures.cards, state.phase, reducedMotion, covered, invalidate]);
+  useEffect(() => {
+    if (process.env.NODE_ENV !== "production")
+      (window as unknown as { __packGl?: unknown }).__packGl = gl;
+    // three's shader error checks read each program's log on its first draw,
+    // which waits for the driver's link: about 6 ms per program, five at once
+    // when the cards first draw inside the sealed pack. The shaders are fixed,
+    // so the checks only cost frames; `?debug=gl` turns them back on in development.
+    gl.debug.checkShaderErrors =
+      process.env.NODE_ENV !== "production" &&
+      new URLSearchParams(window.location.search).get("debug") === "gl";
+  }, [gl]);
+
+  // Latest state for handlers without re-binding them every render.
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const vp = useRef({ width: size.width, height: size.height });
+  vp.current = { width: size.width, height: size.height };
+
+  /** A press on a card; `calendar` marks a press that began on a calendar day and stays there. */
+  // `downUv` is the press's own uv vector: while the pointer is captured, fiber
+  // hands that same intersection back whenever the ray misses the card, so a
+  // delivered uv that *is* this instance means "not over the card any more".
+  const cardGesture = useRef<{
+    g: Gesture;
+    index: number;
+    /** Pressed on a hand proxy: the proxies own it, never the visual cards. */
+    hand?: boolean;
+    calendar?: boolean;
+    downUv?: THREE.Vector2;
+  } | null>(null);
+  const suppressor = useRef(new ClickSuppressor()).current;
+
+  /** Ends a capture on release, so fiber has nothing left to flush afterwards. */
+  const release = (e: ThreeEvent<PointerEvent>) => {
+    (e.target as HTMLElement).releasePointerCapture?.(e.pointerId);
+  };
+  const capture = (e: ThreeEvent<PointerEvent>) => {
+    (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
+  };
+
+  /* ---------- The printed action on the reverse is a real link ---------- */
+  // The action's paper plate in texture UV (see drawBackScene), with a little
+  // slack around it.
+  const overReverseAction = (i: number, e: ThreeEvent<PointerEvent>): boolean => {
+    const s = stateRef.current;
+    if (s.phase !== "inspecting" || s.index !== i || s.side !== "back" || !e.uv) return false;
+    if (!cards[i].primaryAction) return false;
+    const u = e.uv.x;
+    const v = e.uv.y;
+    // A finger gets the reverse's whole footer zone (about 50 px tall on a
+    // small phone, against 23 for the exact band): a near miss used to turn
+    // the card over instead of opening its page.
+    if (e.pointerType === "touch") return u > 0.02 && u < 0.7 && v > 0 && v < 0.2;
+    const p = actionPlates.get(cards[i].id);
+    const slack = 0.015;
+    return (
+      !!p &&
+      u > p.x - slack &&
+      u < p.x + p.w + slack &&
+      1 - v > p.y - slack &&
+      1 - v < p.y + p.h + slack
+    );
+  };
+  const activateAction = useCallback(
+    (i: number) => {
+      const action = cards[i].primaryAction;
+      if (!action) return;
+      if (action.kind === "unfold") dispatch({ type: "UNFOLD", route: action.route });
+      else window.open(action.href, "_blank", "noopener,noreferrer");
+    },
+    [dispatch],
+  );
+  /** Where a row of the reverse leads, under the pointer; a finger gets more slack. */
+  const rowHref = (i: number, e: ThreeEvent<PointerEvent>): string | null => {
+    const s = stateRef.current;
+    if (s.phase !== "inspecting" || s.index !== i || s.side !== "back" || !e.uv) return null;
+    const slack = e.pointerType === "touch" ? 0.02 : 0.012;
+    return rowLinkAt(cards[i].id, e.uv.x, e.uv.y, slack)?.href ?? null;
+  };
+  const setCursor = useCallback(
+    (c: string) => {
+      if (gl.domElement.style.cursor !== c) gl.domElement.style.cursor = c;
+    },
+    [gl],
+  );
+
+  /* ---------- The printed calendar: a day under the pointer ---------- */
+  const calendarAt = (i: number, e: ThreeEvent<PointerEvent>) => {
+    const s = stateRef.current;
+    if (i !== GITHUB_INDEX || !github || !e.uv) return null;
+    if (s.phase !== "inspecting" || s.index !== i || s.side !== "back") return null;
+    const layout = calendarLayouts.get(`github:${calendarRangeRef.current}`);
+    return layout ? calendarCellAt(layout, e.uv.x, e.uv.y) : null;
+  };
+  /** The game's tile under a point of the Interests reverse: -1 in a gap, null off the grid. */
+  const tileUnder = (i: number, e: ThreeEvent<PointerEvent>): number | null => {
+    const s = stateRef.current;
+    if (i !== INTERESTS_INDEX || !gameRef.current || !e.uv) return null;
+    if (s.phase !== "inspecting" || s.index !== i || s.side !== "back") return null;
+    return tileAt(e.uv.x, e.uv.y);
+  };
+  const lastPointerCell = useRef<string | null>(null);
+  const pointCalendar = useCallback(
+    (cell: { week: number; day: number } | null) => {
+      const key = cell ? `${cell.week}-${cell.day}` : null;
+      if (key === lastPointerCell.current) return;
+      lastPointerCell.current = key;
+      onCalendar(cell ? { ...cell, source: "pointer" } : null, "pointer");
+    },
+    [onCalendar],
+  );
+  useEffect(() => {
+    // A tear keeps the grabbing cursor its press set; finishTear clears it.
+    if (state.phase !== "hand" && state.phase !== "inspecting" && state.phase !== "tearing")
+      setCursor("");
+  }, [state.phase, setCursor]);
+
+  /* ---------- Tear strip: the hand pinches the corner and pulls ---------- */
+  const spin = useRef<{
+    id: number;
+    x: number;
+    y: number;
+    t: number;
+    vx: number;
+    vy: number;
+    dragging: boolean;
+    /** The last move it took: one move can reach a turned pack's lid and the body both. */
+    last?: PointerEvent;
+  } | null>(null);
+
+  /** One drag of the strip: where the pointer met the hand plane at the start, and its pace. */
+  const tear = useRef<{
+    id: number;
+    start: THREE.Vector3;
+    origin: Vec3;
+    lastX: number;
+    lastT: number;
+    vx: number;
+    /** Where the press began on screen, and whether it has moved past a tap since. */
+    x: number;
+    y: number;
+    moved: boolean;
+  } | null>(null);
+
+  /** Pointers held down right now, as the window sees them. */
+  const held = useRef(new Set<number>());
+  useEffect(() => {
+    const press = (e: PointerEvent) => held.current.add(e.pointerId);
+    const lift = (e: PointerEvent) => held.current.delete(e.pointerId);
+    window.addEventListener("pointerdown", press, true);
+    window.addEventListener("pointerup", lift, true);
+    window.addEventListener("pointercancel", lift, true);
+    return () => {
+      window.removeEventListener("pointerdown", press, true);
+      window.removeEventListener("pointerup", lift, true);
+      window.removeEventListener("pointercancel", lift, true);
+    };
+  }, []);
+  /**
+   * Another pointer still holds a gesture (a seal pull, a spin, a swipe or a
+   * turn): a second finger or a palm never takes it over. A gesture whose
+   * pointer is no longer down blocks nothing, and each is checked on its own,
+   * so a stale one never hides a live one.
+   */
+  const heldByOther = (e: ThreeEvent<PointerEvent>): boolean =>
+    [tear.current?.id, spin.current?.id, cardGesture.current?.g.pointerId].some(
+      (id) => id !== undefined && id !== e.pointerId && held.current.has(id),
+    );
+
+  /** Where the pointer's ray meets the hand plane, in pack-local centimetres. */
+  const handPoint = useCallback(
+    (e: ThreeEvent<PointerEvent>, out: THREE.Vector3): boolean => {
+      const pack = rig.objects.pack;
+      if (!pack) return false;
+      invMat.copy(pack.matrixWorld).invert();
+      rayLocal.copy(e.ray).applyMatrix4(invMat);
+      return rayLocal.intersectPlane(handPlane, out) !== null;
+    },
+    [rig],
+  );
+
+  /**
+   * Moves the hand for a pointer position; returns the progress it implies.
+   * The pace along the seam is measured from moves only (a release carries
+   * no new displacement and would only dilute it).
+   */
+  const followPointer = useCallback(
+    (e: ThreeEvent<PointerEvent>, measure = true): number => {
+      const g = tear.current;
+      if (!g || !handPoint(e, hit)) return rig.tear.progress;
+      const rest = g.origin;
+      const target = rig.tear.handTarget;
+      target.x = rest.x + (hit.x - g.start.x);
+      target.y = clampN(rest.y + (hit.y - g.start.y), tearY - 0.8, tearY + 3);
+      target.z = TEAR.handZ;
+      if (measure) {
+        const dt = Math.max(1, e.timeStamp - g.lastT) / 1000;
+        g.vx = g.vx * 0.5 + ((target.x - g.lastX) / dt) * 0.5;
+        g.lastX = target.x;
+        g.lastT = e.timeStamp;
+      }
+      return Math.max(0, Math.min(1, (target.x + W / 2 - 0.15) / (W - 0.15)));
+    },
+    [rig, handPoint],
+  );
+
+  const onStripDown = useCallback(
+    (e: ThreeEvent<PointerEvent>) => {
+      if (stateRef.current.phase !== "sealed" || tear.current) return;
+      if (heldByOther(e)) {
+        e.stopPropagation();
+        return;
+      }
+      // While a put-away is still bringing the pack home the seal is not under
+      // its hit plane yet: the press falls through, as on any other part of the
+      // pack. A tear started here would stop the return halfway.
+      if (rig.withdraw > 0.001) return;
+      // A rotated pack can't be torn; grabbing the lid area spins it instead.
+      if (packFacing(rig) < SPIN.frontFacing) {
+        onBodyDownRef.current?.(e);
+        return;
+      }
+      const start = new THREE.Vector3();
+      if (!handPoint(e, start)) return;
+      e.stopPropagation();
+      capture(e);
+      rig.packVel.x = 0;
+      rig.packVel.y = 0;
+      gsap.killTweensOf(rig.tear);
+      gsap.killTweensOf(rig.tear.handTarget);
+      const rest = { ...rig.tear.hand };
+      rig.tear.handTarget = { ...rest };
+      rig.tear.holding = true;
+      tear.current = {
+        id: e.pointerId,
+        start,
+        origin: rest,
+        lastX: rest.x,
+        lastT: e.timeStamp,
+        vx: 0,
+        x: e.clientX,
+        y: e.clientY,
+        moved: false,
+      };
+      if (e.pointerType !== "touch") setCursor("grabbing");
+      dispatch({ type: "TEAR_START" });
+    },
+    [dispatch, rig, handPoint, setCursor],
+  );
+
+  const onStripMove = useCallback(
+    (e: ThreeEvent<PointerEvent>) => {
+      const g = tear.current;
+      if (!g) {
+        // A spin begun on a turned pack's lid holds the lid's hit plane: its
+        // moves come here, and turn the pack as they would on the body.
+        if (spin.current?.id === e.pointerId) {
+          onBodyMoveRef.current(e);
+          return;
+        }
+        // Not while a put-away brings the pack home: a press there falls through.
+        if (
+          stateRef.current.phase === "sealed" &&
+          rig.withdraw <= 0.001 &&
+          e.pointerType !== "touch"
+        )
+          setCursor("grab");
+        return;
+      }
+      if (g.id !== e.pointerId) return;
+      if (!g.moved && Math.hypot(e.clientX - g.x, e.clientY - g.y) > GESTURE.dragThreshold)
+        g.moved = true;
+      e.stopPropagation();
+      const p = followPointer(e);
+      invalidate();
+      // The lid lets go in the hand once the seam is all but torn.
+      if (p >= TEAR.finish) {
+        tear.current = null;
+        rig.tear.holding = false;
+        if (e.pointerType !== "touch") setCursor("");
+        dispatch({ type: "OPEN" });
+      }
+    },
+    [rig, invalidate, followPointer, dispatch, setCursor],
+  );
+
+  const finishTear = useCallback(
+    (e: ThreeEvent<PointerEvent> | null, cancel: boolean) => {
+      const g = tear.current;
+      if (!g) return;
+      if (e && g.id !== e.pointerId) return;
+      if (e) release(e);
+      tear.current = null;
+      rig.tear.holding = false;
+      setCursor("");
+      const phase = stateRef.current.phase;
+      if (phase !== "tearing" && phase !== "sealed") return;
+      // A tap on the seal opens, like a tap on the pack.
+      if (e && !cancel && !g.moved) {
+        dispatch({ type: "OPEN" });
+        return;
+      }
+      // The release position counts too, and so does a flick along the seam.
+      let p = rig.tear.progress;
+      if (e && !cancel) {
+        tear.current = g;
+        p = Math.max(p, followPointer(e, false));
+        tear.current = null;
+      }
+      const stale = !e || e.timeStamp - g.lastT > 90;
+      const flick = !stale && g.vx > TEAR.flick && p > 0.2;
+      if (!cancel && (p >= TEAR.commit || flick)) {
+        dispatch({ type: "OPEN" });
+        return;
+      }
+      if (phase === "tearing") dispatch({ type: "TEAR_CANCEL" });
+      // The sealed phase owns cancellation's return, from the live hand.
+    },
+    [dispatch, rig, followPointer, setCursor],
+  );
+
+  const onStripUp = useCallback(
+    (e: ThreeEvent<PointerEvent>) => {
+      finishTear(e, false);
+      // A spin begun on a turned pack's lid holds the lid's hit plane, so a
+      // release over the lid alone never reaches the body: it ends here, as
+      // it would there (a tap opens, a drag keeps its momentum). A spin left
+      // running would keep the resting sway away and turn the pack under a
+      // hovering mouse.
+      if (spin.current?.id === e.pointerId) onBodyUpRef.current(e);
+    },
+    [finishTear],
+  );
+  const onStripCancel = useCallback(
+    (e: ThreeEvent<PointerEvent>) => finishTear(e, true),
+    [finishTear],
+  );
+  const onStripLeave = useCallback(() => {
+    if (!tear.current) setCursor("");
+  }, [setCursor]);
+
+  // Lost capture (e.g. the browser took over a scroll) ends any gesture.
+  useEffect(() => {
+    const el = gl.domElement;
+    const lost = (e: Event) => {
+      // Capture is also released after every ordinary pointerup; only a loss
+      // while the button is still held means the gesture was taken from us.
+      if ((e as PointerEvent).buttons === 0) return;
+      if (tear.current) finishTear(null, true);
+      cardGesture.current = null;
+      spin.current = null;
+      rig.packGrabbed = false;
+    };
+    el.addEventListener("lostpointercapture", lost);
+    return () => el.removeEventListener("lostpointercapture", lost);
+  }, [gl, finishTear, rig]);
+
+  /* ---------- Pack body: trackball spin with momentum; tap opens ---------- */
+  const onBodyDown = useCallback(
+    (e: ThreeEvent<PointerEvent>) => {
+      if (stateRef.current.phase !== "sealed" || tear.current) return;
+      e.stopPropagation();
+      if (heldByOther(e)) return;
+      capture(e);
+      rig.packGrabbed = true;
+      rig.packVel.x = 0;
+      rig.packVel.y = 0;
+      rig.packReturn = null;
+      spin.current = {
+        id: e.pointerId,
+        x: e.clientX,
+        y: e.clientY,
+        t: e.timeStamp,
+        vx: 0,
+        vy: 0,
+        dragging: false,
+      };
+    },
+    [rig],
+  );
+  const onBodyDownRef = useRef(onBodyDown);
+  onBodyDownRef.current = onBodyDown;
+
+  const onBodyMove = useCallback(
+    (e: ThreeEvent<PointerEvent>) => {
+      const g = spin.current;
+      if (!g || g.id !== e.pointerId || g.last === e.nativeEvent) return;
+      g.last = e.nativeEvent;
+      e.stopPropagation();
+      const dx = e.clientX - g.x;
+      const dy = e.clientY - g.y;
+      const dt = Math.max(1, e.timeStamp - g.t) / 1000;
+      if (!g.dragging && Math.hypot(e.clientX - g.x, e.clientY - g.y) > GESTURE.dragThreshold)
+        g.dragging = true;
+      if (!g.dragging) {
+        // Still within the tap threshold: keep the origin so a tap doesn't rotate.
+        return;
+      }
+      spinBy(rig, dy * SPIN.perPx, dx * SPIN.perPx);
+      // Smoothed angular velocity for the release momentum.
+      g.vx = g.vx * 0.5 + ((dy * SPIN.perPx) / dt) * 0.5;
+      g.vy = g.vy * 0.5 + ((dx * SPIN.perPx) / dt) * 0.5;
+      g.x = e.clientX;
+      g.y = e.clientY;
+      g.t = e.timeStamp;
+      invalidate();
+    },
+    [rig, invalidate],
+  );
+  const onBodyMoveRef = useRef(onBodyMove);
+  onBodyMoveRef.current = onBodyMove;
+
+  const onBodyUp = useCallback(
+    (e: ThreeEvent<PointerEvent>) => {
+      const g = spin.current;
+      if (!g || g.id !== e.pointerId) return;
+      e.stopPropagation();
+      release(e);
+      spin.current = null;
+      rig.packGrabbed = false;
+      if (!g.dragging) {
+        if (stateRef.current.phase === "sealed") dispatch({ type: "OPEN" });
+        return;
+      }
+      suppressor.suppress(e.timeStamp);
+      // Momentum only if the last movement was recent (a held-still release stops dead).
+      const stale = e.timeStamp - g.t > 80;
+      rig.packVel.x = stale ? 0 : clampN(g.vx, -SPIN_CAP, SPIN_CAP);
+      rig.packVel.y = stale ? 0 : clampN(g.vy, -SPIN_CAP, SPIN_CAP);
+      invalidate();
+    },
+    [rig, dispatch, invalidate, suppressor],
+  );
+  const onBodyUpRef = useRef(onBodyUp);
+  onBodyUpRef.current = onBodyUp;
+
+  const onBodyCancel = useCallback(() => {
+    spin.current = null;
+    rig.packGrabbed = false;
+    invalidate();
+  }, [rig, invalidate]);
+
+  /* ---------- Cards ---------- */
+  /* ---------- Hover: lift out of the fan; the hand opens around it ---------- */
+  const hovered = useRef<number | null>(null);
+  /** `cap` bounds each move's end in seconds (keys keep their own pace); the pointer has none. */
+  const applyHover = useCallback(
+    (h: number | null, cap = Infinity) => {
+      const s = stateRef.current;
+      if (s.phase !== "hand") return;
+      hovered.current = h;
+      rig.cards.forEach((c, i) => {
+        const base = handPose(vp.current, i, s.focus);
+        let dx = 0;
+        if (h !== null && i !== h) {
+          // The hand opens at the lifted card: the card on its right slides
+          // off it, the one on its left eases away, less further out.
+          const d = i - h;
+          const part = d > 0 ? HAND.hoverPartRight : -HAND.hoverPartLeft;
+          dx = (part * CARD.width * base.s) / Math.abs(d);
+        }
+        gsap.to(c, {
+          x: base.x + dx,
+          duration: Math.min(TIMING.hover + 0.04, cap),
+          ease: "power3.out",
+          overwrite: "auto",
+          onUpdate: invalidate,
+        });
+        // No card changes places with another: the lifted card rises out of
+        // its place and sinks back into it, under the card on its right.
+        const rising = h === i;
+        const sinking = !rising && rig.lift[i].v > 0.001;
+        gsap.to(rig.lift[i], {
+          v: rising ? HAND.hoverLift : 0,
+          duration: Math.min(sinking ? TIMING.hoverOut : TIMING.hover, cap),
+          ease: "power3.out",
+          overwrite: true,
+          onUpdate: invalidate,
+        });
+      });
+    },
+    [rig, invalidate],
+  );
+
+  /* ---------- The hand: proxies own hover, taps and swipes ---------- */
+  /**
+   * A finger dragging across the hand on a phone: the fan follows it, from
+   * wherever it was when the drag began (`from`, world units off its rest).
+   */
+  const swipe = useRef<{ from: number; vx: number; lastX: number; lastT: number } | null>(null);
+  /** The fan comes back to its focus from wherever the finger left it. */
+  const settleHand = useCallback(() => {
+    const s = stateRef.current;
+    if (s.phase !== "hand") return;
+    rig.cards.forEach((c, k) => {
+      gsap.to(c, {
+        x: handPose(vp.current, k, s.focus).x,
+        // Reduced motion shortens the settle, never cuts it.
+        duration: reducedMotion ? TIMING.reducedMotion : TIMING.gestureSettle,
+        ease: "power3.out",
+        overwrite: "auto",
+        onUpdate: invalidate,
+      });
+    });
+  }, [rig, reducedMotion, invalidate]);
+  const hoverOwner = useCallback(
+    (i: number | null, cap?: number) => {
+      if (hovered.current === i) return;
+      applyHover(i, cap);
+      onHover?.(i);
+    },
+    [applyHover, onHover],
+  );
+  // On a desktop the fan never moves with focus, so keys show it the way a
+  // pointer does: the focused card takes the hover, at the keys' pace.
+  useEffect(() => {
+    if (state.phase !== "hand" || state.via !== "keyboard" || isMobile(vp.current)) return;
+    // The hand's timeline has just reset every lift, the hovered card's too.
+    hovered.current = null;
+    hoverOwner(state.focus, reducedMotion ? TIMING.reducedMotion : TIMING.keyboard);
+  }, [state, hoverOwner, reducedMotion]);
+  const onHandEnter = useCallback(
+    (i: number, e: ThreeEvent<PointerEvent>) => {
+      if (stateRef.current.phase !== "hand") return;
+      if (e.pointerType !== "touch") setCursor("pointer");
+      if (e.pointerType === "touch" || reducedMotion || isMobile(vp.current)) return;
+      hoverOwner(i);
+    },
+    [hoverOwner, reducedMotion, setCursor],
+  );
+  const onHandLeave = useCallback(
+    (i: number, e: ThreeEvent<PointerEvent>) => {
+      if (hovered.current === i) {
+        // Still over the hand, the card now under the pointer takes the hover
+        // from this one directly. Fiber sends this leave before that card's
+        // move, so clearing it here left a moment of no hover: the card
+        // leaving dropped on the entrance timing.
+        const next = handOwner(e, i);
+        const takes =
+          next !== null && e.pointerType !== "touch" && !reducedMotion && !isMobile(vp.current);
+        hoverOwner(takes ? next : null);
+      }
+      if (!cardGesture.current) setCursor("");
+    },
+    [hoverOwner, setCursor, reducedMotion],
+  );
+  const onHandDown = useCallback(
+    (i: number, e: ThreeEvent<PointerEvent>) => {
+      if (stateRef.current.phase !== "hand" || heldByOther(e)) return;
+      capture(e);
+      cardGesture.current = {
+        g: beginGesture(e.pointerId, e.clientX, e.clientY, e.timeStamp),
+        index: i,
+        hand: true,
+      };
+      // Keys can move the highlight off the card a resting pointer is on; the
+      // press hands it back, so the lifted card is the card the click picks.
+      // Touch never takes the hover, so a press doesn't either.
+      if (e.pointerType !== "touch" && !reducedMotion && !isMobile(vp.current)) hoverOwner(i);
+    },
+    [hoverOwner, reducedMotion],
+  );
+  const onHandMove = useCallback(
+    (i: number, e: ThreeEvent<PointerEvent>) => {
+      const cg = cardGesture.current;
+      if (cg && cg.index === i && cg.g.pointerId === e.pointerId) {
+        const wasDragging = cg.g.dragging;
+        cg.g = moveGesture(cg.g, e.clientX, e.clientY, e.timeStamp);
+        const s = stateRef.current;
+        if (cg.g.dragging && s.phase === "hand" && isMobile(vp.current)) {
+          // The fan follows the finger. Past either end it still moves, but
+          // less the further it is pulled: a spring, not a wall.
+          if (!wasDragging) {
+            // The finger takes x only, from wherever the fan is now; a step's
+            // depth, scale and tilt finish on their own.
+            rig.cards.forEach((c) => gsap.killTweensOf(c, "x"));
+            swipe.current = {
+              from: rig.cards[s.focus].x - handPose(vp.current, s.focus, s.focus).x,
+              vx: 0,
+              lastX: e.clientX,
+              lastT: e.timeStamp,
+            };
+          }
+          const sw = swipe.current!;
+          // A move can arrive twice (the hit and the capture): measure it once.
+          if (e.timeStamp !== sw.lastT) {
+            const dt = Math.max(1, e.timeStamp - sw.lastT);
+            sw.vx = sw.vx * 0.5 + ((e.clientX - sw.lastX) / dt) * 0.5;
+            sw.lastX = e.clientX;
+            sw.lastT = e.timeStamp;
+          }
+          let offset = sw.from + gestureDelta(cg.g).dx * worldPerPx(vp.current);
+          const last = rig.cards.length - 1;
+          if ((s.focus === 0 && offset > 0) || (s.focus === last && offset < 0)) {
+            const limit = handPose(vp.current, 1, 0).x * HAND.overdrag;
+            offset = Math.sign(offset) * limit * (1 - Math.exp(-Math.abs(offset) / limit));
+          }
+          rig.cards.forEach((c, k) => {
+            c.x = handPose(vp.current, k, s.focus).x + offset;
+          });
+          invalidate();
+        }
+      }
+      if (stateRef.current.phase !== "hand" || cg) return;
+      if (e.pointerType !== "touch") setCursor("pointer");
+      if (e.pointerType === "touch" || reducedMotion || isMobile(vp.current)) return;
+      // Every move re-arbitrates from the nearest proxy: crossing back over a
+      // neighbour the ray never stopped hitting still hands hover to it.
+      hoverOwner(i);
+    },
+    [rig, invalidate, hoverOwner, reducedMotion, setCursor],
+  );
+  const onHandUp = useCallback(
+    (i: number, e: ThreeEvent<PointerEvent>) => {
+      const cg = cardGesture.current;
+      if (!cg || cg.index !== i || cg.g.pointerId !== e.pointerId) return;
+      cardGesture.current = null;
+      // Release now, while the pointer still exists: a pick unmounts these
+      // proxies, and fiber releasing an ended touch pointer then throws.
+      release(e);
+      if (stateRef.current.phase !== "hand") return;
+      const g = moveGesture(cg.g, e.clientX, e.clientY, e.timeStamp);
+      const { dx, dy } = gestureDelta(g);
+      if (g.dragging) {
+        suppressor.suppress(e.timeStamp);
+        const sw = swipe.current;
+        swipe.current = null;
+        if (isMobile(vp.current)) {
+          // A swipe commits on distance or on speed: a short flick is enough.
+          // Otherwise, or at either end, the fan settles back where it was.
+          const s = stateRef.current;
+          const stale = !sw || e.timeStamp - sw.lastT > 90;
+          const flick = !stale && Math.abs(sw.vx) > GESTURE.flickVelocity && Math.abs(dx) > 12;
+          const far = Math.abs(dx) > GESTURE.swipeDistance;
+          const delta: 1 | -1 = (flick ? sw.vx < 0 : dx < 0) ? 1 : -1;
+          const canStep =
+            s.phase === "hand" && (delta > 0 ? s.focus < rig.cards.length - 1 : s.focus > 0);
+          if ((far || flick) && Math.abs(dx) > Math.abs(dy) && canStep)
+            dispatch({ type: "STEP", delta, via: "gesture" });
+          else settleHand();
+        }
+        return;
+      }
+      // The card that is highlighted is the card a tap picks: same owner, same
+      // index (handOwner). Released over another card, the tap picks nothing.
+      if (handOwner(e, hovered.current) !== i) return;
+      dispatch({ type: "PICK", index: i });
+    },
+    [dispatch, suppressor, rig, settleHand],
+  );
+  const onHandCancel = useCallback(
+    (i: number) => {
+      if (cardGesture.current?.index !== i) return;
+      cardGesture.current = null;
+      if (swipe.current) {
+        swipe.current = null;
+        settleHand();
+      }
+    },
+    [settleHand],
+  );
+
+  const onCardLeave = useCallback(
+    (i: number, e: ThreeEvent<PointerEvent>) => {
+      // Fiber keeps one hover record per hit triangle and flushes records with
+      // a "leave" whenever the ray lands on another triangle of the same card
+      // or a press stops propagation. Only a leave with no hit left on this
+      // card is the pointer actually leaving it.
+      const self = rig.objects.cards[i];
+      if (self && e.intersections.some((h) => h.eventObject === self)) return;
+      rig.cardTilt[i].tx = 0;
+      rig.cardTilt[i].ty = 0;
+      if (!cardGesture.current) setCursor("");
+      if (i === GITHUB_INDEX) pointCalendar(null);
+      invalidate();
+    },
+    [rig, invalidate, setCursor, pointCalendar],
+  );
+
+  // Leaving the hand phase clears any hover offsets so the choreographer owns the poses.
+  useEffect(() => {
+    if (state.phase !== "hand") hovered.current = null;
+  }, [state.phase]);
+
+  /* ---------- Grab the inspected card: it turns on both axes ---------- */
+  const flipDrag = useRef<{
+    start: number;
+    startX: number;
+    /** Half turns per second about the vertical axis, radians per second about the horizontal. */
+    v: number;
+    vx: number;
+    lastX: number;
+    lastY: number;
+    lastT: number;
+  } | null>(null);
+
+  /**
+   * Let go: the card comes to rest flat and upright, on whichever face is
+   * toward the camera at that moment (momentum included). The horizontal
+   * turn settles to a whole number of full turns (so the print is never
+   * upside down); the vertical turn settles to the nearest face of the
+   * right parity, so a card tipped over past its edge lands on its back.
+   */
+  const settleCard = useCallback(
+    (i: number, velocity: number, velocityX: number) => {
+      const f = rig.flip[i];
+      const g = rig.grab[i];
+      const projF = f.v + velocity * HAND.flipMomentum;
+      const projX = g.v + velocityX * HAND.flipMomentum;
+      const front = Math.cos(projX) * Math.cos(projF * Math.PI) > 0;
+      const targetX = Math.round(projX / (2 * Math.PI)) * 2 * Math.PI;
+      let targetF = Math.round(projF);
+      const isOdd = (n: number) => ((n % 2) + 2) % 2 === 1;
+      if (isOdd(targetF) === front) targetF += projF >= targetF ? 1 : -1;
+      const side = isOdd(targetF) ? "back" : "front";
+      // A release is a response: a small correction lands quickly, a whole
+      // half turn takes its time.
+      const remaining = Math.max(Math.abs(targetF - f.v), Math.abs(targetX - g.v) / Math.PI);
+      const duration = reducedMotion
+        ? TIMING.reducedMotion
+        : HAND.flipSnapMin + (HAND.flipSnap - HAND.flipSnapMin) * Math.min(1, remaining);
+      // Each axis lands from the hand's own speed on it (releaseEase), so
+      // letting go reads as a hand letting go, never a kick. Reduced motion
+      // lands on a plain short ease and carries nothing.
+      const landing = (from: number, to: number, speed: number) =>
+        reducedMotion
+          ? "power2.out"
+          : releaseEase(Math.abs(to - from) < 1e-4 ? 0 : (speed * duration) / (to - from));
+      gsap.to(g, {
+        v: targetX,
+        duration,
+        ease: landing(g.v, targetX, velocityX),
+        overwrite: true,
+        onUpdate: invalidate,
+      });
+      gsap.to(f, {
+        v: targetF,
+        duration,
+        ease: landing(f.v, targetF, velocity),
+        overwrite: true,
+        onUpdate: invalidate,
+        onComplete: () => {
+          // Normalise full turns back into [0, 1] without a visible change.
+          f.v = side === "back" ? 1 : 0;
+          g.v = 0;
+          invalidate();
+        },
+      });
+      // The turn counts from the release: the cue, the pill and the hint
+      // answer the hand while the card lands. The snap keeps the motion.
+      const cur = stateRef.current;
+      if (cur.phase === "inspecting" && cur.index === i && cur.side !== side)
+        dispatch({ type: "FLIP", via: "gesture" });
+    },
+    [rig, reducedMotion, invalidate, dispatch],
+  );
+
+  const startFlipDrag = useCallback(
+    (i: number, x: number, y: number, t: number) => {
+      gsap.killTweensOf(rig.flip[i]);
+      gsap.killTweensOf(rig.grab[i]);
+      flipDrag.current = {
+        start: rig.flip[i].v,
+        startX: rig.grab[i].v,
+        v: 0,
+        vx: 0,
+        lastX: x,
+        lastY: y,
+        lastT: t,
+      };
+    },
+    [rig],
+  );
+
+  const setTiltFromUv = (i: number, e: ThreeEvent<PointerEvent>) => {
+    if (reducedMotion || !e.uv) return;
+    const x = e.uv.x * 2 - 1;
+    const y = e.uv.y * 2 - 1;
+    rig.cardTilt[i].ty = deg(TILT.card) * x;
+    rig.cardTilt[i].tx = -deg(TILT.card) * y;
+  };
+
+  /** The visual cards take input only while inspected; the hand's input lives on its proxies. */
+  const interactive = (i: number) => {
+    const s = stateRef.current;
+    return s.phase === "inspecting" && s.index === i;
+  };
+
+  const onCardDown = useCallback(
+    (i: number, e: ThreeEvent<PointerEvent>) => {
+      if (!interactive(i)) return;
+      e.stopPropagation();
+      if (heldByOther(e)) return;
+      capture(e);
+      // A press on a calendar day belongs to the calendar: no turn can start from it.
+      const onCalendar = !!calendarAt(i, e);
+      cardGesture.current = {
+        g: beginGesture(e.pointerId, e.clientX, e.clientY, e.timeStamp),
+        index: i,
+        calendar: onCalendar,
+        downUv: e.uv,
+      };
+      if (stateRef.current.phase === "inspecting" && !onCalendar) {
+        startFlipDrag(i, e.clientX, e.clientY, e.timeStamp);
+        if (e.pointerType !== "touch") setCursor("grabbing");
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [startFlipDrag, setCursor],
+  );
+
+  const onCardMove = useCallback(
+    (i: number, e: ThreeEvent<PointerEvent>) => {
+      const s = stateRef.current;
+      const cg = cardGesture.current;
+      if (cg && !cg.hand && cg.index === i && cg.g.pointerId === e.pointerId) {
+        cg.g = moveGesture(cg.g, e.clientX, e.clientY, e.timeStamp);
+        if (cg.calendar) {
+          // Sliding over the calendar inspects days; the card stays put. Off
+          // the card the ray misses and the press's uv comes back: no day.
+          pointCalendar(e.uv !== cg.downUv ? calendarAt(i, e) : null);
+          return;
+        }
+        const fd = flipDrag.current;
+        if (s.phase === "inspecting" && fd && cg.g.dragging) {
+          const { dx, dy } = gestureDelta(cg.g);
+          // The card follows the hand on both axes: sideways turns it over,
+          // up and down tips it; the same travel makes a half turn either way.
+          rig.flip[i].v = fd.start + dx / HAND.flipDragPx;
+          rig.grab[i].v = fd.startX + (dy / HAND.flipDragPx) * Math.PI;
+          // Fiber calls this once per mesh under the pointer: measure each move once.
+          if (e.timeStamp !== fd.lastT) {
+            const dt = Math.max(1, e.timeStamp - fd.lastT) / 1000;
+            const inst = (e.clientX - fd.lastX) / HAND.flipDragPx / dt;
+            const instX = (((e.clientY - fd.lastY) / HAND.flipDragPx) * Math.PI) / dt;
+            fd.v = fd.v * 0.6 + inst * 0.4;
+            fd.vx = fd.vx * 0.6 + instX * 0.4;
+            fd.lastX = e.clientX;
+            fd.lastY = e.clientY;
+            fd.lastT = e.timeStamp;
+          }
+          invalidate();
+        }
+        return;
+      }
+      if (e.pointerType === "touch" || !interactive(i)) return;
+      e.stopPropagation();
+      // Over the calendar the card holds still so the day under the pointer
+      // cannot drift; elsewhere it tilts toward the pointer.
+      const day = calendarAt(i, e);
+      const tile = tileUnder(i, e);
+      if (day || tile !== null) {
+        rig.cardTilt[i].tx = 0;
+        rig.cardTilt[i].ty = 0;
+      } else setTiltFromUv(i, e);
+      pointCalendar(day);
+      const press =
+        day || (tile !== null && tile >= 0) || overReverseAction(i, e) || rowHref(i, e) !== null;
+      setCursor(press ? "pointer" : "grab");
+      invalidate();
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rig, invalidate, reducedMotion, setCursor, pointCalendar],
+  );
+
+  const onCardUp = useCallback(
+    (i: number, e: ThreeEvent<PointerEvent>) => {
+      const cg = cardGesture.current;
+      // A press in the hand belongs to its proxy, which ends it.
+      if (!cg || cg.hand || cg.index !== i || cg.g.pointerId !== e.pointerId) return;
+      cardGesture.current = null;
+      e.stopPropagation();
+      release(e);
+      const s = stateRef.current;
+      const g = moveGesture(cg.g, e.clientX, e.clientY, e.timeStamp);
+      const fd = flipDrag.current;
+      flipDrag.current = null;
+      if (s.phase === "inspecting" && e.pointerType !== "touch") setCursor("grab");
+      if (cg.calendar) {
+        // Released on the calendar: that day. Slid off it: nothing else happens.
+        const day = e.uv !== cg.downUv ? calendarAt(i, e) : null;
+        if (day) pointCalendar(day);
+        return;
+      }
+      if (g.dragging) {
+        suppressor.suppress(e.timeStamp);
+        if (s.phase === "inspecting") {
+          rig.cardTilt[i].tx = 0;
+          rig.cardTilt[i].ty = 0;
+          const stale = e.timeStamp - (fd?.lastT ?? 0) > 80;
+          settleCard(i, stale ? 0 : (fd?.v ?? 0), stale ? 0 : (fd?.vx ?? 0));
+        }
+        return;
+      }
+      if (s.phase === "inspecting" && s.index === i) {
+        // A tap on a calendar day shows that day; a touch tap elsewhere while a
+        // day is shown only dismisses it; the printed action follows its link;
+        // anywhere else turns the card.
+        const day = calendarAt(i, e);
+        const tile = tileUnder(i, e);
+        if (day) pointCalendar(day);
+        // A tap on the game is the game's, its gaps too; a drag from it still
+        // turns the card.
+        else if (tile !== null) {
+          if (tile >= 0) onTile(tile);
+        } else if (e.pointerType === "touch" && lastPointerCell.current) pointCalendar(null);
+        else if (overReverseAction(i, e)) activateAction(i);
+        else {
+          const href = rowHref(i, e);
+          if (href) window.open(href, "_blank", "noopener,noreferrer");
+          else dispatch({ type: "FLIP" });
+        }
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [dispatch, rig, suppressor, settleCard, activateAction, setCursor, pointCalendar, onTile],
+  );
+
+  const onCardCancel = useCallback(
+    (i: number) => {
+      if (cardGesture.current?.index === i) cardGesture.current = null;
+      if (flipDrag.current) {
+        flipDrag.current = null;
+        settleCard(i, 0, 0);
+      }
+      rig.cardTilt[i].tx = 0;
+      rig.cardTilt[i].ty = 0;
+      invalidate();
+    },
+    [rig, invalidate, settleCard],
+  );
+
+  // A cancelled touch (a system gesture took it) ends what that pointer was
+  // doing, and only that: a second contact the browser drops (a rejected
+  // palm) leaves the finger still swiping or pulling the seal alone.
+  // Fiber never passes pointercancel to the objects' handlers, and the
+  // lost-capture check above can't tell a cancel from a release.
+  useEffect(() => {
+    const el = gl.domElement;
+    const cancel = (e: PointerEvent) => {
+      const cg = cardGesture.current;
+      if (tear.current?.id === e.pointerId) finishTear(null, true);
+      if (cg && cg.g.pointerId === e.pointerId) {
+        if (stateRef.current.phase === "hand") onHandCancel(cg.index);
+        else onCardCancel(cg.index);
+      }
+      if (spin.current?.id === e.pointerId) {
+        spin.current = null;
+        // The resting sway comes back on the next frames.
+        rig.packGrabbed = false;
+      }
+      invalidate();
+    };
+    el.addEventListener("pointercancel", cancel);
+    return () => el.removeEventListener("pointercancel", cancel);
+  }, [gl, finishTear, rig, onHandCancel, onCardCancel, invalidate]);
+
+  return (
+    <>
+      {/* One lighting setup. Diffuse light for the paper comes from the ambient
+          (lights are physical, Lambert divides by π, so paper needs an ambient
+          near π to reach its own albedo; ambient has no specular term, so the
+          foils stay as tuned). The key light up, right and in front matches the
+          studios' key panel and is the only shadow caster: every shadow in the
+          scene, on the wall, on the pack, between cards, comes from it. */}
+      <ambientLight intensity={3.5} />
+      <KeyLight rig={rig} mapSize={shadowMap} blurSamples={lowPower ? 8 : 12} />
+      <directionalLight position={[-8, 3, 6]} intensity={0.3} />
+      <GrazeLight rig={rig} />
+      <Wall />
+      <Choreographer
+        state={state}
+        dispatch={dispatch}
+        rig={rig}
+        reducedMotion={reducedMotion}
+        willArrive={willArrive}
+        onBeat={onBeat}
+      />
+      <FrameDriver rig={rig} reducedMotion={reducedMotion} covered={covered} />
+      <CalendarDriver rig={rig} cell={calendar} range={calendarRange} tooltip={tooltipRef} />
+      <Pouch
+        rig={rig}
+        textures={textures.pouch}
+        env={studios.pouch}
+        arts={textures.cards?.videos ?? null}
+        onStripDown={onStripDown}
+        onStripMove={onStripMove}
+        onStripUp={onStripUp}
+        onStripCancel={onStripCancel}
+        onStripLeave={onStripLeave}
+        onBodyDown={onBodyDown}
+        onBodyMove={onBodyMove}
+        onBodyUp={onBodyUp}
+        onBodyCancel={onBodyCancel}
+      />
+      <group ref={cardsGroup}>
+        {cards.map((card, i) => (
+          <CardMesh
+            key={card.id}
+            index={i}
+            card={card}
+            rig={rig}
+            textures={textures.cards}
+            backRange={card.id === "github" ? calendarRange : 0}
+            reducedMotion={reducedMotion}
+            env={card.rarity === "special" ? studios.special : null}
+            geometry={geometry}
+            onPointerDown={onCardDown}
+            onPointerMove={onCardMove}
+            onPointerUp={onCardUp}
+            onPointerCancel={onCardCancel}
+            onPointerLeave={onCardLeave}
+            game={i === INTERESTS_INDEX ? game : null}
+            onTop={
+              (state.phase === "inspecting" || state.phase === "unfolded") && state.index === i
+            }
+          />
+        ))}
+      </group>
+      {state.phase === "hand" && (
+        <HandProxies
+          focus={state.focus}
+          geometry={geometry.face}
+          lifted={hovered}
+          onEnter={onHandEnter}
+          onLeave={onHandLeave}
+          onDown={onHandDown}
+          onMove={onHandMove}
+          onUp={onHandUp}
+          onCancel={onHandCancel}
+        />
+      )}
+    </>
+  );
+}
+
+// Memoized: the HTML layer commits often (hint morphs, presence timers) with
+// nothing the scene reads changed, and every commit would otherwise run the
+// whole tree again, sometimes in the middle of a move. Every prop it passes
+// is either stable or a value the scene draws.
+export const Scene = memo(function Scene(props: SceneProps) {
+  const { onFailed } = props;
+  // Bumped when a lost GPU context comes back: GPU-only resources rebuild.
+  const [generation, setGeneration] = useState(0);
+  const onRestored = useCallback(() => setGeneration((g) => g + 1), []);
+  return (
+    <Canvas
+      frameloop="demand"
+      shadows={{ type: THREE.VSMShadowMap }}
+      // Full density on retina desktops so the print stays crisp; phones
+      // keep 1.5 (their screens are small and the GPU is the budget).
+      dpr={[1, lowPowerDevice() ? 1.5 : 2]}
+      camera={{ fov: CAMERA.fov, position: [0, 0, CAMERA.distance], near: 1, far: 120 }}
+      gl={{
+        antialias: true,
+        alpha: true,
+        powerPreference: "high-performance",
+        toneMapping: THREE.NeutralToneMapping,
+        toneMappingExposure: 1.0,
+      }}
+      style={{ touchAction: "none" }}
+      // Size from the ResizeObserver at once: the default 50 ms scroll
+      // debounce delayed the first frame by that much.
+      resize={{ scroll: false, debounce: 0 }}
+    >
+      <ContextGuard onFailed={onFailed} onRestored={onRestored} />
+      <SceneContent {...props} generation={generation} />
+    </Canvas>
+  );
+});

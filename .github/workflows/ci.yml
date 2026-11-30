@@ -1,0 +1,35 @@
+# The checks that cost seconds, on every push and pull request. The browser
+# suite (tests/e2e, software WebGL) is heavy and runs by hand.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+# Read-only token; a newer push to the same branch cancels the older run.
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm run test:unit
+      # No keys: the build needs none. Without RESEND_API_KEY the contact
+      # route answers 503; without GITHUB_TOKEN the calendar reads the public
+      # profile, and an unreachable GitHub only leaves the card's calendar out.
+      - run: npm run build
+        env:
+          RESEND_API_KEY: ""

@@ -1,0 +1,949 @@
+"use client";
+
+import { useThree } from "@react-three/fiber";
+import gsap from "gsap";
+import { useEffect, useRef, type Dispatch } from "react";
+import * as THREE from "three";
+import {
+  gatherPose,
+  handPose,
+  inspectPose,
+  liftAlong,
+  packPose,
+  recededPose,
+  stackPose,
+  zoomPose,
+  type Pose,
+  type Viewport,
+} from "@/lib/pack/layout";
+import { handRest, nearestTurn, tearY, type Rig } from "@/lib/pack/rig";
+import {
+  applyEntrance,
+  buildEntrance,
+  finishEntrance,
+  primeEntrance,
+  restCamera,
+  restGraze,
+  settleEntrance,
+  type EntranceBeat,
+} from "@/lib/pack/entrance";
+import type { PackEvent, PackState } from "@/lib/pack/state";
+import { CARD, EASE, ENTRANCE, IDLE, PACK, SPIN, TEAR, TIMING } from "@/lib/pack/tunables";
+import {
+  resetSeam,
+  scoreOpening,
+  scoreOpeningBrief,
+  scorePutBack,
+  scoreReplay,
+} from "@/lib/pack/sound";
+
+interface ChoreographerProps {
+  state: PackState;
+  dispatch: Dispatch<PackEvent>;
+  rig: Rig;
+  reducedMotion: boolean;
+  /** Whether the opening scene plays after readiness: decides the first frame's composition. */
+  willArrive: boolean;
+  onBeat?: (beat: EntranceBeat) => void;
+}
+
+declare global {
+  interface Window {
+    /** Development only: scrub the opening scene. */
+    __packEntrance?: {
+      beats: Record<string, number>;
+      duration: number;
+      seek: (t: number) => void;
+      play: () => void;
+      pause: () => void;
+      rate: (r: number) => void;
+      time: () => number;
+    };
+    /** Development only: pause the opening scene at this time as soon as it starts. */
+    __packEntranceHold?: number;
+  }
+}
+
+const set = (dst: Pose, src: Pose) => Object.assign(dst, src);
+
+const euler = new THREE.Euler();
+const upVec = new THREE.Vector3();
+/** World direction of the pack's own +y for a pose: the way out of the mouth. */
+function localUp(p: Pose): { x: number; y: number; z: number } {
+  euler.set(p.rx, p.ry, p.rz);
+  upVec.set(0, 1, 0).applyEuler(euler);
+  return { x: upVec.x, y: upVec.y, z: upVec.z };
+}
+
+/**
+ * Brings a turned pack back to the front: the scene slerps the spin home
+ * along `packReturn` on an ease-out. Its tween runs outside the phase's
+ * timeline, so a phase that cuts in (a tear, an opening, a pick from the
+ * sealed pack) never leaves the return frozen part way, which would hold
+ * the pack turned and keep the renderer drawing every frame. A press on the
+ * pack drops it and spins from where the return had it.
+ */
+function returnHome(rig: Rig, duration: number) {
+  const ret = { from: rig.packSpin.clone(), t: 0 };
+  rig.packReturn = ret;
+  gsap.to(ret, { t: 1, duration, ease: "none" });
+}
+
+/**
+ * Whether the pack is turned at all, about any axis, by more than about a
+ * degree. Where the face points is not enough: a drag that loops (right,
+ * up, left) can leave the face square to the camera and the pack rolled
+ * about the view axis.
+ */
+function packTurned(rig: Rig): boolean {
+  return Math.abs(rig.packSpin.w) < 0.99995;
+}
+
+/**
+ * Turns state transitions into GSAP timelines on the rig and reports
+ * completion back as events. One master timeline at a time: a new
+ * transition kills the previous one, so stale callbacks never fire.
+ */
+export function Choreographer({
+  state,
+  dispatch,
+  rig,
+  reducedMotion,
+  willArrive,
+  onBeat,
+}: ChoreographerProps) {
+  const size = useThree((s) => s.size);
+  const invalidate = useThree((s) => s.invalidate);
+  const prev = useRef<PackState | null>(null);
+  const tl = useRef<gsap.core.Timeline | null>(null);
+  /** How long the opening scene's early settle runs on `tl` (0: none). */
+  const settleFor = useRef(0);
+  const vpRef = useRef<Viewport>({ width: size.width, height: size.height });
+  vpRef.current = { width: size.width, height: size.height };
+
+  useEffect(() => {
+    const vp = vpRef.current;
+    const from = prev.current;
+    prev.current = state;
+    // Pace: reduced motion, a key or a swipe each cap how long a move may take.
+    const cap = reducedMotion
+      ? TIMING.reducedMotion
+      : state.via === "keyboard"
+        ? TIMING.keyboard
+        : state.via === "gesture"
+          ? TIMING.gestureSettle
+          : Infinity;
+    const d = (s: number) => Math.min(s, cap);
+
+    // What is left of an early settle this change cuts into. The cleanup has
+    // already stopped its timeline where it stood. The entrance's own values
+    // can't tell: a settle cut by an opening leaves them short of 1 for good.
+    const settleLeft = tl.current ? settleFor.current - tl.current.time() : 0;
+    settleFor.current = 0;
+    tl.current?.kill();
+    const timeline = gsap.timeline({ defaults: { onUpdate: invalidate, overwrite: "auto" } });
+    tl.current = timeline;
+    // Every move that turns a card starts from the nearest equivalent turn,
+    // and any landing still running is stopped first (it would write its old
+    // value back for a frame): see nearestTurn.
+    const foldTurns = (flipTarget: (i: number) => number) =>
+      rig.cards.forEach((_, i) => {
+        gsap.killTweensOf(rig.flip[i]);
+        gsap.killTweensOf(rig.grab[i]);
+        rig.flip[i].v = nearestTurn(rig.flip[i].v, flipTarget(i), 2);
+        rig.grab[i].v = nearestTurn(rig.grab[i].v, 0, 2 * Math.PI);
+      });
+    // A tear begun or let go, or an opening, while the settle runs carries it on.
+    const resume =
+      settleLeft > 0 &&
+      (state.phase === "tearing" ||
+        state.phase === "opening" ||
+        (state.phase === "sealed" && from?.phase === "tearing"));
+    const settle = (duration: number) => {
+      settleEntrance(timeline, rig, vp, duration, invalidate);
+      settleFor.current = duration;
+    };
+    // A reverse left blank by an unfold prints back once the page has faded
+    // off it, as the card lands: over the last two thirds of 0.36 s, or of
+    // the move's cap when shorter (a key, a swipe), so the print never fades
+    // in after the card stops. A refold cut short by the next move picks the
+    // print up at that move's pace, so it never snaps in under a fading page.
+    if (state.phase !== "unfolded") {
+      const span = d(0.36);
+      const at = Math.min(0.12, span / 3);
+      rig.ink.forEach((ink) => {
+        if (ink.v < 1) timeline.to(ink, { v: 1, duration: span - at, ease: "power1.out" }, at);
+      });
+    }
+
+    const pack = packPose(vp);
+    const hidePouch = () => {
+      rig.cardsInPack = false;
+      rig.withdraw = 1;
+      rig.pouchOpacity = 0;
+      const t = rig.tear;
+      t.holding = false;
+      t.autoRun = false;
+      t.handTarget = { x: TEAR.handEnd.x, y: tearY + TEAR.handEnd.y, z: TEAR.handEnd.z };
+      t.hand = { ...t.handTarget };
+      t.handVelocity = { x: 0, y: 0, z: 0 };
+      t.flight = 1;
+      t.recoil = 0;
+      t.edge = 0;
+      t.mouth = 1;
+    };
+    const restRig = () => {
+      const t = rig.tear;
+      t.holding = false;
+      t.autoRun = false;
+      t.handTarget = handRest();
+      t.hand = handRest();
+      t.handVelocity = { x: 0, y: 0, z: 0 };
+      // The pouch derives progress from the hand only after the scene has
+      // placed the next frame's stack: a torn lid's 1 with the flight reset
+      // would lean the stack for that one frame.
+      t.progress = 0;
+      t.flight = 0;
+      t.recoil = 0;
+      t.edge = 0;
+      t.mouth = 0;
+    };
+
+    // One owner for the shadow softness: lifted states widen it. The opening
+    // scene drives it itself while it plays, and lands it at rest as it
+    // settles (no phase it settles into is lifted).
+    const entering = state.phase === "loading" || state.phase === "arriving";
+    const lifted = state.phase === "inspecting" || state.phase === "unfolded";
+    const settlingIn = (state.phase === "sealed" && from?.phase === "arriving") || resume;
+    if (!entering && !settlingIn)
+      timeline.to(rig, { shadowSoft: lifted ? 1 : 0, duration: d(0.5), ease: EASE.inOut }, 0);
+    // The camera belongs to the opening scene while it plays and to nobody
+    // afterwards: every interactive phase looks down the product axis. A
+    // settle from the scene eases there (below); everything else is there.
+    if (!entering && !settlingIn) {
+      restCamera(rig);
+      restGraze(rig);
+      rig.envSpin = 0;
+    }
+
+    // The resting sway belongs to the sealed pack only. The opening scene
+    // fades it in itself, inside its settle; every other phase lets it go.
+    if (state.phase !== "arriving") {
+      const idle = state.phase === "sealed" && !reducedMotion;
+      if (state.phase === "loading") rig.idle.v = 0;
+      else
+        timeline.to(
+          rig.idle,
+          { v: idle ? 1 : 0, duration: idle ? IDLE.fadeIn : IDLE.fadeOut, ease: "sine.inOut" },
+          0,
+        );
+    }
+
+    switch (state.phase) {
+      case "fallback":
+        break;
+
+      case "loading": {
+        // The first frame the visitor may see (behind the poster) is the
+        // opening scene's first frame when the scene will play, and the
+        // interactive composition otherwise, so the hand-over never shows
+        // another pose.
+        rig.cardsInPack = true;
+        rig.packSpin.identity();
+        if (willArrive) primeEntrance(rig, vp);
+        else {
+          set(rig.pack, pack);
+          rig.cards.forEach((c, i) => set(c, stackPose(i, pack)));
+          finishEntrance(rig, vp);
+          rig.shadowSoft = 0;
+        }
+        break;
+      }
+
+      case "arriving": {
+        // Discover the object: one continuous shot from the sealed corner to
+        // the interactive framing (see lib/pack/entrance.ts). The timeline is
+        // the only owner of the camera, the pack, the light and the shadow
+        // until it hands over.
+        rig.cardsInPack = true;
+        rig.packSpin.identity();
+        buildEntrance(timeline, rig, vp, {
+          onUpdate: invalidate,
+          onBeat: (beat) => onBeat?.(beat),
+          onDone: () => dispatch({ type: "ARRIVED" }),
+        });
+        if (process.env.NODE_ENV !== "production") {
+          const tl = timeline;
+          window.__packEntrance = {
+            beats: { ...ENTRANCE.beats },
+            duration: tl.duration(),
+            seek: (t) => {
+              tl.pause();
+              tl.time(Math.max(0, Math.min(tl.duration() - 0.001, t)));
+              applyEntrance(rig, vp);
+              invalidate();
+            },
+            play: () => {
+              tl.play();
+            },
+            pause: () => {
+              tl.pause();
+            },
+            rate: (r) => {
+              tl.timeScale(r);
+            },
+            time: () => tl.time(),
+          };
+          const hold = window.__packEntranceHold;
+          if (hold !== undefined) window.__packEntrance.seek(hold);
+        }
+        break;
+      }
+
+      case "sealed": {
+        rig.cardsInPack = true;
+        rig.cards.forEach((_, i) => {
+          rig.opacity[i].v = 1;
+        });
+        rig.packVel.x = 0;
+        rig.packVel.y = 0;
+        rig.packGrabbed = false;
+        const settling = from?.phase === "arriving" || resume;
+        const replay = !!from && from.phase !== "loading" && from.phase !== "tearing" && !settling;
+        // A tear starts on a pack turned up to about 41 degrees off the front
+        // (SPIN.frontFacing). Cancelled, it comes back to the front on the
+        // opening's own return instead of jumping there, the stack inside
+        // with it, rolled or not. A put-away brings the pack in from out of
+        // frame or faded out, so it starts square.
+        if (!replay && (packTurned(rig) || rig.packReturn !== null))
+          returnHome(rig, d(SPIN.returnDuration));
+        else {
+          rig.packSpin.identity();
+          rig.packReturn = null;
+        }
+        // An opening scene cut short by the visitor finishes from where it
+        // is: camera, pack, light and shadow arrive together, in the time it
+        // still has when a tear let go under it. A tear let go before a
+        // put-away's return had finished (reduced motion fades the pack in
+        // place, so the seal is live at once) finishes that return instead of
+        // snapping home; otherwise everything is already home.
+        const dur = resume
+          ? settleLeft
+          : settling
+            ? d(ENTRANCE.earlySettle)
+            : replay
+              ? d(0.5)
+              : from?.phase === "tearing"
+                ? d(0.2)
+                : 0;
+        if (settling) settle(dur);
+        // A fresh lid, hand at the corner, mouth shut. On replay the wrapper
+        // rises back into place from below; a cancelled tear just relaxes.
+        gsap.killTweensOf(rig.tear);
+        gsap.killTweensOf(rig.tear.handTarget);
+        resetSeam();
+        if (replay) {
+          restRig();
+          scoreReplay(timeline, dur, rig.cards.length);
+          // Reduced motion restores the target in place before fading it in,
+          // so a quick second press cannot miss a still-returning wrapper.
+          if (reducedMotion) rig.withdraw = 0;
+        } else {
+          rig.tear.holding = false;
+          rig.tear.autoRun = false;
+          timeline.to(rig.tear.handTarget, { ...handRest(), duration: d(0.4), ease: EASE.out }, 0);
+          timeline.to(
+            rig.tear,
+            { mouth: 0, recoil: 0, edge: 0, flight: 0, duration: d(0.4), ease: EASE.out },
+            0,
+          );
+        }
+        // Withdrawn, the wrapper is out of frame: it slides back in opaque, so
+        // it never shows through the cards (a shadow ignores the fade). It
+        // sets off a beat after the cards, still below the frame, and lands
+        // with them. Reduced motion keeps its fade in place.
+        if (replay && !reducedMotion) {
+          rig.pouchOpacity = 1;
+          timeline.to(rig, { withdraw: 0, duration: dur - d(0.08), ease: EASE.out }, d(0.08));
+        } else {
+          timeline.to(rig, { withdraw: 0, pouchOpacity: 1, duration: dur, ease: EASE.out }, 0);
+        }
+        if (!settling) set(rig.pack, pack);
+        // A lifted card takes its lift into the slide instead of dropping it:
+        // inside the pack the scene places the stack without it.
+        const lifted = rig.cards.map((c, i) => {
+          const up = liftAlong(c.rz, rig.lift[i].v);
+          return { ...c, x: c.x + up.x, y: c.y + up.y };
+        });
+        rig.cards.forEach((_, i) => {
+          rig.flip[i].v = 0;
+          rig.grab[i].v = 0;
+          // A hover still easing in would lift the card again under the film.
+          gsap.killTweensOf(rig.lift[i]);
+          rig.lift[i].v = 0;
+        });
+        if (replay) {
+          // The hand gathers as one body (gatherPose): it squares to the
+          // pouch's tilt without two cards trading places, and outside reduced
+          // motion waits behind the pouch's face until the rising film covers
+          // it, so the film never cuts through a card. The stack's order takes
+          // over under the film. A hover still easing in stops where it is,
+          // and the cards hold that pose from the first frame.
+          rig.cards.forEach((c, i) => {
+            gsap.killTweensOf(c);
+            set(c, lifted[i]);
+          });
+          const to = rig.cards.map((_, i) => stackPose(i, pack));
+          const turnFor = reducedMotion ? dur : d(0.2);
+          const depth = reducedMotion ? 0 : 0.7 * pack.s;
+          const out = gsap.parseEase(EASE.out);
+          const inOut = gsap.parseEase(EASE.inOut);
+          const clock = { t: 0 };
+          timeline.to(
+            clock,
+            {
+              t: dur,
+              duration: dur,
+              ease: "none",
+              onUpdate: () => {
+                const t = clock.t;
+                // Back over the first 30% (the film is still below the cards),
+                // forward over the last 40% (it covers them by then).
+                const back =
+                  t < 0.6 * dur
+                    ? out(Math.min(1, t / (0.3 * dur)))
+                    : 1 - inOut((t - 0.6 * dur) / (0.4 * dur));
+                const u = out(t / dur);
+                const r = out(Math.min(1, t / turnFor));
+                rig.cards.forEach((c, i) =>
+                  Object.assign(c, gatherPose(lifted[i], to[i], pack, u, r, depth * back)),
+                );
+                invalidate();
+              },
+            },
+            0,
+          );
+        } else if (!settling) {
+          // A cancelled tear settles the stack in place. While settling, the
+          // entrance keeps the stack on the moving pack instead.
+          rig.cards.forEach((c, i) =>
+            timeline.to(c, { ...stackPose(i, pack), duration: dur, ease: EASE.out }, 0),
+          );
+        }
+        break;
+      }
+
+      case "tearing": {
+        // A tear can begin while a put-away is still bringing the pack home
+        // (reduced motion fades it in place): that return carries on under
+        // the hand instead of stopping where the press found it. At rest
+        // these change nothing.
+        timeline.to(rig, { withdraw: 0, pouchOpacity: 1, duration: d(0.2), ease: EASE.out }, 0);
+        // The opening scene's early settle carries on the same way, camera
+        // included, and places the stack on the moving pack itself.
+        if (resume) settle(settleLeft);
+        else
+          rig.cards.forEach((c, i) => {
+            timeline.to(c, { ...stackPose(i, pack), duration: d(0.2), ease: EASE.out }, 0);
+          });
+        break;
+      }
+
+      case "opening": {
+        // An opening scene cut short and still settling keeps the pack where
+        // the settle has it (below).
+        if (!resume) set(rig.pack, pack);
+        rig.packVel.x = 0;
+        rig.packVel.y = 0;
+        rig.packGrabbed = false;
+        const t = rig.tear;
+        t.holding = false;
+        gsap.killTweensOf(t);
+        gsap.killTweensOf(t.handTarget);
+        const handEnd = { x: TEAR.handEnd.x, y: tearY + TEAR.handEnd.y, z: TEAR.handEnd.z };
+        // Each card's place in the stack, from the back (0) to the front: the
+        // depth order of the hand the opening lands on (focus 2), so no two
+        // cards trade places in depth on the way out. A phone's hand has the
+        // centre card in front; the pairs either side of it end level (left
+        // behind right until then) and meet only behind it. On a desktop this
+        // is the set's own order.
+        const slot: number[] = [];
+        rig.cards
+          .map((_, i) => i)
+          .sort((a, b) => handPose(vp, a, 2).z - handPose(vp, b, 2).z || a - b)
+          .forEach((i, k) => {
+            slot[i] = k;
+          });
+        const front = rig.cards.length - 1;
+        /** The step from a card's own place in the stack to its slot (none on a desktop). */
+        const restack = (i: number) => {
+          const a = stackPose(i, pack);
+          const b = stackPose(slot[i], pack);
+          return { x: b.x - a.x, z: b.z - a.z };
+        };
+        /** The stack leaves the pouch: take over its exact world transform, so nothing jumps. */
+        const releaseStack = () => {
+          rig.cards.forEach((c, i) => {
+            const g = rig.objects.cards[i];
+            if (!g) return;
+            c.x = g.position.x;
+            c.y = g.position.y;
+            c.z = g.position.z;
+            euler.setFromQuaternion(g.quaternion);
+            let { x, y, z } = euler;
+            // Every turn has two names in these angles: (x, y, z) and
+            // (x + 180, 180 - y, z + 180) degrees. Three gives a card turned
+            // more than a quarter about Y (a spun pack, opened under reduced
+            // motion) as the second kind, 120 degrees as (-180, 60, -180),
+            // and the tween to the hand would tumble it over X and Z at once.
+            // The name nearer square-on, (0, 120, 0), turns it about Y with
+            // the pouch. Never taken when the stack leaves a square pack.
+            if (Math.abs(x) + Math.abs(y) + Math.abs(z) > 1.5 * Math.PI) {
+              const sgn = (v: number) => (v < 0 ? -1 : 1);
+              x -= Math.PI * sgn(x);
+              y = Math.PI * sgn(y) - y;
+              z -= Math.PI * sgn(z);
+            }
+            c.rx = x;
+            c.ry = y;
+            c.rz = z;
+          });
+          rig.cardsInPack = false;
+        };
+        if (reducedMotion) {
+          // One short, clear transition to the collection: no ceremony. A
+          // pack that was spun comes back to the front as it fades instead
+          // of jumping there, and the stack sets off from where it sits in
+          // the pack, turned with it.
+          if (packTurned(rig)) returnHome(rig, TIMING.reducedMotion);
+          releaseStack();
+          t.handTarget = { ...handEnd };
+          t.hand = { ...handEnd };
+          t.handVelocity = { x: 0, y: 0, z: 0 };
+          timeline.to(t, { flight: 1, mouth: 1, duration: TIMING.reducedMotion }, 0);
+          timeline.to(rig, { withdraw: 1, pouchOpacity: 0, duration: TIMING.reducedMotion }, 0);
+          rig.cards.forEach((c, i) => {
+            // Restacked while still sealed in, by a millimetre or two.
+            const step = restack(i);
+            c.x += step.x;
+            c.z += step.z;
+            timeline.to(c, { ...handPose(vp, i, 2), duration: TIMING.reducedMotion }, 0);
+          });
+          scoreOpeningBrief(timeline, rig.cards.length);
+          timeline.call(() => dispatch({ type: "OPENING_COMPLETE" }));
+          break;
+        }
+        // A pack that was spun around comes back to the front first; the hand
+        // sets off just before it lands. Every label here is placed explicitly:
+        // an appended label would sit after the shadow tween above, half a
+        // second after the tap.
+        let runAt = 0;
+        // Opened again before the put-away brought the pack home: finish that
+        // return first (0.2 s), then tear.
+        if (rig.withdraw > 0.001 || rig.pouchOpacity < 0.999) {
+          const home = 0.2;
+          timeline.to(rig, { withdraw: 0, pouchOpacity: 1, duration: home, ease: EASE.out }, 0);
+          rig.cards.forEach((c, i) =>
+            timeline.to(c, { ...stackPose(i, pack), duration: home, ease: EASE.out }, 0),
+          );
+          runAt = home;
+        }
+        if (packTurned(rig)) {
+          returnHome(rig, SPIN.returnDuration);
+          runAt = Math.max(runAt, SPIN.returnDuration - 0.15);
+        }
+        // The hand crosses the seam: the whole way for a tap or a key, the
+        // rest of the way after a drag, carrying its pace into the release.
+        const p0 = t.progress;
+        // Opened while an opening scene cut short still settles: the settle
+        // carries on (camera, pack, light and shadow land together) and a tap,
+        // a button or a key sets the hand off just before it lands, in the
+        // last 0.1 s of its ease, which barely moves. A drag's tear carries on
+        // under it; the stack leaves the pouch only once it has landed.
+        if (resume) {
+          settle(settleLeft);
+          if (p0 <= 0.02) runAt = Math.max(runAt, settleLeft - 0.1);
+        }
+        const remaining = Math.max(0, handEnd.x - t.handTarget.x);
+        const run =
+          p0 > 0.02
+            ? Math.max(
+                0.14,
+                Math.min(
+                  TIMING.tearRun + 0.16 * (1 - p0),
+                  remaining / Math.max(16, t.handVelocity.x),
+                ),
+              )
+            : TIMING.autoTear;
+        timeline.addLabel("run", runAt);
+        // The seam keeps ticking under the timeline's hand until the strip lets go.
+        timeline.call(
+          () => {
+            t.autoRun = true;
+          },
+          undefined,
+          "run",
+        );
+        // A tap, a button or a key starts the hand at speed; a drag carries its pace.
+        const auto = p0 <= 0.02;
+        timeline.to(
+          t.handTarget,
+          { ...handEnd, duration: run, ease: auto ? "sine.out" : "none" },
+          "run",
+        );
+        // The lid comes free where the hand crosses the pack's edge (p = 1),
+        // not where its run ends past it. The inverse of the run's ease
+        // (sine.out, or linear after a drag), plus the hand's ~22 ms follow lag.
+        const k = Math.min(
+          1,
+          Math.max(0, (PACK.width / 2 - t.handTarget.x) / Math.max(1e-3, remaining)),
+        );
+        const atEdge = auto ? (2 * Math.asin(k)) / Math.PI : k;
+        timeline.addLabel("free", `run+=${Math.min(run, run * atEdge + 0.022)}`);
+        timeline.call(
+          () => {
+            t.autoRun = false;
+          },
+          undefined,
+          "free",
+        );
+        // The lid lets go: a short recoil, a narrow highlight on the torn edge,
+        // the lid flicks away along the pull, and the mouth opens.
+        timeline.to(t, { recoil: 0.65, duration: 0.1, ease: "sine.out" }, "free");
+        timeline.to(
+          t,
+          { recoil: 0, duration: TIMING.recoil - 0.1, ease: "sine.inOut" },
+          "free+=0.1",
+        );
+        timeline.to(t, { edge: 1, duration: 0.06 }, "free");
+        timeline.to(t, { edge: 0.3, duration: 0.5, ease: "power2.out" }, "free+=0.1");
+        timeline.to(t, { flight: 1, duration: TIMING.flight, ease: "none" }, "free");
+        timeline.to(t, { mouth: 1, duration: TIMING.mouth, ease: "power2.out" }, "free+=0.05");
+        // The stack takes the hand's depth order while the pouch still hides
+        // it, once nothing else places it (a settle places it every frame).
+        const freeAt = timeline.labels.free;
+        rig.cards.forEach((c, i) => {
+          const step = restack(i);
+          if (step.x || step.z)
+            timeline.set(
+              c,
+              { x: `+=${step.x}`, z: `+=${step.z}` },
+              resume ? Math.max(freeAt, settleLeft) : "free",
+            );
+        });
+        // The stack slides up through the mouth along the pouch's own axis, top card first.
+        timeline.addLabel("rise", resume ? Math.max(freeAt + 0.24, settleLeft) : "free+=0.24");
+        const up = localUp(pack);
+        rig.cards.forEach((c, i) => {
+          const sp = stackPose(slot[i], pack);
+          const outBy = CARD.height * sp.s * 0.42 + (tearY - (sp.y - pack.y) / pack.s) * pack.s;
+          const at = `rise+=${TIMING.riseStagger * (front - slot[i])}`;
+          timeline.to(
+            c,
+            {
+              x: sp.x + up.x * outBy,
+              y: sp.y + up.y * outBy,
+              z: sp.z + up.z * outBy,
+              duration: TIMING.rise,
+              // Out of the mouth at speed: the start of the rise is hidden in the pouch.
+              ease: "power2.out",
+            },
+            at,
+          );
+        });
+        // The empty wrapper slides down off the stack and drops away, starting
+        // while the stack eases through the end of its rise, so neither stops.
+        timeline.addLabel("drop", `rise+=${TIMING.rise - 0.2}`);
+        timeline.to(rig, { withdraw: 1, duration: TIMING.withdraw, ease: "power2.in" }, "drop");
+        // Hidden only once it has left the frame: its shadow ignores opacity,
+        // so a fade in view would leave the shadow sliding on alone.
+        timeline.set(rig, { pouchOpacity: 0 }, `drop+=${TIMING.withdraw}`);
+        // Risen clear of the falling wrapper, the stack is on its own: take
+        // over its exact world transform so nothing jumps, then straighten it
+        // and bring it forward. It goes while the wrapper is still leaving the
+        // frame (every card has finished its rise by then), so the stack never
+        // waits on a still frame.
+        timeline.addLabel("stack", `drop+=${TIMING.withdraw - 0.15}`);
+        timeline.call(releaseStack, undefined, "stack");
+        // Risen clear, the stack sits high, partly above the frame: it comes
+        // down to the hand's centre while it straightens, and fans from there.
+        const centre = handPose(vp, 2, 2);
+        const descent = 0.2 + TIMING.stackPause;
+        rig.cards.forEach((c, i) => {
+          const sp = stackPose(i, pack);
+          timeline.to(
+            c,
+            {
+              z: 0.8 + (slot[i] - 2) * 0.09,
+              rx: 0,
+              ry: 0,
+              rz: (i - 2) * 0.015,
+              s: sp.s * 1.04,
+              duration: 0.38,
+              ease: EASE.out,
+            },
+            "stack",
+          );
+          timeline.to(
+            c,
+            { x: centre.x, y: centre.y, duration: descent, ease: "power2.inOut" },
+            "stack",
+          );
+        });
+        // The fan takes over the descent before the stack lands, so the stack
+        // never settles to a stop first: a card's fan replaces the rest of its
+        // descent (the timeline's overwrite). The front of the stack deals
+        // first, so every card still on the stack when it lands is hidden
+        // behind one that is already moving or already in place.
+        timeline.addLabel("fan", `stack+=${descent - 0.08}`);
+        rig.cards.forEach((c, i) => {
+          const hp = handPose(vp, i, 2);
+          const at = TIMING.fanStagger * (front - slot[i]);
+          // A card whose place in the hand is the centre keeps its descent
+          // to the end instead of creeping the last millimetres out.
+          const xy = hp.x !== centre.x || hp.y !== centre.y ? { x: hp.x, y: hp.y } : {};
+          timeline.to(
+            c,
+            { ...xy, s: hp.s, rx: hp.rx, ry: hp.ry, duration: TIMING.fan, ease: EASE.fan },
+            `fan+=${at}`,
+          );
+          // Depth moves for every card at once, on one ease: in parallel
+          // cards any crossing would swap a whole overlap in one frame.
+          timeline.to(c, { z: hp.z, duration: TIMING.fan, ease: EASE.fan }, "fan");
+          // The rotation settles a touch past its mark, like a card laid down by hand.
+          timeline.to(c, { rz: hp.rz, duration: TIMING.fan, ease: "back.out(1.15)" }, `fan+=${at}`);
+        });
+        scoreOpening(
+          timeline,
+          { free: "free", rise: "rise", drop: "drop", fan: "fan" },
+          TIMING.fanStagger,
+          rig.cards.length,
+        );
+        timeline.call(() => dispatch({ type: "OPENING_COMPLETE" }));
+        break;
+      }
+
+      case "hand": {
+        foldTurns(() => 0);
+        rig.cards.forEach((_, i) => timeline.to(rig.opacity[i], { v: 1, duration: d(0.3) }, 0));
+        const fromInspect = from?.phase === "inspecting" ? from.index : null;
+        const skipped =
+          !from || from.phase === "loading" || from.phase === "sealed" || from.phase === "tearing";
+        if (skipped) hidePouch();
+        const dur =
+          fromInspect !== null
+            ? d(TIMING.putBack)
+            : from?.phase === "hand"
+              ? d(TIMING.step)
+              : skipped
+                ? d(0.5)
+                : 0;
+        if (fromInspect !== null) scorePutBack(timeline, dur);
+        rig.cards.forEach((c, i) => {
+          const { z, ...target } = handPose(vp, i, state.focus);
+          const returning = fromInspect === i;
+          // Every card leaves on frame one. On a put back the depth settles in
+          // the first half, so the returned card slips under its neighbour
+          // while both are still moving, never at rest.
+          timeline.to(c, { ...target, duration: dur, ease: EASE.out }, 0);
+          timeline.to(
+            c,
+            {
+              z,
+              duration: fromInspect !== null ? dur * 0.5 : dur,
+              ease: returning ? "power2.inOut" : EASE.out,
+            },
+            0,
+          );
+          const turn = returning ? dur * 0.6 : dur;
+          timeline.to(rig.flip[i], { v: 0, duration: turn, ease: EASE.inOut }, 0);
+          timeline.to(rig.grab[i], { v: 0, duration: turn, ease: EASE.inOut }, 0);
+          timeline.to(rig.lift[i], { v: 0, duration: d(0.2) }, 0);
+          rig.cardTilt[i].tx = 0;
+          rig.cardTilt[i].ty = 0;
+        });
+        break;
+      }
+
+      case "inspecting": {
+        const direct = !from || from.phase === "loading" || from.phase === "sealed";
+        if (direct) hidePouch();
+        const sameCard = from?.phase === "inspecting" && from.index === state.index;
+        const flipOnly = sameCard && from?.phase === "inspecting" && from.side !== state.side;
+        // A step between inspected cards and a pick from the hand each have their own pace.
+        const pace = from?.phase === "inspecting" ? TIMING.step : TIMING.pickup;
+        const dur = direct ? 0 : flipOnly ? 0 : sameCard ? 0 : d(pace);
+        const target = state.side === "back" ? 1 : 0;
+        // A dragged turn's own landing is under way (the scene's snap): leave it.
+        if (!(flipOnly && state.via === "gesture"))
+          foldTurns((i) => (i === state.index ? target : 0));
+        // A drag-to-flip already left the card on its face: settle immediately.
+        const alreadyThere = Math.abs(rig.flip[state.index].v - target) < 0.01;
+        const flipDur = alreadyThere ? 0 : d(TIMING.flip);
+
+        rig.cards.forEach((c, i) => {
+          rig.cardTilt[i].tx = 0;
+          rig.cardTilt[i].ty = 0;
+          timeline.to(rig.lift[i], { v: 0, duration: d(0.15) }, 0);
+          // A card stepping in from another open card turns solid early, so
+          // the one stepping out (under it, see onTop in card-mesh) does not
+          // show through it on their shared path.
+          const steppingIn = i === state.index && from?.phase === "inspecting" && !sameCard;
+          timeline.to(
+            rig.opacity[i],
+            {
+              v: i === state.index ? 1 : 0.55,
+              duration: direct ? 0 : d(steppingIn ? TIMING.step * 0.35 : 0.4),
+            },
+            0,
+          );
+          if (i === state.index) {
+            if (!sameCard) {
+              const ip = inspectPose(vp);
+              // Lift on a slight arc: the card rises first, then slides into place.
+              // A capped move (a key) eases out more gently over a lower arc,
+              // so its first frame does not carry most of the rise.
+              const paced = dur < pace;
+              timeline.to(
+                c,
+                {
+                  x: ip.x,
+                  y: ip.y,
+                  s: ip.s,
+                  rx: 0,
+                  ry: 0,
+                  duration: dur,
+                  ease: paced ? "power2.out" : "power4.out",
+                },
+                0,
+              );
+              timeline.to(
+                c,
+                { z: ip.z + 1.2 * (dur / pace), duration: dur * 0.45, ease: "power2.out" },
+                0,
+              );
+              timeline.to(c, { z: ip.z, duration: dur * 0.55, ease: "power2.inOut" }, dur * 0.45);
+              // The roll settles a touch past level on a pointer's pick; a
+              // capped pick eases it out like the rest of its move, so its
+              // first frame carries no more of the roll than of the rise.
+              timeline.to(
+                c,
+                { rz: 0, duration: dur, ease: paced ? "power2.out" : "back.out(1.3)" },
+                0,
+              );
+            } else {
+              // Turned while still lifting or stepping in: it finishes the move
+              // as it turns instead of stopping where it was (a no-op at rest).
+              timeline.to(c, { ...inspectPose(vp), duration: d(TIMING.flip), ease: EASE.out }, 0);
+            }
+            // A dragged turn is the scene's own snap, already under way.
+            if (!(flipOnly && state.via === "gesture")) {
+              // A step that keeps the reverse turns the card as it rises, so it
+              // lands turned instead of arriving, stopping, then turning.
+              const at = sameCard ? 0 : dur * 0.1;
+              timeline.to(
+                rig.flip[i],
+                { v: target, duration: direct ? 0 : flipDur, ease: EASE.flip },
+                at,
+              );
+              timeline.to(
+                rig.grab[i],
+                { v: 0, duration: direct ? 0 : flipDur, ease: EASE.flip },
+                at,
+              );
+            }
+          } else {
+            // A turn mid-move lets the others finish their way too, not jump there.
+            const settle = sameCard ? d(TIMING.flip) : dur;
+            timeline.to(
+              c,
+              { ...recededPose(vp, i, state.index), duration: settle, ease: EASE.out },
+              0,
+            );
+            timeline.to(rig.flip[i], { v: 0, duration: settle, ease: EASE.inOut }, 0);
+            timeline.to(rig.grab[i], { v: 0, duration: settle, ease: EASE.inOut }, 0);
+          }
+        });
+        break;
+      }
+
+      case "unfolded": {
+        foldTurns((i) => (i === state.index ? 1 : 0));
+        // The chosen card flies into the camera until its paper is the page.
+        const direct = !from || from.phase !== "inspecting";
+        if (direct) hidePouch();
+        const dur = direct ? 0 : d(TIMING.unfold);
+        // Clean paper flies into the camera; the page fades in over it. The
+        // print lifts off during the first 150 ms of the flight.
+        timeline.to(
+          rig.ink[state.index],
+          { v: 0, duration: direct ? 0 : d(0.15), ease: "power1.out" },
+          0,
+        );
+        rig.cards.forEach((c, i) => {
+          rig.cardTilt[i].tx = 0;
+          rig.cardTilt[i].ty = 0;
+          timeline.to(rig.lift[i], { v: 0, duration: 0 }, 0);
+          if (i === state.index) {
+            // At speed from the press: the card grows from the first frame.
+            timeline.to(c, { ...zoomPose(vp), duration: dur, ease: "power2.out" }, 0);
+            timeline.to(rig.flip[i], { v: 1, duration: direct ? 0 : Math.min(dur, d(0.3)) }, 0);
+            timeline.to(rig.grab[i], { v: 0, duration: direct ? 0 : Math.min(dur, d(0.3)) }, 0);
+          } else {
+            const r = recededPose(vp, i, state.index);
+            timeline.to(
+              c,
+              { ...r, y: r.y - 4, duration: direct ? 0 : d(0.45), ease: "power2.in" },
+              0,
+            );
+            timeline.to(rig.flip[i], { v: 0, duration: 0 }, 0);
+            timeline.to(rig.grab[i], { v: 0, duration: 0 }, 0);
+          }
+        });
+        break;
+      }
+    }
+    // Make sure the first frame after a change renders even with zero-length tweens.
+    invalidate();
+    return () => {
+      timeline.kill();
+    };
+  }, [state, rig, dispatch, invalidate, reducedMotion, willArrive, onBeat]);
+
+  // Resize: re-lay out the current phase instantly.
+  useEffect(() => {
+    const vp = vpRef.current;
+    const pack = packPose(vp);
+    switch (state.phase) {
+      case "loading":
+        if (willArrive) primeEntrance(rig, vp);
+        else {
+          set(rig.pack, pack);
+          rig.cards.forEach((c, i) => set(c, stackPose(i, pack)));
+          finishEntrance(rig, vp);
+        }
+        break;
+      case "arriving":
+        // The shot recomposes for the new viewport at its current beat.
+        applyEntrance(rig, vp);
+        break;
+      case "sealed":
+      case "tearing":
+        set(rig.pack, pack);
+        rig.cards.forEach((c, i) => set(c, stackPose(i, pack)));
+        break;
+      case "hand":
+        rig.cards.forEach((c, i) => set(c, handPose(vp, i, state.focus)));
+        break;
+      case "inspecting":
+        rig.cards.forEach((c, i) =>
+          set(c, i === state.index ? inspectPose(vp) : recededPose(vp, i, state.index)),
+        );
+        break;
+    }
+    invalidate();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [size.width, size.height]);
+
+  return null;
+}

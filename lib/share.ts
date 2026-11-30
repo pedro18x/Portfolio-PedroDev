@@ -1,0 +1,42 @@
+import type { Metadata } from "next";
+import { site } from "@/lib/content";
+
+/**
+ * The share card, with the pack print approved on 2026-11-11. A new path (not
+ * /og-image.png, kept for previews already cached) so link previews refresh.
+ */
+const shareImage = "/og-pack-2.png";
+const shareAlt = `The name ${site.name} and the words ${site.role} beside a sealed card pack.`;
+
+/**
+ * A page's link preview (Open Graph and Twitter): the site's card, with the
+ * page's own title, address and description (the site's by default). A page that sets only
+ * its title inherits the layout's preview, home title and address included,
+ * and a page's openGraph or twitter replaces the layout's whole object (Next
+ * merges metadata one level deep), so every page with its own address sets
+ * the full card from here. It lives in lib because a layout or page file may
+ * export only Next's own names.
+ */
+export function shareMetadata(
+  title: string,
+  url: string,
+  description: string = site.description,
+): Pick<Metadata, "openGraph" | "twitter"> {
+  return {
+    openGraph: {
+      title,
+      description,
+      url,
+      siteName: site.name,
+      images: [{ url: shareImage, width: 1200, height: 630, alt: shareAlt }],
+      locale: "en_US",
+      type: "website",
+    },
+    twitter: {
+      card: "summary_large_image",
+      title,
+      description,
+      images: [{ url: shareImage, alt: shareAlt }],
+    },
+  };
+}

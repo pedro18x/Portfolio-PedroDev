@@ -140,45 +140,8 @@ async function getContributionsScrape(cache: RequestInit): Promise<ContributionD
   }
 }
 
-/**
- * Snapshot para o primeiro paint (ISR horário). O dado "de verdade" em tempo
- * real vem de /api/contributions, buscado no cliente após a hidratação.
- */
+/** Snapshot for the page (hourly ISR through the fetch cache); null when GitHub is unreachable. */
 export async function getContributions(): Promise<ContributionData | null> {
   const cache = { next: { revalidate: 3600 } } as RequestInit;
   return (await getContributionsGraphQL(cache)) ?? (await getContributionsScrape(cache));
-}
-
-/** Busca sem cache nenhum: usada pela rota /api/contributions. */
-export async function getContributionsFresh(): Promise<ContributionData | null> {
-  const cache = { cache: "no-store" } as RequestInit;
-  return (await getContributionsGraphQL(cache)) ?? (await getContributionsScrape(cache));
-}
-
-export interface GithubProfile {
-  repos: number;
-  followers: number;
-}
-
-/**
- * Fatos reais do perfil (API pública do GitHub, revalidação horária).
- * A API exige User-Agent; falhas retornam null e a linha se oculta.
- */
-export async function getProfile(): Promise<GithubProfile | null> {
-  try {
-    const res = await fetch(`https://api.github.com/users/${site.githubUser}`, {
-      headers: {
-        "User-Agent": "pedro-dev-portfolio",
-        Accept: "application/vnd.github+json",
-      },
-      signal: AbortSignal.timeout(5000),
-      next: { revalidate: 3600 },
-    });
-    if (!res.ok) return null;
-    const json = await res.json();
-    if (typeof json.public_repos !== "number") return null;
-    return { repos: json.public_repos, followers: json.followers ?? 0 };
-  } catch {
-    return null;
-  }
 }

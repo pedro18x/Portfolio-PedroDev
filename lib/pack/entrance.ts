@@ -1,0 +1,356 @@
+/**
+ * The opening scene: discover the object. One continuous shot that begins
+ * with the whole pack at three quarters and turns to the interactive framing.
+ *
+ * The scene is driven by four parameters on the rig (`rig.entrance`): the
+ * first beat's drift, the reveal, the weight of the settle and the grazing
+ * light's sweep. The timeline tweens those; `applyEntrance` turns them into
+ * one composition every frame: the pack's pose, the camera's position and
+ * target, the shadow softness, the studio reflection's rotation and the
+ * grazing light. Nothing else writes those while the scene plays, and the
+ * same function serves a resize, a scrub in development and the early
+ * settle a deliberate input asks for.
+ *
+ * The shot starts before the scene can render: the page's still of frame
+ * one fades in (`ENTRANCE.appear`) and pushes in slowly (a CSS lens zoom,
+ * `ENTRANCE.preroll`). The
+ * camera follows that animation's own clock (`entranceZoom`), so the cut
+ * to the live scene lands on the same pixels mid-move, and everything the
+ * scene adds (the turn, the light, the pull-back) eases in from rest there.
+ */
+import * as THREE from "three";
+import { isMobile, packPose, stackPose, type Viewport } from "./layout";
+import type { Rig } from "./rig";
+import { CAMERA, ENTRANCE, IDLE, PACK } from "./tunables";
+
+const deg = (d: number): number => (d * Math.PI) / 180;
+const clamp01 = (x: number): number => (x < 0 ? 0 : x > 1 ? 1 : x);
+const smooth = (x: number): number => {
+  const t = clamp01(x);
+  return t * t * (3 - 2 * t);
+};
+
+export type EntranceBeat = keyof typeof ENTRANCE.beats;
+
+/** The camera that every interactive phase uses: the product camera, on axis. */
+export function restCamera(rig: Rig): void {
+  const c = rig.camera;
+  c.x = 0;
+  c.y = 0;
+  c.z = CAMERA.distance;
+  c.tx = 0;
+  c.ty = 0;
+  c.tz = 0;
+}
+
+const euler = new THREE.Euler();
+const rot = new THREE.Quaternion();
+const corner = new THREE.Vector3();
+const eye = new THREE.Vector3();
+const target = new THREE.Vector3();
+const toRest = new THREE.Vector3(0, 0, 1);
+const upAxis = new THREE.Vector3(0, 1, 0);
+const normal = new THREE.Vector3();
+const view = new THREE.Vector3();
+const light = new THREE.Vector3();
+
+/** Places the grazing light at rest: a faint rim on the strip. */
+export function restGraze(rig: Rig): void {
+  const r = ENTRANCE.graze.restDirection;
+  const len = Math.hypot(r.x, r.y, r.z);
+  rig.graze.x = (r.x / len) * 12;
+  rig.graze.y = (r.y / len) * 12;
+  rig.graze.z = (r.z / len) * 12;
+  rig.graze.gain = ENTRANCE.graze.rest;
+}
+
+/**
+ * Composes the scene for the rig's current parameters and viewport. Called
+ * by the timeline every frame, by a resize, and once for the first frame.
+ */
+export function applyEntrance(rig: Rig, vp: Viewport): void {
+  const p = rig.entrance;
+  const rest = packPose(vp);
+  const cfg = isMobile(vp) ? ENTRANCE.mobile : ENTRANCE.desktop;
+  const S = ENTRANCE.start;
+  const u = clamp01(p.u);
+  const w = clamp01(p.w);
+  const d = clamp01(p.d);
+  const H = PACK.height * rest.s;
+
+  // The pack: from its turned, lifted start to the pose it settles from,
+  // then the settle itself: down to rest height, in to the wall, one nod.
+  const back = 1 - u;
+  const lift = 1 - w;
+  const nod = -deg(ENTRANCE.settle.nod) * Math.sin(Math.PI * w) * (1 - 0.45 * w);
+  const pose = rig.pack;
+  pose.x = rest.x + back * S.dx * H;
+  pose.y = rest.y + back * S.dy * H + lift * ENTRANCE.settle.drop * H;
+  pose.z = rest.z + back * S.dz + lift * ENTRANCE.settle.out;
+  pose.rx = rest.rx + back * deg(S.pitch) + nod;
+  pose.ry = rest.ry + back * deg(S.turn) + (1 - d) * deg(ENTRANCE.drift.turn);
+  pose.rz = rest.rz + back * deg(S.roll);
+  pose.s = rest.s;
+  rig.cards.forEach((c, i) => Object.assign(c, stackPose(i, pose)));
+
+  // The camera: frame the whole floating pack first, then move around its
+  // folded side toward the interactive axis. Distance changes in log space
+  // so the dolly has a consistent perceived pace on each aspect ratio.
+  euler.set(pose.rx, pose.ry, pose.rz);
+  rot.setFromEuler(euler);
+  corner
+    .set(cfg.target.x - ENTRANCE.drift.pan * (1 - d), cfg.target.y, cfg.target.z)
+    .multiplyScalar(rest.s)
+    .applyQuaternion(rot);
+  corner.x += pose.x;
+  corner.y += pose.y;
+  corner.z += pose.z;
+  // Linear in u: the timeline's ease-out already brings the move to rest at
+  // the hand-over, and a smoothstep here would restart it from stillness.
+  target.copy(corner).multiplyScalar(1 - u);
+  eye.set(cfg.eye.x, cfg.eye.y, cfg.eye.z).normalize().applyQuaternion(rot);
+  eye.lerp(toRest, u).normalize();
+  // A shallow arc carries the camera round with the turn, so the front opens
+  // from the first frame.
+  // Its position and velocity vanish at both ends, preserving the first composition and
+  // the hand-over. The small crane move gives the pull-back depth without roll.
+  const arc = Math.sin(Math.PI * u) ** 2;
+  eye.applyAxisAngle(upAxis, deg(ENTRANCE.arc.yaw) * arc);
+  const near = cfg.distance * H * (1 - ENTRANCE.drift.dolly * (1 - d));
+  const dist = Math.exp(Math.log(near) + (Math.log(CAMERA.distance) - Math.log(near)) * u);
+  const c = rig.camera;
+  c.tx = target.x;
+  c.ty = target.y;
+  c.tz = target.z;
+  c.x = target.x + eye.x * dist;
+  c.y = target.y + eye.y * dist + ENTRANCE.arc.lift * H * arc;
+  c.z = target.z + eye.z * dist;
+
+  // Shadow: wide while the pack floats off the wall, tightening as it lands.
+  const sh = ENTRANCE.shadow;
+  rig.shadowSoft = sh.lifted * lift + (sh.start - sh.lifted) * back;
+  // The studio reflection: turned away at frame one, it swings through the
+  // light beat (the tall panel's reflection slides across the crimp and
+  // down the pouch) and settles as the front comes round.
+  const g = clamp01(p.g);
+  const swing = Math.sin(Math.PI * g) * deg(ENTRANCE.env.sweep);
+  rig.envSpin = deg(ENTRANCE.env.spin) * back - swing * (1 - u);
+  // The grazing light. A highlight sits where the surface's normal halves
+  // the angle between the eye and the light, so the light is placed at the
+  // eye's mirror image about a normal that pitches from the crimp's ridges
+  // down to the pouch's face over the sweep: the highlight follows the
+  // geometry because the geometry is what places it. Its gain rises and
+  // falls once, then eases to the faint rim it keeps.
+  const gz = ENTRANCE.graze;
+  const tilt = deg(gz.tilt.from + (gz.tilt.to - gz.tilt.from) * g);
+  const across = deg(gz.across.from + (gz.across.to - gz.across.from) * g);
+  normal
+    .set(Math.sin(across) * Math.cos(tilt), Math.sin(tilt), Math.cos(across) * Math.cos(tilt))
+    .applyQuaternion(rot)
+    .normalize();
+  view.set(c.x - corner.x, c.y - corner.y, c.z - corner.z).normalize();
+  light
+    .copy(normal)
+    .multiplyScalar(2 * normal.dot(view))
+    .sub(view)
+    .normalize();
+  const env = Math.pow(Math.sin(Math.PI * g), 1.3);
+  const settled = smooth((g - 0.85) / 0.15);
+  const r = gz.restDirection;
+  const rl = Math.hypot(r.x, r.y, r.z);
+  // (The rest position is the one restGraze sets, so the hand-over changes nothing.)
+  rig.graze.x = (corner.x + light.x * 12) * (1 - settled) + (r.x / rl) * 12 * settled;
+  rig.graze.y = (corner.y + light.y * 12) * (1 - settled) + (r.y / rl) * 12 * settled;
+  rig.graze.z = (corner.z + light.z * 12) * (1 - settled) + (r.z / rl) * 12 * settled;
+  rig.graze.gain = gz.rest * settled + gz.peak * env;
+}
+
+/** Parameters at the first frame; the camera follows the still's push-in from here. */
+export function primeEntrance(rig: Rig, vp: Viewport): void {
+  rig.entrance.d = 0;
+  rig.entrance.u = 0;
+  rig.entrance.w = 0;
+  rig.entrance.g = 0;
+  rig.preroll = true;
+  applyEntrance(rig, vp);
+}
+
+/** Parameters at the end: the interactive pose and camera. */
+export function finishEntrance(rig: Rig, vp: Viewport): void {
+  rig.entrance.d = 1;
+  rig.entrance.u = 1;
+  rig.entrance.w = 1;
+  rig.entrance.g = 1;
+  rig.preroll = false;
+  applyEntrance(rig, vp);
+  restCamera(rig);
+  restGraze(rig);
+}
+
+/** The still's push-in: the CSS animation on the poster (see PREROLL_CSS). */
+let preroll: Animation | null = null;
+
+/**
+ * Seconds the still's push-in has run, on the document's animation clock
+ * (the one CSS samples each frame with), or null when it is not running:
+ * reduced motion hides the still, and pages that skip the shot never use it.
+ */
+function prerollElapsed(): number | null {
+  if (typeof document === "undefined") return null;
+  preroll ??=
+    document
+      .querySelector(".pack-poster-motion img")
+      ?.getAnimations()
+      .find((a) => a instanceof CSSAnimation && a.animationName === "pack-preroll") ?? null;
+  const now = document.timeline.currentTime;
+  const start = preroll?.startTime;
+  if (now === null || start === null || start === undefined) return null;
+  return (Number(now) - Number(start)) / 1000;
+}
+
+const prerollEase = (() => {
+  const [x1, y1, x2, y2] = ENTRANCE.preroll.ease;
+  return cubicBezier(x1, y1, x2, y2);
+})();
+
+/**
+ * The camera's lens zoom while the shot carries the still's push-in: the
+ * still's own curve at this frame's time, so the cut changes no pixel, then
+ * handed back to 1 as the reveal runs. The reveal starts from rest, so the
+ * hand-back adds no speed at the cut; its smoothstep lands it with none.
+ */
+export function entranceZoom(rig: Rig): number {
+  if (!rig.preroll) return 1;
+  const t = prerollElapsed();
+  if (t === null) return 1;
+  const p = ENTRANCE.preroll;
+  return 1 + p.zoom * prerollEase(t / p.duration) * (1 - smooth(rig.entrance.u));
+}
+
+/**
+ * cubic-bezier(x1, y1, x2, y2) as a GSAP ease: solves x for t by Newton's
+ * method (the curves used here are monotonic), then returns y.
+ */
+export function cubicBezier(x1: number, y1: number, x2: number, y2: number): (x: number) => number {
+  const bez = (t: number, a: number, b: number) =>
+    3 * a * t * (1 - t) ** 2 + 3 * b * t * t * (1 - t) + t ** 3;
+  const slope = (t: number, a: number, b: number) =>
+    3 * a * (1 - t) ** 2 + 6 * (b - a) * t * (1 - t) + 3 * (1 - b) * t * t;
+  return (x) => {
+    if (x <= 0) return 0;
+    if (x >= 1) return 1;
+    let t = x;
+    for (let k = 0; k < 8; k++) {
+      const dx = bez(t, x1, x2) - x;
+      const d = slope(t, x1, x2);
+      if (Math.abs(dx) < 1e-6 || d === 0) break;
+      t -= dx / d;
+    }
+    return bez(t, y1, y2);
+  };
+}
+
+/**
+ * The reveal's pace: from rest at the cut, gathering pace to a peak at about
+ * 0.7 s, then a long glide into the interactive framing. The frame is already
+ * moving at the cut (the still's push-in), so the turn needs no speed of its
+ * own there: one that started at speed (the old start slope 0.8) read as the
+ * shot starting late, after a frozen still. Since the shot opens at three
+ * quarters (2026-11-13) the face reads from frame one, so the turn can take
+ * its time: 13 % of the way at 0.5 s, 57 % at 1 s, 93 % at 2 s, over 3 s
+ * (it was 72 % at 1 s over 2.4 s, hurrying off an edge-on sliver).
+ */
+const revealEase = cubicBezier(0.34, 0, 0.14, 1);
+
+export interface EntranceHooks {
+  onUpdate: () => void;
+  onBeat: (beat: EntranceBeat) => void;
+  onDone: () => void;
+}
+
+/**
+ * Adds the opening scene to a timeline, beat by beat, and returns it. The
+ * timeline is the only writer of `rig.entrance`; every frame composes the
+ * scene from those values.
+ */
+export function buildEntrance(
+  timeline: gsap.core.Timeline,
+  rig: Rig,
+  vp: Viewport,
+  hooks: EntranceHooks,
+): gsap.core.Timeline {
+  const B = ENTRANCE.beats;
+  const e = rig.entrance;
+  e.d = 0;
+  e.u = 0;
+  e.w = 0;
+  e.g = 0;
+  const apply = () => {
+    applyEntrance(rig, vp);
+    hooks.onUpdate();
+  };
+  for (const beat of Object.keys(B) as EntranceBeat[]) {
+    timeline.addLabel(beat, B[beat]);
+    if (beat !== "material") timeline.call(() => hooks.onBeat(beat), undefined, beat);
+  }
+  // Beat 1: the drift, easing in under the still's push-in.
+  timeline.to(e, { d: 1, duration: ENTRANCE.driftDuration, ease: "sine.inOut" }, "material");
+  // Beat 2: the light crosses the crimp as the view changes.
+  timeline.to(e, { g: 1, duration: ENTRANCE.lightDuration, ease: "sine.inOut" }, "light");
+  // Beat 3: the reveal, one continuous pull-back.
+  timeline.to(e, { u: 1, duration: ENTRANCE.revealDuration, ease: revealEase }, "reveal");
+  // Beat 4: weight, under the turn's glide, so the pack drops onto the wall
+  // while the camera is still closing in and lands in one move. The resting
+  // sway fades in under it (its own beat), so the pack never comes to a dead
+  // stop.
+  timeline.to(e, { w: 1, duration: ENTRANCE.weightDuration, ease: "power2.out" }, "weight");
+  rig.idle.v = 0;
+  timeline.to(rig.idle, { v: 1, duration: IDLE.fadeIn, ease: "sine.inOut" }, "sway");
+  timeline.eventCallback("onUpdate", apply);
+  timeline.call(
+    () => {
+      finishEntrance(rig, vp);
+      hooks.onUpdate();
+      hooks.onDone();
+    },
+    undefined,
+    "ready",
+  );
+  apply();
+  return timeline;
+}
+
+/**
+ * A deliberate input finishes the scene from wherever it is: every
+ * parameter eases to its end value together, so the camera, the pack and
+ * the light arrive at the interactive composition as one movement.
+ */
+export function settleEntrance(
+  timeline: gsap.core.Timeline,
+  rig: Rig,
+  vp: Viewport,
+  duration: number,
+  onUpdate: () => void,
+): void {
+  const e = rig.entrance;
+  timeline.to(
+    e,
+    {
+      d: 1,
+      u: 1,
+      w: 1,
+      g: 1,
+      duration,
+      ease: "power3.out",
+      onUpdate: () => {
+        applyEntrance(rig, vp);
+        onUpdate();
+      },
+      onComplete: () => {
+        finishEntrance(rig, vp);
+        onUpdate();
+      },
+    },
+    0,
+  );
+}
