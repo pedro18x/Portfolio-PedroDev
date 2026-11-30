@@ -10,8 +10,9 @@ import {
   LIMIT_PER_WINDOW,
   LIMIT_WINDOW_MS,
   limited,
-  record,
   refund,
+  refundable,
+  take,
 } from "../../lib/contact-limit";
 
 // No key: the route can never send from a test; a valid request answers 503.
@@ -118,7 +119,7 @@ test.describe("contact route", () => {
     expect((await long.json()).error).toContain("5,000");
   });
 
-  test("sends that fail on this side are given back to the limit", async () => {
+  test("sends never tried do not count", async () => {
     const statuses: number[] = [];
     for (let i = 0; i < 6; i++) statuses.push((await POST(post(valid, {}, "198.51.100.8"))).status);
     expect(statuses).toEqual([503, 503, 503, 503, 503, 503]);
@@ -136,10 +137,8 @@ test.describe("contact limit", () => {
   test("the sixth send from one address within the window is held", () => {
     const ip = "198.51.100.20";
     const t0 = 1_000_000;
-    for (let i = 0; i < LIMIT_PER_WINDOW; i++) {
-      expect(limited(ip, t0 + i)).toBe(false);
-      record(ip, t0 + i);
-    }
+    for (let i = 0; i < LIMIT_PER_WINDOW; i++) expect(take(ip, t0 + i)).toBe(true);
+    expect(take(ip, t0 + 10)).toBe(false);
     expect(limited(ip, t0 + 10)).toBe(true);
     // Ten minutes after the first, its slot frees up.
     expect(limited(ip, t0 + LIMIT_WINDOW_MS + 1)).toBe(false);
@@ -148,10 +147,34 @@ test.describe("contact limit", () => {
   test("a refunded send does not count", () => {
     const ip = "198.51.100.21";
     const t0 = 2_000_000;
-    for (let i = 0; i < LIMIT_PER_WINDOW; i++) record(ip, t0 + i);
+    for (let i = 0; i < LIMIT_PER_WINDOW; i++) take(ip, t0 + i);
     expect(limited(ip, t0 + 10)).toBe(true);
     refund(ip);
     expect(limited(ip, t0 + 10)).toBe(false);
+  });
+
+  test("only a failure no sender can cause is given back", () => {
+    expect(["application_error", "internal_server_error"].every(refundable)).toBe(true);
+    expect(["validation_error", "rate_limit_exceeded", "invalid_parameter"].some(refundable)).toBe(
+      false,
+    );
+  });
+
+  test("requests that arrive together cannot pass the limit together", async () => {
+    const resend = fakeResend();
+    const error = console.error;
+    console.error = () => {};
+    try {
+      const answers = await Promise.all(
+        Array.from({ length: 12 }, () => POST(post(valid, {}, "198.51.100.22"))),
+      );
+      // Each one let through fails at the template (see above); the rest are held.
+      const held = answers.filter((r) => r.status === 429).length;
+      expect(held).toBe(12 - LIMIT_PER_WINDOW);
+    } finally {
+      console.error = error;
+      resend.restore();
+    }
   });
 });
 

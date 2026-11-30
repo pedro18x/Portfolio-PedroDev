@@ -2,7 +2,7 @@ import { Resend } from "resend";
 import { ContactEmail } from "@/emails/contact-email";
 import { NextResponse } from "next/server";
 import { CONTACT_LIMITS, HONEYPOT_FIELD, cleanContactField } from "@/lib/contact-rules";
-import { limited, record, refund } from "@/lib/contact-limit";
+import { limited, refund, refundable, take } from "@/lib/contact-limit";
 
 /**
  * The Resend client is created per request, never at module load: a missing
@@ -15,6 +15,12 @@ function mailer(): Resend | null {
 }
 
 const GENERIC = "Not sent. Try again, or email me.";
+
+const tooMany = () =>
+  NextResponse.json(
+    { error: "Not sent. Too many messages; try again in 10 minutes." },
+    { status: 429 },
+  );
 
 /**
  * Only the site's own form may send: it posts JSON from the same origin.
@@ -40,17 +46,11 @@ function foreign(request: Request): number | null {
  */
 export async function POST(request: Request): Promise<NextResponse> {
   const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
-  let counted = false;
   try {
     const refused = foreign(request);
     if (refused) return NextResponse.json({ error: GENERIC }, { status: refused });
 
-    if (limited(ip)) {
-      return NextResponse.json(
-        { error: "Not sent. Too many messages; try again in 10 minutes." },
-        { status: 429 },
-      );
-    }
+    if (limited(ip)) return tooMany();
 
     const body = await request.json().catch(() => null);
     // A bot filled the field people never see: it hears "sent", nothing is.
@@ -80,11 +80,8 @@ export async function POST(request: Request): Promise<NextResponse> {
       );
     }
 
-    record(ip);
-    counted = true;
     const resend = mailer();
     if (!resend) {
-      refund(ip);
       console.error("Contact route: RESEND_API_KEY is not set.");
       return NextResponse.json(
         { error: "Not sent. Sending is off right now; email me instead." },
@@ -92,6 +89,7 @@ export async function POST(request: Request): Promise<NextResponse> {
       );
     }
 
+    if (!take(ip)) return tooMany();
     const { error } = await resend.emails.send({
       from: "Pedro Ernesto <onboarding@resend.dev>",
       to: ["pedroernestovogado@gmail.com"],
@@ -106,14 +104,13 @@ export async function POST(request: Request): Promise<NextResponse> {
     });
 
     if (error) {
-      refund(ip);
+      if (refundable(error.name)) refund(ip);
       console.error("Resend API Error:", error);
       return NextResponse.json({ error: GENERIC }, { status: 500 });
     }
 
     return NextResponse.json({ message: "Email sent successfully!" });
   } catch (error) {
-    if (counted) refund(ip);
     console.error("Internal Server Error:", error);
     return NextResponse.json({ error: GENERIC }, { status: 500 });
   }
