@@ -903,31 +903,41 @@ function drawCalendar(
 
 /* ------------------------------------------------------------- the pairs game */
 
-/** The tiles' satin grey (their backs are metal, see pair-tiles.tsx), and the mark pressed into it. */
-const TILE_METAL = "#c9cbce";
-const TILE_MARK = "#7d8187";
-const TILE_MARK_FILL = "#dcdee0";
-/** The edge of a pair that has been found. */
-const TILE_FOUND = "#b4b7bb";
-
 /** One cell of the tiles' atlas, in px: a card's proportions. */
-export const PAIR_CELL = { w: 252, h: 352, cols: 4, rows: 4 };
-/** The tiles' shared back is the atlas's last drawn cell; a found pair's pictures have their own. */
-export const PAIR_BACK = PAIR_KINDS * 2;
+export const PAIR_CELL = { w: 252, h: 352, cols: 4, rows: 2 };
+/** The tiles' shared back follows the pictures in the atlas. */
+export const PAIR_BACK = PAIR_KINDS;
 /** Each picture's crop, as fractions of its source: the part that reads at 60 px. */
 const PAIR_CROPS = [
-  { x: 0.21, y: 0.25, w: 0.54 },
-  { x: 0.41, y: 0.12, w: 0.54 },
-  { x: 0.075, y: 0.3, w: 0.54 },
-  { x: 0.475, y: 0.18, w: 0.5 },
-  { x: 0.425, y: 0.18, w: 0.5 },
-  { x: 0.1, y: 0.15, w: 0.8 },
+  { x: 0.2, y: 0.2, w: 0.6 },
+  { x: 0.38, y: 0.08, w: 0.6 },
+  { x: 0.02, y: 0.24, w: 0.56 },
+  { x: 0.42, y: 0.16, w: 0.56 },
+  { x: 0.4, y: 0.17, w: 0.56 },
+  { x: 0.1, y: 0.14, w: 0.8 },
 ];
+/** Where the mark sits on a tile's back, px of its cell. */
+const TILE_MARK = { size: 150, x: PAIR_CELL.w / 2 - 75, y: PAIR_CELL.h / 2 - 66 };
+/** The back's graphite stock and the silver pressed into it. */
+const TILE_STOCK = "#313233";
+const TILE_SILVER = "#f0f1f2";
+
+/** Draws into one cell of the atlas, clipped to it. */
+function inCell(ctx: CanvasRenderingContext2D, k: number, draw: () => void): void {
+  const { w, h, cols } = PAIR_CELL;
+  ctx.save();
+  ctx.translate((k % cols) * w, Math.floor(k / cols) * h);
+  ctx.beginPath();
+  ctx.rect(0, 0, w, h);
+  ctx.clip();
+  draw();
+  ctx.restore();
+}
 
 /**
- * The tiles' pictures: the five cards' art and the pack's front, once on
- * white stock, once on grey for a pair that has been found, and the shared
- * back in satin grey with the mark pressed into it.
+ * The tiles' pictures, the five cards' art and the pack's front, each to the
+ * card's edge with a hairline the paper cannot swallow; then the shared back,
+ * plain stock with the mark in silver.
  */
 export function drawPairsAtlas(
   sources: readonly (HTMLImageElement | HTMLCanvasElement | null)[],
@@ -935,69 +945,80 @@ export function drawPairsAtlas(
 ): HTMLCanvasElement {
   const { w, h, cols, rows } = PAIR_CELL;
   const [c, ctx] = canvas(w * cols, h * rows);
-  const cell = (k: number, draw: () => void) => {
-    ctx.save();
-    ctx.translate((k % cols) * w, Math.floor(k / cols) * h);
-    ctx.beginPath();
-    ctx.rect(0, 0, w, h);
-    ctx.clip();
-    draw();
-    ctx.restore();
-  };
-  sources.forEach((img, kind) => {
-    for (const found of [false, true]) {
-      cell(kind + (found ? PAIR_KINDS : 0), () => {
-        ctx.fillStyle = found ? TILE_FOUND : "#ffffff";
-        ctx.fillRect(0, 0, w, h);
-        const pad = 11;
-        rrect(ctx, pad, pad, w - pad * 2, h - pad * 2, 12);
-        ctx.clip();
-        ctx.fillStyle = TILE_METAL;
-        ctx.fillRect(0, 0, w, h);
-        if (!img) return;
+  sources.forEach((img, kind) =>
+    inCell(ctx, kind, () => {
+      ctx.fillStyle = "#c9cdc6";
+      ctx.fillRect(0, 0, w, h);
+      if (img) {
         const crop = PAIR_CROPS[kind];
         const iw = img instanceof HTMLImageElement ? img.naturalWidth : img.width;
         const ih = img instanceof HTMLImageElement ? img.naturalHeight : img.height;
         const sw = iw * crop.w;
-        const sh = (sw * (h - pad * 2)) / (w - pad * 2);
-        ctx.drawImage(
-          img,
-          iw * crop.x,
-          Math.min(ih * crop.y, ih - sh),
-          sw,
-          sh,
-          pad,
-          pad,
-          w - pad * 2,
-          h - pad * 2,
-        );
-      });
-    }
-  });
-  cell(PAIR_BACK, () => {
-    // Neutral silver with a lit edge and a shaded one: a plate, not a box.
-    ctx.fillStyle = diagonalGradient(ctx, 0, 0, w, h, [
-      [0, "#dfe0e2"],
-      [0.32, "#c9cbce"],
-      [0.5, "#e6e7e9"],
-      [0.72, "#c6c8cb"],
-      [1, "#d8dadc"],
-    ]);
+        const sh = (sw * h) / w;
+        ctx.drawImage(img, iw * crop.x, Math.min(ih * crop.y, ih - sh), sw, sh, 0, 0, w, h);
+      }
+      ctx.strokeStyle = "rgba(39,42,41,0.3)";
+      ctx.lineWidth = 3;
+      rrect(ctx, 1.5, 1.5, w - 3, h - 3, 18);
+      ctx.stroke();
+    }),
+  );
+  inCell(ctx, PAIR_BACK, () => {
+    ctx.fillStyle = TILE_STOCK;
     ctx.fillRect(0, 0, w, h);
-    const bevel = ctx.createLinearGradient(0, 0, w, h);
-    bevel.addColorStop(0, "rgba(255,255,255,0.95)");
-    bevel.addColorStop(0.45, "rgba(255,255,255,0)");
-    bevel.addColorStop(0.55, "rgba(70,72,78,0)");
-    bevel.addColorStop(1, "rgba(70,72,78,0.4)");
-    ctx.strokeStyle = bevel;
-    ctx.lineWidth = 5;
-    rrect(ctx, 2.5, 2.5, w - 5, h - 5, 17);
+    // The cut edge, a shade lighter, so gathered cards never merge.
+    ctx.strokeStyle = "rgba(255,255,255,0.2)";
+    ctx.lineWidth = 3;
+    rrect(ctx, 1.5, 1.5, w - 3, h - 3, 18);
     ctx.stroke();
-    // The mark pressed in: a light edge below it, then the mark itself.
-    const x = w / 2 - 60;
-    drawMark(ctx, x, h / 2 - 50, 120, fonts.sans, "#f4f5f6", TILE_MARK_FILL);
-    drawMark(ctx, x, h / 2 - 52, 120, fonts.sans, TILE_MARK, TILE_MARK_FILL);
+    drawMark(ctx, TILE_MARK.x, TILE_MARK.y, TILE_MARK.size, fonts.sans, TILE_SILVER, TILE_STOCK);
   });
+  return c;
+}
+
+/**
+ * The back's surface, for three maps at once: height (R), a fine paper tooth
+ * with the mark pressed in; roughness (G); metalness (B), the mark alone.
+ */
+export function drawPairsSurface(fonts: Fonts): HTMLCanvasElement {
+  const { w, h, cols, rows } = PAIR_CELL;
+  const [c, ctx] = canvas(w * cols, h * rows);
+  ctx.fillStyle = "rgb(150,190,0)";
+  ctx.fillRect(0, 0, c.width, c.height);
+  inCell(ctx, PAIR_BACK, () =>
+    drawMark(
+      ctx,
+      TILE_MARK.x,
+      TILE_MARK.y,
+      TILE_MARK.size,
+      fonts.sans,
+      "rgb(96,84,150)",
+      "rgb(150,190,0)",
+    ),
+  );
+  const x0 = (PAIR_BACK % cols) * w;
+  const y0 = Math.floor(PAIR_BACK / cols) * h;
+  const img = ctx.getImageData(x0, y0, w, h);
+  let seed = 11;
+  for (let i = 0; i < img.data.length; i += 4) {
+    seed = (seed * 16807) % 2147483647;
+    if (img.data[i + 2] < 30) img.data[i] += Math.round((seed / 2147483647 - 0.5) * 34);
+  }
+  ctx.putImageData(img, x0, y0);
+  return c;
+}
+
+/** The soft shadow under a tile, white on black (an alpha map reads the colour): its material gives it the ink. */
+export function drawTileShadow(): HTMLCanvasElement {
+  const [c, ctx] = canvas(192, 256);
+  ctx.fillStyle = "#000000";
+  ctx.fillRect(0, 0, 192, 256);
+  ctx.shadowColor = "#ffffff";
+  ctx.shadowBlur = 30;
+  ctx.shadowOffsetX = 400;
+  ctx.fillStyle = "#ffffff";
+  rrect(ctx, 36 - 400, 36, 120, 184, 14);
+  ctx.fill();
   return c;
 }
 

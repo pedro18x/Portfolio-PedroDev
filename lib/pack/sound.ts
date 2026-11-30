@@ -437,19 +437,20 @@ export function scorePutBack(tl: Scorable, duration: number): void {
   tl.call(landing(MIX.land, MIX.landClick), undefined, duration * 0.58);
 }
 
-/** Every pair found: the fan's riffle, rising, one for each. */
-export function playWin(count: number): void {
+/** A riffle off any timeline: `count` hits a moment apart, rising. */
+function rising(h: Hit, count: number, gapMs: number): void {
   for (let i = 0; i < count; i++)
     setTimeout(
-      () =>
-        playHit(MIX.win, {
-          playbackRate: 0.94 + 0.05 * i,
-          retrigger: "overlap",
-          cooldownMs: 0,
-        }),
-      i * 55,
+      () => playHit(h, { playbackRate: 0.94 + 0.05 * i, retrigger: "overlap", cooldownMs: 0 }),
+      i * gapMs,
     );
 }
+
+/** Every pair found: the fan's riffle, one for each. */
+export const playWin = (count: number): void => rising(MIX.win, count, 55);
+
+/** The game dealt again: the fan's riffle, five to the twelve cards. */
+export const playDeal = (): void => rising(MIX.fan, 5, 55);
 
 /** Development only: the lab's "In sequence", with the real timeline's gaps. */
 export function previewOpening(): void {

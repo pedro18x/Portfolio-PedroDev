@@ -186,7 +186,7 @@ export const cards: Card[] = [
       {
         title: "Maestro",
         note: "Mar 2026 to now",
-        text: "Software engineer. Building Maestro :)",
+        text: "Software engineer. Building the future of testing.",
         href: "https://maestro.dev",
       },
       {

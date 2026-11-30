@@ -81,6 +81,8 @@ export interface PairsGame {
   focus: number | null;
   /** A key made the last turn: it runs at the keys' pace. */
   keyed: boolean;
+  /** How many times it has been shuffled: each gathers the cards and deals them again. */
+  deals: number;
 }
 
 export interface SceneProps {
@@ -1486,6 +1488,7 @@ function SceneContent({
       rig.cardTilt[i].tx = 0;
       rig.cardTilt[i].ty = 0;
       if (!cardGesture.current) setCursor("");
+      rig.tile.hover = null;
       if (i === GITHUB_INDEX) pointCalendar(null);
       invalidate();
     },
@@ -1615,6 +1618,8 @@ function SceneContent({
         calendar: onCalendar,
         downUv: e.uv,
       };
+      const tile = tileUnder(i, e);
+      rig.tile.press = tile !== null && tile >= 0 ? tile : null;
       if (stateRef.current.phase === "inspecting" && !onCalendar) {
         startFlipDrag(i, e.clientX, e.clientY, e.timeStamp);
         if (e.pointerType !== "touch") setCursor("grabbing");
@@ -1668,6 +1673,7 @@ function SceneContent({
         rig.cardTilt[i].tx = 0;
         rig.cardTilt[i].ty = 0;
       } else setTiltFromUv(i, e);
+      rig.tile.hover = tile !== null && tile >= 0 ? tile : null;
       pointCalendar(day);
       const press =
         day || (tile !== null && tile >= 0) || overReverseAction(i, e) || rowHref(i, e) !== null;
@@ -1684,6 +1690,7 @@ function SceneContent({
       // A press in the hand belongs to its proxy, which ends it.
       if (!cg || cg.hand || cg.index !== i || cg.g.pointerId !== e.pointerId) return;
       cardGesture.current = null;
+      rig.tile.press = null;
       e.stopPropagation();
       release(e);
       const s = stateRef.current;
@@ -1733,6 +1740,7 @@ function SceneContent({
 
   const onCardCancel = useCallback(
     (i: number) => {
+      rig.tile.press = null;
       if (cardGesture.current?.index === i) cardGesture.current = null;
       if (flipDrag.current) {
         flipDrag.current = null;

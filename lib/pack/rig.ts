@@ -116,6 +116,8 @@ export interface Rig {
   /** Turn about the card's horizontal axis in radians while grabbed; settles to 0 (or a full turn). */
   grab: { v: number }[];
   cardTilt: Tilt[];
+  /** The game's tile under the pointer, and the one held down (lib/pack/pairs.ts). */
+  tile: { hover: number | null; press: number | null };
   /** Hover lift per card (world units), desktop hand only. */
   lift: { v: number }[];
   /** 0..1 opacity per card (receded cards sit at .55). */
@@ -176,6 +178,7 @@ export function createRig(count: number): Rig {
     flip: Array.from({ length: count }, () => ({ v: 0 })),
     grab: Array.from({ length: count }, () => ({ v: 0 })),
     cardTilt: Array.from({ length: count }, () => tilt()),
+    tile: { hover: null, press: null },
     lift: Array.from({ length: count }, () => ({ v: 0 })),
     opacity: Array.from({ length: count }, () => ({ v: 1 })),
     cardsInPack: true,

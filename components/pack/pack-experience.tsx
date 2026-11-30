@@ -60,6 +60,7 @@ import { SoundLab } from "@/components/pack/sound-lab";
 import {
   hitForTransition,
   playHit,
+  playDeal,
   playWin,
   setSoundEnabled,
   SOUND,
@@ -85,7 +86,7 @@ const PAIR_LOOK_MS = 900;
 /** When a turning tile's picture can be read: its turn slows into the landing. */
 const PAIR_LANDS_MS = 260;
 const PAIR_LANDS_KEYED_MS = 150;
-const PAIR_CLOSE_MS = 340;
+const PAIR_CLOSE_MS = 420;
 
 type SceneComponent = typeof import("./scene").Scene;
 let sceneModule: Promise<SceneComponent> | null = null;
@@ -379,6 +380,7 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
   const [tileKeyed, setTileKeyed] = useState(false);
   const pairsTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const shuffling = useRef(false);
+  const [deals, setDeals] = useState(0);
   const showPairs = useCallback((next: Pairs) => {
     pairsNow.current = next;
     setPairs(next);
@@ -421,18 +423,20 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
     clearTimeout(pairsTimer.current);
     shuffling.current = true;
     showPairs(closeAll(pairsNow.current));
-    playHit(MIX.tile);
+    setDeals((n) => n + 1);
+    playHit(MIX.leave);
     pairsTimer.current = setTimeout(
       () => {
         shuffling.current = false;
         showPairs(dealPairs());
+        playDeal();
       },
       reducedMotion ? 0 : PAIR_CLOSE_MS,
     );
   };
   const game = useMemo(
-    () => (pairs ? { pairs, focus: tileFocus, keyed: tileKeyed } : null),
-    [pairs, tileFocus, tileKeyed],
+    () => (pairs ? { pairs, focus: tileFocus, keyed: tileKeyed, deals } : null),
+    [pairs, tileFocus, tileKeyed, deals],
   );
   const onCalendar = useCallback((cell: CalendarCell | null, source: "pointer" | "keyboard") => {
     setCalendar((cur) => {
