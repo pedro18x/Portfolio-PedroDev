@@ -3,6 +3,7 @@
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import gsap from "gsap";
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -10,6 +11,7 @@ import {
   useRef,
   useState,
   type Dispatch,
+  type MutableRefObject,
   type RefObject,
 } from "react";
 import * as THREE from "three";
@@ -25,7 +27,15 @@ import {
 } from "@/lib/pack/gesture";
 import { entranceZoom } from "@/lib/pack/entrance";
 import { buildStudioEnvironment } from "@/lib/pack/environment";
-import { handPose, isMobile, packPose, worldPerPx } from "@/lib/pack/layout";
+import { handOwner } from "@/lib/pack/hand-owner";
+import {
+  handPose,
+  isMobile,
+  liftAlong,
+  lowPowerDevice,
+  packPose,
+  worldPerPx,
+} from "@/lib/pack/layout";
 import { applyPose, tearY, type Rig, type Tilt, type Vec3 } from "@/lib/pack/rig";
 import { ensureSpin, packFacing, spinBy } from "@/lib/pack/spin";
 import type { PackEvent, PackState } from "@/lib/pack/state";
@@ -38,7 +48,6 @@ import {
   GESTURE,
   HAND,
   IDLE,
-  MOBILE_MAX_WIDTH,
   PACK,
   SPIN,
   TEAR,
@@ -90,11 +99,14 @@ export interface SceneProps {
  * pose, raised in front of anything a hover can lift, overlapping exactly as
  * the fan does. Pointer arbitration happens here, never on the visual cards,
  * so a card that rises, tilts or spreads its neighbours can never change
- * which card is under the pointer, in either direction.
+ * which card is under the pointer, in either direction. The regions never
+ * move; only their owner changes (`handOwner`), so where the hover passes
+ * from a card to the next depends on which one is lifted, never on motion.
  */
 function HandProxies({
   focus,
   geometry,
+  lifted,
   onEnter,
   onLeave,
   onDown,
@@ -104,6 +116,8 @@ function HandProxies({
 }: {
   focus: number;
   geometry: THREE.BufferGeometry;
+  /** The hand card that owns the hover (the lifted one), read at each event. */
+  lifted: MutableRefObject<number | null>;
   onEnter: (i: number, e: ThreeEvent<PointerEvent>) => void;
   onLeave: (i: number, e: ThreeEvent<PointerEvent>) => void;
   onDown: (i: number, e: ThreeEvent<PointerEvent>) => void;
@@ -122,10 +136,11 @@ function HandProxies({
     <group>
       {cards.map((card, i) => {
         const p = handPose(vp, i, focus);
-        // The ray passes through every overlapping proxy; only the nearest
-        // one (the visible part of the fan) owns the event, so a card behind
-        // never claims a hover or a tap that belongs to the card in front.
-        const front = (e: ThreeEvent<PointerEvent>) => e.intersections[0]?.object === e.object;
+        // The ray passes through every overlapping proxy; one owns the event
+        // (handOwner: the lifted card's whole face, else the visible part of
+        // the fan), so no card claims a hover or a tap that belongs to the
+        // card the pointer is on.
+        const front = (e: ThreeEvent<PointerEvent>) => handOwner(e, lifted.current) === i;
         // A proxy holding a press keeps its moves and its release when the
         // finger has slid over a neighbour.
         const owns = (e: ThreeEvent<PointerEvent>) =>
@@ -138,6 +153,7 @@ function HandProxies({
             position={[p.x, p.y, p.z + 2.4]}
             rotation={[p.rx, p.ry, p.rz]}
             scale={p.s}
+            userData={{ handIndex: i }}
             onPointerEnter={(e) => front(e) && onEnter(i, e)}
             onPointerLeave={(e) => onLeave(i, e)}
             onPointerDown={(e) => front(e) && onDown(i, e)}
@@ -210,7 +226,10 @@ function CalendarDriver({
  * finishes were tuned against (the scene default); the pouch and the Special
  * Rare get their own via material.envMap.
  */
-function useStudios(later: boolean): {
+function useStudios(
+  later: boolean,
+  generation: number,
+): {
   pouch: THREE.Texture | null;
   cards: THREE.Texture | null;
   special: THREE.Texture | null;
@@ -223,6 +242,8 @@ function useStudios(later: boolean): {
   const [pouch, setPouch] = useState<THREE.Texture | null>(null);
   const [rest, setRest] = useState<{ cards: THREE.Texture; special: THREE.Texture } | null>(null);
   // The sealed first frame shows only the pouch: its studio comes first...
+  // `generation` rebuilds all three after a lost GPU context comes back: they
+  // are render targets with no copy on the CPU, so they return empty.
   useEffect(() => {
     pmrem.current = new THREE.PMREMGenerator(gl);
     const t = buildStudioEnvironment(pmrem.current, "pouch");
@@ -233,14 +254,15 @@ function useStudios(later: boolean): {
       pmrem.current?.dispose();
       pmrem.current = null;
     };
-  }, [gl, invalidate]);
+  }, [gl, invalidate, generation]);
   // ...and the cards' studios once the scene has been shown.
   useEffect(() => {
-    if (!later || !pmrem.current) return;
-    const cards = buildStudioEnvironment(pmrem.current, "cards");
-    const special = buildStudioEnvironment(pmrem.current, "special");
-    pmrem.current.dispose();
-    pmrem.current = null;
+    if (!later) return;
+    const generator = pmrem.current ?? new THREE.PMREMGenerator(gl);
+    const cards = buildStudioEnvironment(generator, "cards");
+    const special = buildStudioEnvironment(generator, "special");
+    generator.dispose();
+    if (pmrem.current === generator) pmrem.current = null;
     scene.environment = cards;
     setRest({ cards, special });
     invalidate();
@@ -249,33 +271,47 @@ function useStudios(later: boolean): {
       cards.dispose();
       special.dispose();
     };
-  }, [later, scene, invalidate]);
+  }, [later, scene, invalidate, gl, generation]);
   return { pouch, cards: rest?.cards ?? null, special: rest?.special ?? null };
 }
 
-/** Allow context restoration; give up after a few seconds without it. */
-function ContextGuard({ onFailed }: { onFailed: () => void }) {
+/**
+ * Allow context restoration; give up after a few seconds without it. The
+ * wait counts only while the tab is visible: a phone switching apps or a
+ * laptop asleep loses the context in the background and gets it back on
+ * return, which is no reason to fall back to the list.
+ */
+function ContextGuard({ onFailed, onRestored }: { onFailed: () => void; onRestored: () => void }) {
   const gl = useThree((s) => s.gl);
   const invalidate = useThree((s) => s.invalidate);
   useEffect(() => {
     const el = gl.domElement;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const wait = () => {
+      if (document.hidden) return;
+      document.removeEventListener("visibilitychange", wait);
+      timer = setTimeout(onFailed, 4000);
+    };
     const lost = (e: Event) => {
       e.preventDefault();
-      timer = setTimeout(onFailed, 4000);
+      if (document.hidden) document.addEventListener("visibilitychange", wait);
+      else wait();
     };
     const restored = () => {
       if (timer) clearTimeout(timer);
+      document.removeEventListener("visibilitychange", wait);
+      onRestored();
       invalidate();
     };
     el.addEventListener("webglcontextlost", lost);
     el.addEventListener("webglcontextrestored", restored);
     return () => {
       if (timer) clearTimeout(timer);
+      document.removeEventListener("visibilitychange", wait);
       el.removeEventListener("webglcontextlost", lost);
       el.removeEventListener("webglcontextrestored", restored);
     };
-  }, [gl, invalidate, onFailed]);
+  }, [gl, invalidate, onFailed, onRestored]);
   return null;
 }
 
@@ -310,15 +346,68 @@ const hit = new THREE.Vector3();
 const clampN = (x: number, lo: number, hi: number) => (x < lo ? lo : x > hi ? hi : x);
 const W = PACK.width;
 
+/** The fastest a flick sends the sealed pack spinning, in radians per second. */
+const SPIN_CAP = 9;
+/**
+ * Under reduced motion a flicked pack still coasts (it never stops dead),
+ * but only for TIMING.reducedMotion: this decay brings the fastest flick
+ * down to SPIN.rest in 0.2 s (ln(450) / 0.2, about 30.5 per second, where
+ * SPIN.decay's 2.6 lets it coast for about 2.3 s).
+ */
+const REDUCED_SPIN_DECAY = Math.log(SPIN_CAP / SPIN.rest) / TIMING.reducedMotion;
+/**
+ * Milliseconds the text collection takes to hide the stage once it opens:
+ * its 200 ms fade in, plus the 40 ms a phone's row hand-over may hold it.
+ * The sealed pack's sway keeps drawing under it until then.
+ */
+const LIST_COVER_MS = 240;
+/**
+ * The landing of a drag-to-turn release: a cubic Hermite ease that leaves
+ * at the hand's own speed and arrives with none. `m0` is that speed as a
+ * multiple of the move's average (velocity × duration / distance). Above 3
+ * the card would pass its face and come back; below -1.28 a card still
+ * moving away from its face would carry on past where it was let go by
+ * more than about 8% of the way back. A negative m0 is right: the card
+ * carries on the way the hand moved, then comes back.
+ *
+ * A hand that is still, or slower than RELEASE_START toward the face, leaves
+ * at RELEASE_START: m0 = 0 alone would be smoothstep, which starts from rest
+ * (an ease-in). 1 is the landing's average speed: a still release lands like
+ * a gentle moving one. It stays under a normal drag's own m0 (about 1.16),
+ * so a moving release keeps its hand's speed; 1.5 would be a strict
+ * ease-out but would kick that drag 29% past its hand.
+ */
+const RELEASE_START = 1;
+const releaseEase = (m0: number) => {
+  const m = clampN(m0 < 0 ? m0 : Math.max(m0, RELEASE_START), -1.28, 3);
+  return (p: number) => m * (p * p * p - 2 * p * p + p) + p * p * (3 - 2 * p);
+};
+
 const camTarget = new THREE.Vector3();
 
 /** Applies the rig to the objects each rendered frame; damps tilt, integrates spin momentum. */
-function FrameDriver({ rig }: { rig: Rig }) {
+function FrameDriver({
+  rig,
+  reducedMotion,
+  covered,
+}: {
+  rig: Rig;
+  reducedMotion: boolean;
+  covered: boolean;
+}) {
   const invalidate = useThree((s) => s.invalidate);
   const camera = useThree((s) => s.camera);
   /** The resting sway's own clock, and how free the pack is of a hand (1 = untouched). */
   const idleClock = useRef(0);
   const idleFree = useRef(1);
+  /** When the text collection began to cover the stage; null while it does not. */
+  const coveredAt = useRef<number | null>(null);
+  // Behind the list the sway stops drawing (below); it is moving again on the
+  // first frame of the list's fade out.
+  useEffect(() => {
+    coveredAt.current = covered ? performance.now() : null;
+    invalidate();
+  }, [covered, invalidate]);
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
     // The camera: wherever the rig says (the opening scene moves it; every
@@ -363,7 +452,7 @@ function FrameDriver({ rig }: { rig: Rig }) {
       const speed = Math.hypot(rig.packVel.x, rig.packVel.y);
       if (speed > SPIN.rest) {
         spinBy(rig, rig.packVel.x * dt, rig.packVel.y * dt);
-        const decay = Math.exp(-SPIN.decay * dt);
+        const decay = Math.exp(-(reducedMotion ? REDUCED_SPIN_DECAY : SPIN.decay) * dt);
         rig.packVel.x *= decay;
         rig.packVel.y *= decay;
         moving = true;
@@ -411,7 +500,11 @@ function FrameDriver({ rig }: { rig: Rig }) {
       swayX = sway * deg(IDLE.nod) * wave(P.nod);
       swayZ = sway * deg(IDLE.lean) * wave(P.lean);
       swayY = -sway * IDLE.float * PACK.height * rig.pack.s * wave(P.float);
-      moving = true;
+      // Once the list hides the stage nothing of it shows: it stops waking
+      // the renderer and picks up at the same phase when the list goes.
+      const hidden =
+        coveredAt.current !== null && performance.now() - coveredAt.current >= LIST_COVER_MS;
+      if (!hidden) moving = true;
     } else if (rig.idle.v === 0) {
       idleClock.current = 0;
     }
@@ -434,7 +527,10 @@ function FrameDriver({ rig }: { rig: Rig }) {
       const g = rig.objects.cards[i];
       if (g) {
         applyPose(g, p);
-        g.position.y += rig.lift[i].v;
+        // The hover's lift, along the card's own tilt (liftAlong).
+        const up = liftAlong(p.rz, rig.lift[i].v);
+        g.position.x += up.x;
+        g.position.y += up.y;
         if (rig.cardsInPack) {
           // The stack rides inside the pouch: rotate about the pack's centre.
           offset
@@ -555,18 +651,20 @@ function SceneContent({
   onBeat,
   onReady,
   onTexturesReady,
-}: Omit<SceneProps, "onFailed">) {
+  generation,
+}: Omit<SceneProps, "onFailed"> & { generation: number }) {
   const calendarRangeRef = useRef(calendarRange);
   calendarRangeRef.current = calendarRange;
   ensureSpin(rig);
   const size = useThree((s) => s.size);
-  const mobile = isMobile({ width: size.width, height: size.height });
-  const shadowMap = mobile ? 768 : 1024;
+  // The GPU budget follows the device, not the window's width (lowPowerDevice).
+  const lowPower = lowPowerDevice();
+  const shadowMap = lowPower ? 768 : 1024;
   const invalidate = useThree((s) => s.invalidate);
   const gl = useThree((s) => s.gl);
   const textures = usePackTextures(github, state.phase !== "loading" && state.phase !== "arriving");
   const [afterReady, setAfterReady] = useState(false);
-  const studios = useStudios(afterReady);
+  const studios = useStudios(afterReady, generation);
   const scene = useThree((s) => s.scene);
   const camera = useThree((s) => s.camera);
 
@@ -739,6 +837,10 @@ function SceneContent({
     if (!cards[i].primaryAction) return false;
     const u = e.uv.x;
     const v = e.uv.y;
+    // A finger gets the reverse's whole footer zone (about 50 px tall on a
+    // small phone, against 23 for the exact band): a near miss used to turn
+    // the card over instead of opening its page.
+    if (e.pointerType === "touch") return u > 0.02 && u < 0.7 && v > 0 && v < 0.2;
     return u > 0.05 && u < 0.62 && v > 0.035 && v < 0.125;
   };
   const activateAction = useCallback(
@@ -1091,9 +1193,8 @@ function SceneContent({
       suppressor.suppress(e.timeStamp);
       // Momentum only if the last movement was recent (a held-still release stops dead).
       const stale = e.timeStamp - g.t > 80;
-      const cap = 9;
-      rig.packVel.x = stale ? 0 : Math.max(-cap, Math.min(cap, g.vx));
-      rig.packVel.y = stale ? 0 : Math.max(-cap, Math.min(cap, g.vy));
+      rig.packVel.x = stale ? 0 : clampN(g.vx, -SPIN_CAP, SPIN_CAP);
+      rig.packVel.y = stale ? 0 : clampN(g.vy, -SPIN_CAP, SPIN_CAP);
       invalidate();
     },
     [rig, dispatch, invalidate, suppressor],
@@ -1108,21 +1209,23 @@ function SceneContent({
   }, [rig, invalidate]);
 
   /* ---------- Cards ---------- */
-  /* ---------- Hover: lift, come forward, spread the neighbours ---------- */
+  /* ---------- Hover: lift out of the fan; the hand opens around it ---------- */
   const hovered = useRef<number | null>(null);
   /** `cap` bounds each move's end in seconds (keys keep their own pace); the pointer has none. */
   const applyHover = useCallback(
     (h: number | null, cap = Infinity) => {
       const s = stateRef.current;
       if (s.phase !== "hand") return;
-      const previous = hovered.current;
       hovered.current = h;
       rig.cards.forEach((c, i) => {
         const base = handPose(vp.current, i, s.focus);
         let dx = 0;
         if (h !== null && i !== h) {
+          // The hand opens at the lifted card: the card on its right slides
+          // off it, the one on its left eases away, less further out.
           const d = i - h;
-          dx = Math.sign(d) * HAND.hoverSpread * (1 / Math.abs(d));
+          const part = d > 0 ? HAND.hoverPartRight : -HAND.hoverPartLeft;
+          dx = (part * CARD.width * base.s) / Math.abs(d);
         }
         gsap.to(c, {
           x: base.x + dx,
@@ -1131,24 +1234,13 @@ function SceneContent({
           overwrite: "auto",
           onUpdate: invalidate,
         });
-        // Depth decides which card overlaps which, so it is staged: the card
-        // losing hover sinks first and fast, the new one rises at once but
-        // only comes in front a beat later, over a card already at rest.
+        // No card changes places with another: the lifted card rises out of
+        // its place and sinks back into it, under the card on its right.
         const rising = h === i;
-        const sinking = !rising && previous === i;
-        gsap.killTweensOf(c, "z");
-        gsap.to(c, {
-          z: base.z + (rising ? HAND.hoverForward : 0),
-          delay: rising ? HAND.hoverFrontDelay : 0,
-          duration: sinking
-            ? TIMING.hoverOut
-            : Math.min(TIMING.hover, cap - (rising ? HAND.hoverFrontDelay : 0)),
-          ease: "power3.out",
-          onUpdate: invalidate,
-        });
+        const sinking = !rising && rig.lift[i].v > 0.001;
         gsap.to(rig.lift[i], {
           v: rising ? HAND.hoverLift : 0,
-          duration: sinking ? TIMING.hoverOut : Math.min(TIMING.hover, cap),
+          duration: Math.min(sinking ? TIMING.hoverOut : TIMING.hover, cap),
           ease: "power3.out",
           overwrite: true,
           onUpdate: invalidate,
@@ -1171,7 +1263,8 @@ function SceneContent({
     rig.cards.forEach((c, k) => {
       gsap.to(c, {
         x: handPose(vp.current, k, s.focus).x,
-        duration: reducedMotion ? 0 : TIMING.gestureSettle,
+        // Reduced motion shortens the settle, never cuts it.
+        duration: reducedMotion ? TIMING.reducedMotion : TIMING.gestureSettle,
         ease: "power3.out",
         overwrite: "auto",
         onUpdate: invalidate,
@@ -1204,11 +1297,20 @@ function SceneContent({
     [hoverOwner, reducedMotion, setCursor],
   );
   const onHandLeave = useCallback(
-    (i: number) => {
-      if (hovered.current === i) hoverOwner(null);
+    (i: number, e: ThreeEvent<PointerEvent>) => {
+      if (hovered.current === i) {
+        // Still over the hand, the card now under the pointer takes the hover
+        // from this one directly. Fiber sends this leave before that card's
+        // move, so clearing it here left a moment of no hover: the card
+        // leaving dropped on the entrance timing.
+        const next = handOwner(e, i);
+        const takes =
+          next !== null && e.pointerType !== "touch" && !reducedMotion && !isMobile(vp.current);
+        hoverOwner(takes ? next : null);
+      }
       if (!cardGesture.current) setCursor("");
     },
-    [hoverOwner, setCursor],
+    [hoverOwner, setCursor, reducedMotion],
   );
   const onHandDown = useCallback(
     (i: number, e: ThreeEvent<PointerEvent>) => {
@@ -1307,9 +1409,9 @@ function SceneContent({
         }
         return;
       }
-      // The card that is highlighted is the card a tap picks: same proxy, same
-      // index. Released over another card, the tap picks nothing.
-      if (e.intersections[0]?.object !== e.object) return;
+      // The card that is highlighted is the card a tap picks: same owner, same
+      // index (handOwner). Released over another card, the tap picks nothing.
+      if (handOwner(e, hovered.current) !== i) return;
       dispatch({ type: "PICK", index: i });
     },
     [dispatch, suppressor, rig, settleHand],
@@ -1336,12 +1438,11 @@ function SceneContent({
       if (self && e.intersections.some((h) => h.eventObject === self)) return;
       rig.cardTilt[i].tx = 0;
       rig.cardTilt[i].ty = 0;
-      if (hovered.current === i) applyHover(null);
       if (!cardGesture.current) setCursor("");
       if (i === GITHUB_INDEX) pointCalendar(null);
       invalidate();
     },
-    [rig, invalidate, applyHover, setCursor, pointCalendar],
+    [rig, invalidate, setCursor, pointCalendar],
   );
 
   // Leaving the hand phase clears any hover offsets so the choreographer owns the poses.
@@ -1384,19 +1485,26 @@ function SceneContent({
       // half turn takes its time.
       const remaining = Math.max(Math.abs(targetF - f.v), Math.abs(targetX - g.v) / Math.PI);
       const duration = reducedMotion
-        ? 0
+        ? TIMING.reducedMotion
         : HAND.flipSnapMin + (HAND.flipSnap - HAND.flipSnapMin) * Math.min(1, remaining);
+      // Each axis lands from the hand's own speed on it (releaseEase), so
+      // letting go reads as a hand letting go, never a kick. Reduced motion
+      // lands on a plain short ease and carries nothing.
+      const landing = (from: number, to: number, speed: number) =>
+        reducedMotion
+          ? "power2.out"
+          : releaseEase(Math.abs(to - from) < 1e-4 ? 0 : (speed * duration) / (to - from));
       gsap.to(g, {
         v: targetX,
         duration,
-        ease: "power3.out",
+        ease: landing(g.v, targetX, velocityX),
         overwrite: true,
         onUpdate: invalidate,
       });
       gsap.to(f, {
         v: targetF,
         duration,
-        ease: "power3.out",
+        ease: landing(f.v, targetF, velocity),
         overwrite: true,
         onUpdate: invalidate,
         onComplete: () => {
@@ -1612,7 +1720,7 @@ function SceneContent({
           studios' key panel and is the only shadow caster: every shadow in the
           scene, on the wall, on the pack, between cards, comes from it. */}
       <ambientLight intensity={3.5} />
-      <KeyLight rig={rig} mapSize={shadowMap} blurSamples={mobile ? 8 : 12} />
+      <KeyLight rig={rig} mapSize={shadowMap} blurSamples={lowPower ? 8 : 12} />
       <directionalLight position={[-8, 3, 6]} intensity={0.3} />
       <GrazeLight rig={rig} />
       <Wall />
@@ -1624,7 +1732,7 @@ function SceneContent({
         willArrive={willArrive}
         onBeat={onBeat}
       />
-      <FrameDriver rig={rig} />
+      <FrameDriver rig={rig} reducedMotion={reducedMotion} covered={covered} />
       <CalendarDriver rig={rig} cell={calendar} range={calendarRange} tooltip={tooltipRef} />
       <Pouch
         rig={rig}
@@ -1650,6 +1758,7 @@ function SceneContent({
             rig={rig}
             textures={textures.cards}
             backRange={card.id === "github" ? calendarRange : 0}
+            reducedMotion={reducedMotion}
             env={card.rarity === "special" ? studios.special : null}
             geometry={geometry}
             onPointerDown={onCardDown}
@@ -1657,6 +1766,9 @@ function SceneContent({
             onPointerUp={onCardUp}
             onPointerCancel={onCardCancel}
             onPointerLeave={onCardLeave}
+            onTop={
+              (state.phase === "inspecting" || state.phase === "unfolded") && state.index === i
+            }
           />
         ))}
       </group>
@@ -1664,6 +1776,7 @@ function SceneContent({
         <HandProxies
           focus={state.focus}
           geometry={geometry.face}
+          lifted={hovered}
           onEnter={onHandEnter}
           onLeave={onHandLeave}
           onDown={onHandDown}
@@ -1676,15 +1789,22 @@ function SceneContent({
   );
 }
 
-export function Scene(props: SceneProps) {
+// Memoized: the HTML layer commits often (hint morphs, presence timers) with
+// nothing the scene reads changed, and every commit would otherwise run the
+// whole tree again, sometimes in the middle of a move. Every prop it passes
+// is either stable or a value the scene draws.
+export const Scene = memo(function Scene(props: SceneProps) {
   const { onFailed } = props;
+  // Bumped when a lost GPU context comes back: GPU-only resources rebuild.
+  const [generation, setGeneration] = useState(0);
+  const onRestored = useCallback(() => setGeneration((g) => g + 1), []);
   return (
     <Canvas
       frameloop="demand"
       shadows={{ type: THREE.VSMShadowMap }}
       // Full density on retina desktops so the print stays crisp; phones
       // keep 1.5 (their screens are small and the GPU is the budget).
-      dpr={[1, typeof window !== "undefined" && window.innerWidth < MOBILE_MAX_WIDTH ? 1.5 : 2]}
+      dpr={[1, lowPowerDevice() ? 1.5 : 2]}
       camera={{ fov: CAMERA.fov, position: [0, 0, CAMERA.distance], near: 1, far: 120 }}
       gl={{
         antialias: true,
@@ -1698,8 +1818,8 @@ export function Scene(props: SceneProps) {
       // debounce delayed the first frame by that much.
       resize={{ scroll: false, debounce: 0 }}
     >
-      <ContextGuard onFailed={onFailed} />
-      <SceneContent {...props} />
+      <ContextGuard onFailed={onFailed} onRestored={onRestored} />
+      <SceneContent {...props} generation={generation} />
     </Canvas>
   );
-}
+});

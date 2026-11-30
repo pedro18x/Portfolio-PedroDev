@@ -8,6 +8,7 @@ import {
   gatherPose,
   handPose,
   inspectPose,
+  liftAlong,
   packPose,
   recededPose,
   stackPose,
@@ -15,7 +16,7 @@ import {
   type Pose,
   type Viewport,
 } from "@/lib/pack/layout";
-import { handRest, tearY, type Rig } from "@/lib/pack/rig";
+import { handRest, nearestTurn, tearY, type Rig } from "@/lib/pack/rig";
 import {
   applyEntrance,
   buildEntrance,
@@ -28,7 +29,6 @@ import {
 } from "@/lib/pack/entrance";
 import type { PackEvent, PackState } from "@/lib/pack/state";
 import { CARD, EASE, ENTRANCE, IDLE, PACK, SPIN, TEAR, TIMING } from "@/lib/pack/tunables";
-import { packFacing } from "@/lib/pack/spin";
 import { resetSeam, scoreOpening, scoreOpeningBrief, scoreReplay } from "@/lib/pack/sound";
 
 interface ChoreographerProps {
@@ -67,6 +67,30 @@ function localUp(p: Pose): { x: number; y: number; z: number } {
   euler.set(p.rx, p.ry, p.rz);
   upVec.set(0, 1, 0).applyEuler(euler);
   return { x: upVec.x, y: upVec.y, z: upVec.z };
+}
+
+/**
+ * Brings a turned pack back to the front: the scene slerps the spin home
+ * along `packReturn` on an ease-out. Its tween runs outside the phase's
+ * timeline, so a phase that cuts in (a tear, an opening, a pick from the
+ * sealed pack) never leaves the return frozen part way, which would hold
+ * the pack turned and keep the renderer drawing every frame. A press on the
+ * pack drops it and spins from where the return had it.
+ */
+function returnHome(rig: Rig, duration: number) {
+  const ret = { from: rig.packSpin.clone(), t: 0 };
+  rig.packReturn = ret;
+  gsap.to(ret, { t: 1, duration, ease: "none" });
+}
+
+/**
+ * Whether the pack is turned at all, about any axis, by more than about a
+ * degree. Where the face points is not enough: a drag that loops (right,
+ * up, left) can leave the face square to the camera and the pack rolled
+ * about the view axis.
+ */
+function packTurned(rig: Rig): boolean {
+  return Math.abs(rig.packSpin.w) < 0.99995;
 }
 
 /**
@@ -113,6 +137,16 @@ export function Choreographer({
     tl.current?.kill();
     const timeline = gsap.timeline({ defaults: { onUpdate: invalidate, overwrite: "auto" } });
     tl.current = timeline;
+    // Every move that turns a card starts from the nearest equivalent turn,
+    // and any landing still running is stopped first (it would write its old
+    // value back for a frame): see nearestTurn.
+    const foldTurns = (flipTarget: (i: number) => number) =>
+      rig.cards.forEach((_, i) => {
+        gsap.killTweensOf(rig.flip[i]);
+        gsap.killTweensOf(rig.grab[i]);
+        rig.flip[i].v = nearestTurn(rig.flip[i].v, flipTarget(i), 2);
+        rig.grab[i].v = nearestTurn(rig.grab[i].v, 0, 2 * Math.PI);
+      });
     // A tear begun or let go, or an opening, while the settle runs carries it on.
     const resume =
       settleLeft > 0 &&
@@ -265,13 +299,22 @@ export function Choreographer({
         rig.cards.forEach((_, i) => {
           rig.opacity[i].v = 1;
         });
-        rig.packSpin.identity();
         rig.packVel.x = 0;
         rig.packVel.y = 0;
-        rig.packReturn = null;
         rig.packGrabbed = false;
         const settling = from?.phase === "arriving" || resume;
         const replay = !!from && from.phase !== "loading" && from.phase !== "tearing" && !settling;
+        // A tear starts on a pack turned up to about 41 degrees off the front
+        // (SPIN.frontFacing). Cancelled, it comes back to the front on the
+        // opening's own return instead of jumping there, the stack inside
+        // with it, rolled or not. A put-away brings the pack in from out of
+        // frame or faded out, so it starts square.
+        if (!replay && (packTurned(rig) || rig.packReturn !== null))
+          returnHome(rig, d(SPIN.returnDuration));
+        else {
+          rig.packSpin.identity();
+          rig.packReturn = null;
+        }
         // An opening scene cut short by the visitor finishes from where it
         // is: camera, pack, light and shadow arrive together, in the time it
         // still has when a tear let go under it. A tear let go before a
@@ -322,7 +365,10 @@ export function Choreographer({
         if (!settling) set(rig.pack, pack);
         // A lifted card takes its lift into the slide instead of dropping it:
         // inside the pack the scene places the stack without it.
-        const lifted = rig.cards.map((c, i) => ({ ...c, y: c.y + rig.lift[i].v }));
+        const lifted = rig.cards.map((c, i) => {
+          const up = liftAlong(c.rz, rig.lift[i].v);
+          return { ...c, x: c.x + up.x, y: c.y + up.y };
+        });
         rig.cards.forEach((_, i) => {
           rig.flip[i].v = 0;
           rig.grab[i].v = 0;
@@ -429,10 +475,42 @@ export function Choreographer({
           const b = stackPose(slot[i], pack);
           return { x: b.x - a.x, z: b.z - a.z };
         };
-        if (reducedMotion) {
-          // One short, clear transition to the collection: no ceremony.
+        /** The stack leaves the pouch: take over its exact world transform, so nothing jumps. */
+        const releaseStack = () => {
+          rig.cards.forEach((c, i) => {
+            const g = rig.objects.cards[i];
+            if (!g) return;
+            c.x = g.position.x;
+            c.y = g.position.y;
+            c.z = g.position.z;
+            euler.setFromQuaternion(g.quaternion);
+            let { x, y, z } = euler;
+            // Every turn has two names in these angles: (x, y, z) and
+            // (x + 180, 180 - y, z + 180) degrees. Three gives a card turned
+            // more than a quarter about Y (a spun pack, opened under reduced
+            // motion) as the second kind, 120 degrees as (-180, 60, -180),
+            // and the tween to the hand would tumble it over X and Z at once.
+            // The name nearer square-on, (0, 120, 0), turns it about Y with
+            // the pouch. Never taken when the stack leaves a square pack.
+            if (Math.abs(x) + Math.abs(y) + Math.abs(z) > 1.5 * Math.PI) {
+              const sgn = (v: number) => (v < 0 ? -1 : 1);
+              x -= Math.PI * sgn(x);
+              y = Math.PI * sgn(y) - y;
+              z -= Math.PI * sgn(z);
+            }
+            c.rx = x;
+            c.ry = y;
+            c.rz = z;
+          });
           rig.cardsInPack = false;
-          rig.packSpin.identity();
+        };
+        if (reducedMotion) {
+          // One short, clear transition to the collection: no ceremony. A
+          // pack that was spun comes back to the front as it fades instead
+          // of jumping there, and the stack sets off from where it sits in
+          // the pack, turned with it.
+          if (packTurned(rig)) returnHome(rig, TIMING.reducedMotion);
+          releaseStack();
           t.handTarget = { ...handEnd };
           t.hand = { ...handEnd };
           t.handVelocity = { x: 0, y: 0, z: 0 };
@@ -464,10 +542,8 @@ export function Choreographer({
           );
           runAt = home;
         }
-        if (packFacing(rig) < 0.999) {
-          const ret = { from: rig.packSpin.clone(), t: 0 };
-          rig.packReturn = ret;
-          timeline.to(ret, { t: 1, duration: SPIN.returnDuration, ease: "none" }, 0);
+        if (packTurned(rig)) {
+          returnHome(rig, SPIN.returnDuration);
           runAt = Math.max(runAt, SPIN.returnDuration - 0.15);
         }
         // The hand crosses the seam: the whole way for a tap or a key, the
@@ -582,24 +658,7 @@ export function Choreographer({
         // frame (every card has finished its rise by then), so the stack never
         // waits on a still frame.
         timeline.addLabel("stack", `drop+=${TIMING.withdraw - 0.15}`);
-        timeline.call(
-          () => {
-            rig.cards.forEach((c, i) => {
-              const g = rig.objects.cards[i];
-              if (!g) return;
-              c.x = g.position.x;
-              c.y = g.position.y;
-              c.z = g.position.z;
-              euler.setFromQuaternion(g.quaternion);
-              c.rx = euler.x;
-              c.ry = euler.y;
-              c.rz = euler.z;
-            });
-            rig.cardsInPack = false;
-          },
-          undefined,
-          "stack",
-        );
+        timeline.call(releaseStack, undefined, "stack");
         // Risen clear, the stack sits high, partly above the frame: it comes
         // down to the hand's centre while it straightens, and fans from there.
         const centre = handPose(vp, 2, 2);
@@ -659,6 +718,7 @@ export function Choreographer({
       }
 
       case "hand": {
+        foldTurns(() => 0);
         rig.cards.forEach((_, i) => timeline.to(rig.opacity[i], { v: 1, duration: d(0.3) }, 0));
         const fromInspect = from?.phase === "inspecting" ? from.index : null;
         const skipped =
@@ -707,6 +767,9 @@ export function Choreographer({
         const pace = from?.phase === "inspecting" ? TIMING.step : TIMING.pickup;
         const dur = direct ? 0 : flipOnly ? 0 : sameCard ? 0 : d(pace);
         const target = state.side === "back" ? 1 : 0;
+        // A dragged turn's own landing is under way (the scene's snap): leave it.
+        if (!(flipOnly && state.via === "gesture"))
+          foldTurns((i) => (i === state.index ? target : 0));
         // A drag-to-flip already left the card on its face: settle immediately.
         const alreadyThere = Math.abs(rig.flip[state.index].v - target) < 0.01;
         const flipDur = alreadyThere ? 0 : d(TIMING.flip);
@@ -715,9 +778,16 @@ export function Choreographer({
           rig.cardTilt[i].tx = 0;
           rig.cardTilt[i].ty = 0;
           timeline.to(rig.lift[i], { v: 0, duration: d(0.15) }, 0);
+          // A card stepping in from another open card turns solid early, so
+          // the one stepping out (under it, see onTop in card-mesh) does not
+          // show through it on their shared path.
+          const steppingIn = i === state.index && from?.phase === "inspecting" && !sameCard;
           timeline.to(
             rig.opacity[i],
-            { v: i === state.index ? 1 : 0.55, duration: direct ? 0 : d(0.4) },
+            {
+              v: i === state.index ? 1 : 0.55,
+              duration: direct ? 0 : d(steppingIn ? TIMING.step * 0.35 : 0.4),
+            },
             0,
           );
           if (i === state.index) {
@@ -746,7 +816,14 @@ export function Choreographer({
                 0,
               );
               timeline.to(c, { z: ip.z, duration: dur * 0.55, ease: "power2.inOut" }, dur * 0.45);
-              timeline.to(c, { rz: 0, duration: dur, ease: "back.out(1.3)" }, 0);
+              // The roll settles a touch past level on a pointer's pick; a
+              // capped pick eases it out like the rest of its move, so its
+              // first frame carries no more of the roll than of the rise.
+              timeline.to(
+                c,
+                { rz: 0, duration: dur, ease: paced ? "power2.out" : "back.out(1.3)" },
+                0,
+              );
             } else {
               // Turned while still lifting or stepping in: it finishes the move
               // as it turns instead of stopping where it was (a no-op at rest).
@@ -784,6 +861,7 @@ export function Choreographer({
       }
 
       case "unfolded": {
+        foldTurns((i) => (i === state.index ? 1 : 0));
         // The chosen card flies into the camera until its paper is the page.
         const direct = !from || from.phase !== "inspecting";
         if (direct) hidePouch();

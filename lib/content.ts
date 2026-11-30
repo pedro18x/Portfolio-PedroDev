@@ -7,8 +7,6 @@
 export const site = {
   name: "Pedro Ernesto",
   role: "Software engineer",
-  location: "João Pessoa, Brazil",
-  currently: "Maestro (mobile.dev)",
   email: "pedroernestovogado@gmail.com",
   url: "https://pedroernesto.me/",
   github: "https://github.com/pedro18x",
@@ -23,7 +21,6 @@ export const bio = {
   thesis: "I like figuring out why complex systems break, and building them so they don't.",
   prefix: "I'm from João Pessoa, Brazil, finishing my CS degree at UNIPÊ and working at ",
   linkText: "Maestro",
-  linkUrl: "https://maestro.dev",
   suffix: ".",
 };
 
@@ -100,8 +97,6 @@ export interface ProjectItem {
   name: string;
   url: string;
   description: string;
-  /** Prévia exibida no hover-card (quick look); nada a lê hoje. */
-  image?: string;
   tags: string[];
 }
 

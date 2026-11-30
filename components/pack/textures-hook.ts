@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { artSrc, cards } from "@/lib/cards";
 import { requestFirstImages } from "@/lib/pack/first-images";
+import { textureDpr } from "@/lib/pack/layout";
 import type { GithubSnapshot } from "@/lib/pack/github-card";
 import {
   drawArtMask,
@@ -120,8 +121,7 @@ export function usePackTextures(
         const check = () => (mayDraw.current || !alive ? resolve() : setTimeout(check, 80));
         check();
       });
-    const narrow = window.innerWidth < 600;
-    const dpr = Math.min(narrow ? 1.5 : 2, Math.max(1, window.devicePixelRatio || 1));
+    const dpr = textureDpr();
     const aniso = gl.capabilities.getMaxAnisotropy();
     const wrap = (c: HTMLCanvasElement, srgb = true) => {
       const t = new THREE.CanvasTexture(c);
@@ -163,10 +163,13 @@ export function usePackTextures(
 
       // Stage two: the cards, once the entrance is over, one texture per idle
       // slot, each uploaded as it is drawn so no single frame pays for all of them.
-      // Their full posters load now: each card shows its poster until its
-      // loop has a frame.
+      // Each card shows its poster until its loop has a frame. The faces do not
+      // wait for the full posters: on a slow connection those took 25 s more,
+      // and a pack opened meanwhile dealt blank cards. The art starts on the
+      // small poster the pack's cover already loaded (the same picture at
+      // 420 x 525) and sharpens in place when the full one lands.
       await untilCardsMayDraw();
-      const posters = await Promise.all(cards.map((c) => image(artSrc(c.artAsset).poster)));
+      const fullPosters = cards.map((c) => image(artSrc(c.artAsset).poster));
       await idle();
       if (!alive) return;
       const fronts: THREE.CanvasTexture[] = [];
@@ -180,10 +183,17 @@ export function usePackTextures(
         return t;
       };
       const bail = () => {
-        [...fronts, ...backs, ...blanks, ...artMasks].forEach((t) => t.dispose());
+        [...fronts, ...backs, ...new Set(blanks), ...artMasks].forEach((t) => t.dispose());
         backsEarlier.forEach((t) => t?.dispose());
         masks.forEach((mm) => Object.values(mm).forEach((t) => t?.dispose()));
       };
+      // The blank reverse (the clean sheet that flies into the camera as a
+      // card becomes a page) reads nothing from its card: one sheet serves all
+      // five, drawn and uploaded once (about 12 MB of GPU memory each at 2x).
+      const blank = made(wrap(drawCardBack(cards[0], fonts, dpr, true)));
+      blanks.push(blank);
+      await idle();
+      if (!alive) return bail();
       for (const c of cards) {
         fronts.push(made(wrap(drawCardFront(c, fonts, dpr))));
         await idle();
@@ -196,9 +206,7 @@ export function usePackTextures(
             ? made(wrap(drawCardBack(c, fonts, dpr, false, github, 1)))
             : null,
         );
-        blanks.push(made(wrap(drawCardBack(c, fonts, dpr, true))));
-        await idle();
-        if (!alive) return bail();
+        if (c !== cards[0]) blanks.push(blank);
         artMasks.push(wrap(drawArtMask(c), false));
         const m = drawFinishMasks(c);
         masks.push({
@@ -259,18 +267,32 @@ export function usePackTextures(
           (t) => t.image as HTMLVideoElement,
         );
       }
+      const posterTexture = (img: HTMLImageElement) => {
+        const t = new THREE.Texture(img);
+        t.colorSpace = THREE.SRGBColorSpace;
+        t.minFilter = THREE.LinearFilter;
+        t.magFilter = THREE.LinearFilter;
+        t.generateMipmaps = false;
+        t.needsUpdate = true;
+        return t;
+      };
+      const posters = first.covers.map((img) => (img ? posterTexture(img) : null));
+      // The full poster replaces the small one inside the same texture, so a
+      // card already showing it sharpens without its material changing hands.
+      // Freed first: the GPU copy was sized for the small one.
+      fullPosters.forEach((loading, i) =>
+        loading.then((img) => {
+          const t = posters[i];
+          if (!alive || !img || !t) return;
+          t.dispose();
+          t.image = img;
+          t.needsUpdate = true;
+          invalidate();
+        }),
+      );
       cardsMade = {
         videos,
-        posters: posters.map((img) => {
-          if (!img) return null;
-          const t = new THREE.Texture(img);
-          t.colorSpace = THREE.SRGBColorSpace;
-          t.minFilter = THREE.LinearFilter;
-          t.magFilter = THREE.LinearFilter;
-          t.generateMipmaps = false;
-          t.needsUpdate = true;
-          return t;
-        }),
+        posters,
         artMasks,
         fronts,
         backs,
@@ -298,7 +320,9 @@ export function usePackTextures(
         cardsMade.posters.forEach((t) => t?.dispose());
         cardsMade.artMasks.forEach((t) => t.dispose());
         cardsMade.masks.forEach((m) => Object.values(m).forEach((t) => t?.dispose()));
-        [...cardsMade.fronts, ...cardsMade.backs, ...cardsMade.blanks].forEach((t) => t.dispose());
+        [...cardsMade.fronts, ...cardsMade.backs, ...new Set(cardsMade.blanks)].forEach((t) =>
+          t.dispose(),
+        );
         cardsMade.backsEarlier.forEach((t) => t?.dispose());
       }
     };

@@ -838,3 +838,105 @@ The same scripted visit (39 desktop steps, 11 phone, 6 reduced motion) was scree
 | Buttons showed the arrow cursor; the sound toggle snapped back from its press | The pointer cursor, like the cards and links beside them; the toggle eases back | One language for every control |
 
 Verified on the final build (production, the :3457 mirror, real GPU through ANGLE Metal, headless Chrome). The recorded desktop visit went from 20 single-frame spikes, 49 screen gaps over 40 ms and 30 frames over 33 ms before the pass to 4, 5 and 1; the phone visit from 16, 4 and 2 to 12, 0 and 1. Without the recorder every step of a visit holds p50 16.7 ms and max 16.8 ms, apart from one 33 ms frame at the first press of the seal (the first sound cue, older than the pass). The behaviour probes pass (grab with no pause fails in this environment, before the pass too). Each round was judged against the one before by four area judges on recordings and live checks, with an adversarial verifier on every verdict and new issue. The last judges' findings, and the three a code review of those fixes found, were fixed in a fourth and a fifth build and checked live: control rows never drop below about 18% (the emptiest frame was 6.6%) and a key's rows land by 0.22 s; a second press on Send fades the failure line instead of cutting it; an edge-on pack's lid takes every press at all 11 angles tried, also after a put-away; arrows held with Cmd, Alt or Ctrl are left to the browser; under reduced motion the hand-over changes the pack by at most 2.4 grey levels where the old fade lightened it by about 31. Details and evidence: ticket 64 and `.scratch/booster-portfolio/final-pass/`. Not committed or deployed; the e2e suite not run (Pedro's rule).
+
+## Audit and fixes (2026-11-11)
+
+Pedro ran the animation audit (`/improve-animations`, Emil Kowalski's rules) and asked for a creative audit of the whole visit, desktop and phone, then for the fixes (ticket 65). The emil-design-eng skill was used for the fixes.
+
+| Before | After | Why |
+| --- | --- | --- |
+| A double click on a card's printed action also opened the link the page put under the pointer (the Maestro CLI repo) | The page ignores pointer clicks while it arrives; keys always act | A double press is one intent |
+| Letting go of a drag-to-turn kicked the card at a fixed curve's top speed, whatever the hand did | The card leaves at the hand's speed and lands soft | Gestures hand over their velocity |
+| A drag-to-turn released while held still left from rest (smoothstep, an ease-in) | It leaves at the landing's average speed (`RELEASE_START` = 1); moving releases keep their own | Motion from frame one, without a kick past a moving hand |
+| A cancelled tear on a turned pack snapped it square in one frame | It eases home over 0.3 s | No one-frame cuts on the main object |
+| Reduced motion: short swipes, drag-to-turn releases and the reduced opening's spin cut in one frame; a flick coasted about 2.3 s | Each takes 0.2 s; the coast ends within 0.2 s | Reduced motion means fewer, shorter moves, not cuts |
+| Earlier and Later swapped the whole calendar print in one frame | The prints crossfade over 120 ms | No hard swaps |
+| A keyed pick's roll overshot while its move eased gently | The roll eases like the move | One curve per move |
+| Back from the list left the site | Back closes the list | The browser's Back stays inside the site |
+| Hints repeated the controls for the whole visit ("Pick a card up." beside "Pick up Interests") | Hints go after first use; the pill says "Pick up" | Only the necessary words |
+| /work ended with "Back to the cards" only; /contact said it twice | /work ends with "Write to me →", which swaps to the form in place | No dead end; nothing said twice |
+| Earlier and Later as a pair, one always disabled | One pill whose label crossfades | One control per choice |
+| Shared /work and /contact links previewed as the home page | Each previews as its own page | The share card names what is linked |
+| On a landscape phone the hint printed over the pack | It sits beside the row | No overlap |
+| Text morphs faded in on the weak `ease`; three curves typed out by hand | The site's strong curve, from one token and one constant | Cohesion |
+| Under reduced motion the send spinner kept spinning; Send lost keyboard focus while sending; a tall message collapsed at "Sent" | The spinner stops; focus stays; the field keeps its height | Accessibility; no jump at the success beat |
+
+Verified on a production build (the :3457 mirror, real GPU, headless Chrome) and, for the rig values, a dev copy on :3460: 21 of 22 live checks pass (the 22nd assumed Back from the swapped /contact goes to /work; it lands on the cards by design); a click 150 ms after a page arrives reaches the inert stage and one at 1.8 s opens its link; the phone gesture probes pass; drag-to-turn release 1.62/s before and 1.40/s after; a release held still is 13.8% of the way down its landing about 60 ms after letting go (4.2% before the floor), a moving one 16.2% (15.5% with no floor); a reduced-motion flick's coast ends after 237 ms; a reduced-motion short swipe settles in 155 ms with no step above 27% of the way. TypeScript, ESLint and Prettier clean. Not committed; the e2e suite not run (Pedro's rule). Details: ticket 65 and `.scratch/booster-portfolio/final-pass/audit-2026-11-11/`.
+
+## Widths, touch and 3G (2026-11-11)
+
+Pedro: "Test this in the browser at different widths, with touch emulation, and on a throttled 3G connection. Fix anything that looks broken or feels off." Twelve viewports from 320 x 568 to 1920 x 1080 (touch on phones and tablets) showed no layout fault; DevTools' "3G" (2 s latency, 50 KB/s, phone CPU slowed 4x) showed five. Emil's rules, re-read for this pass:
+
+| Before | After | Why |
+| --- | --- | --- |
+| On a slow load the pack sat frozen edge-on, a thin sliver, from the end of the still's push-in until the scene came (40 s on a phone over 3G, 55 s on desktop) | Once the push-in runs out with no scene, the settled pack comes in over the sliver (blurred to sharp) and floats and turns until the live pack takes it over, settled | Motion never stops dead; the waiting state shows the object, not a sliver of it |
+| Opening the pack the moment it showed dealt five blank slabs for 25 s: the faces waited for the full art | The faces draw at once on the cover art the pack already loaded and sharpen in place | Nothing appears empty; the same picture at two resolutions needs no transition |
+| On a landscape phone the picked card was 154 px tall, hardly bigger than in the fan | The hint and the calendar's range sit beside the controls; the card is about 240 px tall | Picking a card up should bring it close |
+| /work and /contact went blank for 23 s after hydration over 3G | The server's page stays on screen; its code no longer queues behind the 3D | A page that has arrived never leaves |
+| Back on a page before the cards were drawn refolded onto an empty stage with its controls (28 s) | It opens the home page at once, where the pack has its own wait | No controls over nothing |
+
+Verified on a production build (the :3457 mirror, real GPU, headless Chrome): no layout issue at any width beyond known false positives (inline links under 24 px, allowed by WCAG 2.5.8; a heading scrolled under the opaque sticky bar), no page errors; 3G phone: the settled pack at 14 s instead of a frozen sliver until 52 s, card faces 0.5 s after sealed (52.7 s against 80.3 s), an early open deals every card; 3G /work: on screen throughout, 597 KB before its load event instead of 3.2 MB, load event at 20.5 s instead of 73.6 s; Back at 25 s reaches the home page in 28 ms; the slow-load cross-fade clears the sliver in 270 ms, and its hand-over doubles at most a few pixels for about 100 ms; on a fast connection Back still refolds into the card; the previous pass's live checks 21 of 22 (the 22nd by design). TypeScript, ESLint and Prettier clean. Not committed; the e2e suite not run (Pedro's rule). Details: ticket 66 and `.scratch/booster-portfolio/final-pass/device-3g-2026-11-11/`.
+
+
+## The pack's art, polished (2026-11-11)
+
+Pedro: "i think the booster art looks very AI made. can we improve that so it's more natural ... The direction of it i like it, but the goal needs polishing." Both prints were redrawn in the direction he approved on a first checkpoint, then, after he read that the art critics kept reversing each other, "learn a better way to score this": the 1-10 critic loop is retired for a blind three-way ranking (details in ticket 67). Approved on the second checkpoint ("sure looks good mow") and shipped. Emil's rules, re-read for this pass:
+
+| Before | After | Why |
+| --- | --- | --- |
+| A crayon texture over every surface, the hand and sleeve included | Flat inks; grain only where light falls off (the moon's glow, the night deepening, the lamp's light fading into the room) | One press, one hand; texture applied everywhere reads as a filter |
+| The sky's violet stopped along a straight line a third of the way down | It thins into sparser dots toward the horizon | A fading tint never ends on a line |
+| A mug with a steam curl, two beached boats, a tuft, the palm's doubled shadow | Cut | Stock props read as generated |
+| The palm's leaflets even as comb teeth; a ruler trunk | Leaflets in clumps; trunks taper, swell and bow; coconuts | Even repetition is the tell of code |
+| The back's palm a teal cut-out over the lit window; the room lit in hard tiers | The palm printed over the room as a silhouette; the light brightest under the shade, falling off through grain | Overprint is the riso's own look; light comes from its source |
+| The cards in his hand bright as daylight stickers | A little colour out and the night's blue in (`MOONLIT`) | They sit in the scene's light |
+
+Verified on the production mirror (:3457, real GPU): the sealed pack on desktop and phone and the back turned by a drag; the five shipped files byte-identical to the approved ones. Prints 3.0 MB to 1.4 MB (front 1,029 to 632 KB, back 864 to 253 KB; phone 569 to 366 KB and 487 to 154 KB). Not committed; the e2e suite not run (Pedro's rule). Details: ticket 67; the art's sources and the judging method in `.scratch/booster-portfolio/card-art-studio/` (`STYLE.md`, `LEDGER.md`).
+
+## The opening: a focus pull and a three-quarter turn (2026-11-13)
+
+Pedro: "the boosterpack is tilted in this weird state that its ugly when one opens the page ... not just like BOOM", then "something cinematic that looks good and clean at the same time". Emil's rules, re-read for this pass:
+
+| Before | After | Why |
+| --- | --- | --- |
+| Frame one: the pack edge-on, tipped 12° and rolled 10°, a thin sliver for 1.5 s | The pack at three quarters (about 53° off the face, 46° on a phone), barely tipped, a little further than its rest | The first thing a visitor sees should be the object, legible |
+| The still was simply there at first paint, already moving | It fades in while the lens racks from soft to sharp (0.9 s and 1.4 s, ease-in-out), on the compositor | Nothing appears from nothing; a focus pull is the camera's own way in |
+| The live scene could cut in at any moment | The cut waits until the still is sharp | Two states must agree at a cut |
+| The turn hurried: 72 % of it in the first second of 2.4 | 57 % at 1 s of 3.0, a long glide into rest; the settle, the sway and the hint moved later with it | A heavy object turns with weight; the hurry read as "BOOM" |
+| The stills showed the pack's old print | Re-rendered from the scene | The still and the live frame must be the same pixels |
+
+Verified on a production copy (headless Chrome, real GPU, desktop and a throttled phone): the outline moves about 1 px a frame through the cut, entrance frames at 16.7 ms (p95 16.8). Opening stills 49 / 125 / 66 KB (were 38 / 88 / 38). TypeScript, ESLint and Prettier clean. Not committed; the e2e suite not run (Pedro's rule). Details: ticket 68.
+
+The same day, at Pedro's "The entrance is not quite there on quality yet" and "i hate the seal cap falling as a swirled strip": an `/improve-animations` audit (plans in `plans/`) and its three fixes, measured on the production build. The torn strip peels as one ribbon and leaves up and out of frame (it rolled into a spiral and tumbled across the pack); the opening lands once (its settle runs under the turn: size overshoot +2.4 % to +0.4 %, no rise and sink); the focus pull is solid while soft and starts from its image (over 3G it now plays in full when the image lands at 11.3 s, instead of being over before it). Then the cards' small labels: 11 to 12 units of pale mono (about 5 px tall in the hand) became 13 to 15, medium, in a darker grey-green (about 7:1). Details: tickets 68 and 69.
+
+## Hover, an audit and a UI/UX pass (2026-11-14 to 2026-11-19)
+
+**Hover (2026-11-14, plans 004 to 007).** Pedro: right to left "feels very clunky and weird", then the cards "just go back to their places just going through the cards fanned". A hovered card now keeps its depth (under its right neighbour) and the hand parts around it (0.3 card widths to the right, 0.1 to the left, divided by the distance); the lift runs along the card's own tilt; the lifted card keeps its whole face for the pointer. Measured per direction on the production mirror. Details: ticket 70, `plans/004` to `007`.
+
+**Codebase audit (2026-11-14, plans 008 to 013).** A unit-test layer (`npm run test:unit`, Node only); `/work` and `/contact` survive a missing or failed scene; the contact route accepts only the site's own form; Next 14.2.35, unused packages and dead exports removed; one blank card reverse shared by the five cards; CI on every push. Details: `plans/README.md`.
+
+**UI/UX pass (2026-11-19, plans 015 to 023).** An eight-lane audit (motion, accessibility, edge cases, felt performance, phone, visual design, the visitor's journey, a review of the earlier passes), every finding re-read at its code, then built:
+- The contact form keeps its draft through a fold, Back and a reload, never puts a message in the URL before the page's code runs, times out after 15 s, counts only real attempts against the rate limit, and a failed send reads in ink (plan 015).
+- Focus never falls to the page's body (open, reseal, the arrows at the ends, a failed refold); the tab title follows the page; one heading per view; the sound switch on the pages and the list (plan 016).
+- The pages, the list and the form share the cards' paper, ink, Geist Mono and one focus ring; quiet text at 4.86:1 (plan 017).
+- A site-styled 404, robots, sitemap, a Person record, a description per page, theme colour, an Apple icon, the plain list without JavaScript, a share image from the current print (plan 018; the image awaits Pedro's look).
+- A scene error becomes the fallback instead of an error page; "Open the pack" pressed as it appears opens once the shot lands; a lost GPU context waits for a visible tab and comes back with its lighting (plan 019).
+- A step between open cards lays the new card over the old one from the first frame (a slow-motion recording showed them passing through each other); an interrupted drag-turn never unwinds extra turns; keys unfold at the keyboard's pace (page present after about 200 ms); reduced motion fades the list link instead of sliding it (plan 020).
+- Phones keep a phone's GPU budget sideways, the still matches the live pack's size (`svh`), the printed action is a thumb-sized target on touch, the phone hand fits short screens (plan 021).
+- 1x screens download the 1050 × 1500 prints, the opening's sound cues are rendered ahead, the list's thumbnails use the small covers, the hidden rest still is no longer preloaded (plan 022).
+- The hover arbitration is a pure, unit-tested module; CI runs on Node 22 with a read-only token; the shadcn CLI package (used for one stylesheet) is gone, with most of the install-time audit findings (plan 023).
+
+Verified on the production mirror (:3457, headless Chrome, real GPU): 19 browser checks for plans 015 to 019, a slow-motion contact sheet before and after the step fix, a keyboard unfold timing, the prints requested at 1x and 2x, and a full recapture at desktop, laptop and phone with no horizontal overflow. Unit tests 27 to 41. Not committed; the e2e suite not run (Pedro's rule). Left for Pedro: see `plans/README.md`, "Held for Pedro".
+
+## Pre-release check (2026-11-30)
+
+The e2e suite, a hand-driven pass in Chrome on a dev server, and a cold-cache probe, before the release. Found and fixed:
+- **A freeze in the first opening.** The pouch's fade uses three transparent programs. They were linked ahead but never drawn, and Metal builds a pipeline at its first draw: with a cold shader cache the opening dropped one frame of 300 to 417 ms, about 2.2 s in. Each stand-in is now drawn once, behind the camera, 250 ms apart, while the pack rests sealed (`components/pack/pouch.tsx`). After: no first draw and no frame over 34 ms at that point in six cold runs; the cost is three 50 to 80 ms frames in the resting sway on a first visit (100 to 170 ms on a loaded machine). How to reproduce: a fresh profile, with a salted `#define EPSILON` in `shaderSource` to miss the shader cache.
+- **A keyboard unfold left focus behind.** The page's code loads on demand, so at the keyboard's 120 ms it could mount already present, which plan 016 read as a direct load. The stage now says which it was (`direct`).
+- **Tab after pressing the pack open started mid-hand.** Plan 016's hand-off now runs only for the Open the pack button, the one opening that takes a focused control away.
+- The arrow spans of plan 016 lost their space inside `inline-flex` links (a no-break space now); the 404's column was 45rem where the pages are 48rem.
+- Two e2e tests still described the old behaviour (focus after a put-away, the page bar's only button).
+
+E2e on the production mirror, with the specs unchanged but for those two and the Mac's GPU instead of software WebGL (a scratch config: `--use-angle=metal --enable-gpu`): 48 passed, 35 skipped (each a desktop-only or phone-only test), 1 failed on a selector written the same day; that spec then passed 6 of 6. The whole run takes 5.2 minutes; with software WebGL on the same loaded machine the pack could not settle inside the tests' timeouts.
+
+**Unused code out (same day).** Found by walking the import graph, TypeScript's own references for every export, field and interface member, and the compiled CSS: five abandoned art sets and four orphaned images in `public/`, the vendored shadcn stylesheet, `separator.tsx`, the button's and the field's unused variants and parts (and class-variance-authority with them), the dark theme and 20-odd tokens no rule reads, and the copy and fields nothing prints or reads. The pouch's pixel field keeps one discarded random draw: without it every cell of the approved varnish would move. `og-image.png` stays for link previews already cached from the live site. The compiled CSS went from 59.8 to 43.2 KB; eleven views at two sizes and the form's computed styles match the build before it, and the e2e suite passes (49 passed, 35 skipped, 0 failed).

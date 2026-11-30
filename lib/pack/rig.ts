@@ -200,3 +200,14 @@ export function applyPose(obj: THREE.Object3D, p: Pose): void {
   obj.rotation.set(p.rx, p.ry, p.rz);
   obj.scale.setScalar(p.s);
 }
+
+/**
+ * The nearest equivalent of a turn value to where it is going: `flip`
+ * repeats every 2 half turns, `grab` every full turn (2π). A drag's landing
+ * may aim at any whole turn and only folds back into range when it
+ * completes; a move that cuts it short starts from here instead, so it never
+ * unwinds the extra turns. No visible change: the pose is the same.
+ */
+export function nearestTurn(value: number, target: number, period: number): number {
+  return value - period * Math.round((value - target) / period);
+}

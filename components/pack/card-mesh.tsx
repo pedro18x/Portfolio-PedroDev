@@ -5,10 +5,20 @@ import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import type { Card } from "@/lib/cards";
 import { precompile } from "@/lib/pack/compile";
+import { cubicBezier } from "@/lib/pack/entrance";
 import type { Rig } from "@/lib/pack/rig";
 import { artWindow, layoutOf } from "@/lib/pack/textures";
 import { CARD } from "@/lib/pack/tunables";
 import type { CardTextures } from "./textures-hook";
+
+/** The UI curve (`--ease-strong`), for the calendar print's crossfade. */
+const easeStrong = cubicBezier(0.23, 1, 0.32, 1);
+/**
+ * Milliseconds the outgoing calendar print takes to fade off: the ghost
+ * rows' own fade, and theirs under reduced motion.
+ */
+const PRINT_SWAP_MS = 120;
+const PRINT_SWAP_REDUCED_MS = 100;
 
 interface CardMeshProps {
   index: number;
@@ -17,6 +27,8 @@ interface CardMeshProps {
   textures: CardTextures | null;
   /** 1 shows the earlier half year on the On GitHub reverse. */
   backRange: 0 | 1;
+  /** Shortens the crossfade when that range changes. */
+  reducedMotion: boolean;
   /** A studio of this card's own (the Special Rare's sweep); null keeps the scene's. */
   env: THREE.Texture | null;
   geometry: { face: THREE.ShapeGeometry; edge: THREE.BufferGeometry };
@@ -25,6 +37,13 @@ interface CardMeshProps {
   onPointerUp: (i: number, e: ThreeEvent<PointerEvent>) => void;
   onPointerCancel: (i: number, e: ThreeEvent<PointerEvent>) => void;
   onPointerLeave: (i: number, e: ThreeEvent<PointerEvent>) => void;
+  /**
+   * The open card: drawn after the other cards. While see-through (a step
+   * between open cards fades both), depth order alone decided which covered
+   * which, and it flipped mid-move as the two passed on one path: the card
+   * stepping in now lays over the one stepping out from the first frame.
+   */
+  onTop: boolean;
 }
 
 /**
@@ -32,6 +51,24 @@ interface CardMeshProps {
  * metallic border, the foil window, the etched pattern. The reverse is quiet
  * paper on every rarity. Everything here reads under the studio environment.
  */
+/**
+ * Samples the face's own canvas half a mip level sharper. In the hand a card
+ * is drawn at about 2.5x below its texture's size on every screen (the canvas
+ * scales with the pixel ratio), and the mip that picks blurred its small type
+ * into grey; a little sharper reads, and the paper is plain enough not to shimmer.
+ */
+function sharpenMap(m: THREE.Material): void {
+  m.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      "#include <map_fragment>",
+      THREE.ShaderChunk.map_fragment.replace(
+        "texture2D( map, vMapUv )",
+        "texture2D( map, vMapUv, -0.5 )",
+      ),
+    );
+  };
+}
+
 function frontMaterial(card: Card): THREE.MeshPhysicalMaterial {
   const m = new THREE.MeshPhysicalMaterial({
     color: "#e9ebe3",
@@ -78,6 +115,7 @@ function frontMaterial(card: Card): THREE.MeshPhysicalMaterial {
       m.clearcoat = 0.05;
       m.clearcoatRoughness = 0.65;
   }
+  sharpenMap(m);
   return m;
 }
 
@@ -142,6 +180,7 @@ export function CardMesh({
   rig,
   textures,
   backRange,
+  reducedMotion,
   env,
   geometry,
   onPointerDown,
@@ -149,6 +188,7 @@ export function CardMesh({
   onPointerUp,
   onPointerCancel,
   onPointerLeave,
+  onTop,
 }: CardMeshProps) {
   const poseGroup = useRef<THREE.Group>(null);
   const tiltGroup = useRef<THREE.Group>(null);
@@ -192,12 +232,16 @@ export function CardMesh({
   const mats = useMemo(
     () => ({
       front: frontMaterial(card),
-      back: new THREE.MeshPhysicalMaterial({
-        color: "#f4f5f0",
-        roughness: 0.9,
-        metalness: 0,
-        envMapIntensity: 0.08,
-      }),
+      back: (() => {
+        const m = new THREE.MeshPhysicalMaterial({
+          color: "#f4f5f0",
+          roughness: 0.9,
+          metalness: 0,
+          envMapIntensity: 0.08,
+        });
+        sharpenMap(m);
+        return m;
+      })(),
       edge: new THREE.MeshStandardMaterial({ color: "#c9cbc0", roughness: 0.85, metalness: 0 }),
       art: artMaterial(),
       foil: foilMaterial(card),
@@ -328,6 +372,17 @@ export function CardMesh({
   // rig's per-card opacity (receded cards fade to 55%).
   const backApplied = useRef<THREE.Texture | null>(null);
   const opacityApplied = useRef(1);
+  /**
+   * The print a range change replaced, laid on the veil while it fades off:
+   * its strength when the fade began (`from`), and when (`at`) and for how
+   * long (`ms`) it fades.
+   */
+  const swap = useRef<{ map: THREE.Texture | null; from: number; at: number; ms: number }>({
+    map: null,
+    from: 0,
+    at: 0,
+    ms: PRINT_SWAP_MS,
+  });
   useFrame(() => {
     const o = rig.opacity[index].v;
     if (o !== opacityApplied.current) {
@@ -340,34 +395,67 @@ export function CardMesh({
       if (mats.foil) mats.foil.opacity = o;
     }
     if (!textures) return;
+    const now = performance.now();
+    const s = swap.current;
+    const swapLeft = () =>
+      s.map ? s.from * (1 - easeStrong(Math.min(1, (now - s.at) / s.ms))) : 0;
     const want = (backRange === 1 && textures.backsEarlier[index]) || textures.backs[index];
-    if (want !== backApplied.current) {
+    const was = backApplied.current;
+    if (want !== was) {
+      // Earlier or Later: the other half year fades in under the print it
+      // replaces instead of cutting to it. The two prints share every pixel
+      // outside the calendar, so only the calendar is seen to change.
+      if (was && (was === textures.backs[index] || was === textures.backsEarlier[index])) {
+        const left = swapLeft();
+        // Paged back while it still fades: the veil takes the other print at
+        // the strength the eye sees now, so nothing jumps.
+        s.from = left > 0 && s.map === want ? 1 - left : 1;
+        s.map = was;
+        s.at = now;
+        s.ms = reducedMotion ? PRINT_SWAP_REDUCED_MS : PRINT_SWAP_MS;
+      }
       mats.back.map = want;
       mats.back.needsUpdate = true;
       backApplied.current = want;
       invalidate();
     }
+    // One owner for the veil: clean paper while a page owns the print
+    // (rig.ink), otherwise the outgoing calendar print while it fades, at the
+    // larger of the two. A page taking the card ends the crossfade for good,
+    // so the old print never comes back when the page lets go.
     const k = 1 - rig.ink[index].v;
+    if (k > 0.001) s.map = null;
+    const fade = swapLeft();
+    if (fade <= 0) s.map = null;
+    const printing = fade > 0.001 && k <= 0.001;
+    const map = printing ? s.map : textures.blanks[index];
+    const a = printing ? Math.max(k, fade) : k;
     const vm = veil.current;
-    if (vm && (vm.visible !== k > 0.001 || veilMat.opacity !== k * o)) {
-      vm.visible = k > 0.001;
-      veilMat.opacity = k * o;
+    if (vm && (vm.visible !== a > 0.001 || veilMat.opacity !== a * o || veilMat.map !== map)) {
+      vm.visible = a > 0.001;
+      veilMat.opacity = a * o;
+      // Both maps are prints of the same size and kind: the program stays,
+      // only the texture uniform changes, so no needsUpdate.
+      veilMat.map = map;
       invalidate();
     }
   });
 
   const t = CARD.thickness;
   return (
+    // A group's renderOrder sorts everything under it, and a nested group
+    // resets it: all three carry the same value.
     <group
       ref={poseGroup}
+      renderOrder={onTop ? 1 : 0}
       onPointerDown={(e) => onPointerDown(index, e)}
       onPointerMove={(e) => onPointerMove(index, e)}
       onPointerUp={(e) => onPointerUp(index, e)}
       onPointerCancel={(e) => onPointerCancel(index, e)}
       onPointerLeave={(e) => onPointerLeave(index, e)}
     >
-      <group ref={tiltGroup}>
-        <group ref={flipGroup}>
+      <group ref={tiltGroup} renderOrder={onTop ? 1 : 0}>
+        <group ref={flipGroup} renderOrder={onTop ? 1 : 0}>
           {/* The art plane is the card's whole silhouette for the shadow map (the
               front face is cut out around the window); every face receives. */}
           <mesh

@@ -9,11 +9,16 @@ import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import { useMorphedValue, useMorphingText } from "./use-morphing-text";
 import { playSound } from "@/lib/pack/sound";
+import {
+  CONTACT_LIMITS,
+  HONEYPOT_FIELD,
+  cleanContactField,
+  normalizeContactInput,
+} from "@/lib/contact-rules";
 
 type FieldName = "name" | "email" | "message";
 type Phase = "idle" | "sending" | "sent";
-
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+type StatusLine = { text: string; failure: boolean };
 
 /** A message the contact route chose to show the visitor. */
 class ServerMessage extends Error {}
@@ -24,17 +29,73 @@ const MESSAGES: Record<FieldName, string> = {
   message: "Write a message.",
 };
 
-/** The route's own cap (app/api/contact/route.ts), checked here first so a long paste keeps its text. */
-const MESSAGE_MAX = 5000;
-
-function validate(field: FieldName, value: string): string | undefined {
+/**
+ * The route's own rules (lib/contact-rules.ts), checked here first so each
+ * field names its own problem: the limits by name, anything else the route
+ * would refuse as the field's own message. The message has no maxLength on
+ * its input: a long paste keeps its text, to be trimmed.
+ */
+function validate(field: FieldName, raw: string): string | undefined {
+  const value = normalizeContactInput(raw, field);
   const v = value.trim();
-  if (field === "email") return EMAIL_RE.test(v) ? undefined : MESSAGES.email;
-  if (field === "message" && v.length > MESSAGE_MAX) return "Keep it to 5,000 characters.";
-  return v ? undefined : MESSAGES[field];
+  if (field === "email" && v.length > CONTACT_LIMITS.email)
+    return "Keep the address to 320 characters.";
+  if (field === "name" && v.length > CONTACT_LIMITS.name)
+    return "Keep your name to 200 characters.";
+  if (field === "message" && v.length > CONTACT_LIMITS.message)
+    return "Keep it to 5,000 characters.";
+  return cleanContactField(value, field) === null ? MESSAGES[field] : undefined;
 }
 
-/** Check desenhado por traço (stroke-dashoffset), ver .check-draw em globals.css */
+/** Longest wait for the route before the form says it was not sent. */
+const SEND_TIMEOUT_MS = 15000;
+
+/**
+ * The draft, per tab: it survives the page folding back into its card, the
+ * browser's Back and a reload, and goes once a message is sent. Storage can
+ * be blocked (private modes), so every call is guarded.
+ */
+const DRAFT_KEY = "contact-draft";
+const FIELDS: FieldName[] = ["name", "email", "message"];
+
+function fieldOf(form: HTMLFormElement, name: FieldName) {
+  return form.elements.namedItem(name) as HTMLInputElement | HTMLTextAreaElement | null;
+}
+
+function saveDraft(form: HTMLFormElement): boolean {
+  const draft = Object.fromEntries(FIELDS.map((f) => [f, fieldOf(form, f)?.value ?? ""]));
+  const dirty = FIELDS.some((f) => draft[f].trim() !== "");
+  try {
+    if (dirty) sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+    else sessionStorage.removeItem(DRAFT_KEY);
+  } catch {}
+  return dirty;
+}
+
+function restoreDraft(form: HTMLFormElement): boolean {
+  let draft: unknown = null;
+  try {
+    draft = JSON.parse(sessionStorage.getItem(DRAFT_KEY) ?? "null");
+  } catch {}
+  if (!draft || typeof draft !== "object") return false;
+  let dirty = false;
+  for (const f of FIELDS) {
+    const value = (draft as Record<string, unknown>)[f];
+    const el = fieldOf(form, f);
+    if (typeof value !== "string" || !el || el.value) continue;
+    el.value = value;
+    if (value.trim()) dirty = true;
+  }
+  return dirty;
+}
+
+function clearDraft() {
+  try {
+    sessionStorage.removeItem(DRAFT_KEY);
+  } catch {}
+}
+
+/** A check drawn stroke by stroke (stroke-dashoffset); see .check-draw in globals.css. */
 function CheckDraw() {
   return (
     <svg
@@ -64,9 +125,9 @@ interface ContactFieldProps {
 }
 
 /**
- * Campo no padrão shadcn (Field + data-invalid/aria-invalid) mantendo a
- * linguagem do site: rótulo mono em caixa alta, hairline inferior e o
- * sublinhado de foco que cresce da esquerda (.focus-line).
+ * A shadcn-style field (Field + data-invalid/aria-invalid) in the site's
+ * language: an uppercase mono label, a bottom hairline and the focus
+ * underline that grows from the left (.focus-line).
  */
 function ContactField({ id, label, error, children }: ContactFieldProps) {
   // The line blurs across a change of message and fades out when it clears.
@@ -79,7 +140,7 @@ function ContactField({ id, label, error, children }: ContactFieldProps) {
       className="field gap-1.5 data-[invalid=true]:text-foreground"
       data-invalid={error ? true : undefined}
     >
-      {/* Vermelho só na borda do campo e no texto de ajuda; rótulo fica em ink */}
+      {/* Red only on the field's rule and its help text; the label stays ink. */}
       <FieldLabel
         htmlFor={id}
         className="font-mono text-[0.6875rem] font-normal uppercase tracking-[0.08em] text-faint transition-colors duration-150 [.field:focus-within_&]:text-foreground"
@@ -108,21 +169,26 @@ function ContactField({ id, label, error, children }: ContactFieldProps) {
 }
 
 /**
- * Formulário de contato: validação inline (após blur, depois em tempo real),
- * envio via /api/contact (Resend), botão que morfa para spinner e depois
- * desenha um check no sucesso — sem toasts. One press sends.
+ * The contact form: inline validation (after blur, then live), sent through
+ * /api/contact (Resend), a button that morphs into a spinner and then draws
+ * a check on success, with no toasts. One press sends.
  */
 export function ContactForm() {
   const [phase, setPhase] = useState<Phase>("idle");
-  const [status, setStatus] = useState("");
+  // The status line and whether it reports a failure (set in ink, not grey:
+  // a message that did not go is the one line a visitor must not miss).
+  const [status, setStatus] = useState<StatusLine>({ text: "", failure: false });
   const [errors, setErrors] = useState<Partial<Record<FieldName, string>>>({});
   const [touched, setTouched] = useState<Partial<Record<FieldName, boolean>>>({});
+  // Any field holds text (the draft is kept; see DRAFT_KEY).
+  const [dirty, setDirty] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
   const { text: buttonText, morphing, morph } = useMorphingText("Send message");
-  const statusM = useMorphedValue(status);
+  const statusM = useMorphedValue(status.text);
   // A press clears the last line, and the next one goes up only once the
   // hook has dropped it, however slow the page is: a fast answer never brings
   // the old line back. With nothing on screen it goes up at once.
-  const [nextStatus, setNextStatus] = useState<string | null>(null);
+  const [nextStatus, setNextStatus] = useState<StatusLine | null>(null);
   useEffect(() => {
     if (nextStatus === null || statusM.text) return;
     setStatus(nextStatus);
@@ -131,6 +197,16 @@ export function ContactForm() {
 
   const resetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const request = useRef<AbortController | null>(null);
+  // The message field's height held through the receipt (see handleSubmit).
+  const heldHeight = useRef<string | null>(null);
+
+  // The held height goes on the field's next input, so it follows its text
+  // again. A height the visitor dragged it to since then is theirs and stays.
+  function releaseHeight(field: HTMLTextAreaElement) {
+    if (heldHeight.current === null) return;
+    if (field.style.height === heldHeight.current) field.style.height = "";
+    heldHeight.current = null;
+  }
 
   useEffect(
     () => () => {
@@ -140,9 +216,14 @@ export function ContactForm() {
     [],
   );
 
-  // "Recompensa cedo, cobra tarde": sair de um campo VAZIO não gera erro
-  // (obrigatoriedade só é cobrada no envio); sair com conteúdo inválido
-  // (ex. email malformado) mostra o erro na hora.
+  // A draft from earlier in this tab comes back into the empty fields.
+  useEffect(() => {
+    if (formRef.current && restoreDraft(formRef.current)) setDirty(true);
+  }, []);
+
+  // Reward early, punish late: leaving an EMPTY field shows no error (a
+  // required field is only enforced on send); leaving one with invalid
+  // content (a malformed address) shows the error at once.
   function handleBlur(field: FieldName, value: string) {
     if (!value.trim()) return;
     setTouched((t) => ({ ...t, [field]: true }));
@@ -156,9 +237,9 @@ export function ContactForm() {
     setErrors((e) => (e[field] ? { ...e, [field]: validate(field, value) } : e));
   }
 
-  // Enter num campo de linha única avança para o próximo em vez de submeter
-  // o formulário inteiro (evita o "tudo vermelho" acidental); enviar é ação
-  // explícita do botão.
+  // Enter in a single-line field moves to the next one instead of submitting
+  // the whole form (no accidental "everything red"); sending is the button's
+  // explicit job.
   function focusNextOnEnter(next: FieldName) {
     return (event: KeyboardEvent<HTMLInputElement>) => {
       if (event.key !== "Enter") return;
@@ -173,16 +254,18 @@ export function ContactForm() {
     // A new press clears the last line (the receipt or a failure); the next
     // one waits for that clear to finish (see nextStatus).
     setNextStatus(null);
-    setStatus("");
-    const showStatus = (line: string) => setNextStatus(line);
+    setStatus((line) => ({ ...line, text: "" }));
+    const showStatus = (text: string, failure = false) => setNextStatus({ text, failure });
 
     const form = event.currentTarget;
     const data = new FormData(form);
     const values = {
-      name: String(data.get("name") ?? ""),
+      name: normalizeContactInput(String(data.get("name") ?? ""), "name"),
       email: String(data.get("email") ?? ""),
       message: String(data.get("message") ?? ""),
     };
+    // The field people never see goes along; the route drops a filled one.
+    const trap = String(data.get(HONEYPOT_FIELD) ?? "");
 
     const nextErrors = {
       name: validate("name", values.name),
@@ -204,11 +287,18 @@ export function ContactForm() {
 
     const controller = new AbortController();
     request.current = controller;
+    // A stalled request ends as a failure the visitor can act on, not an
+    // endless "Sending…". An abort without it is the page going away.
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, SEND_TIMEOUT_MS);
     try {
       const response = await fetch("/api/contact", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(values),
+        body: JSON.stringify({ ...values, [HONEYPOT_FIELD]: trap }),
         signal: controller.signal,
       });
       if (!response.ok) {
@@ -220,7 +310,18 @@ export function ContactForm() {
       morph("");
       playSound("success");
       showStatus("Sent. I'll reply by email.");
+      // The field grows with its text (field-sizing), so emptying a long
+      // message would shrink it in one frame and lift the Send row under the
+      // pointer as the check draws. It keeps its height until the next input.
+      // A height the visitor set by dragging the corner is left alone.
+      const message = form.elements.namedItem("message");
+      if (message instanceof HTMLTextAreaElement && !message.style.height) {
+        message.style.height = `${message.offsetHeight}px`;
+        heldHeight.current = message.style.height;
+      }
       form.reset();
+      clearDraft();
+      setDirty(false);
       setTouched({});
       setErrors({});
       // The button comes back; the receipt stays until the next press.
@@ -230,24 +331,37 @@ export function ContactForm() {
         setPhase("idle");
       }, 2600);
     } catch (err) {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted && !timedOut) return;
       morph("Send message");
       // The route's own wording when it has one (not configured, rate limited);
       // network failures get the generic line.
       const own = err instanceof ServerMessage && err.message ? err.message : "";
       playSound("error", { volume: 0.7 });
-      showStatus(own || "Not sent. Try again, or email me.");
+      showStatus(own || "Not sent. Try again, or email me.", true);
       setPhase("idle");
     } finally {
+      clearTimeout(timer);
       request.current = null;
     }
   }
 
   return (
-    <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
+    // method="post": before hydration a native submit must not put the
+    // fields in the address bar; a POST to the page just returns the page.
+    // data-busy keeps Escape from folding the page mid-send (pack-experience).
+    <form
+      ref={formRef}
+      method="post"
+      onSubmit={handleSubmit}
+      onInput={(e) => setDirty(saveDraft(e.currentTarget))}
+      noValidate
+      data-dirty={dirty ? "" : undefined}
+      data-busy={phase === "sending" ? "" : undefined}
+      className="flex flex-col gap-4"
+    >
       <FieldGroup className="gap-3">
-        {/* Nome e email lado a lado quando a COLUNA comporta (variante de
-            contêiner): com o rail ao lado, viewport largo ≠ coluna larga */}
+        {/* Name and email side by side when the COLUMN has room (a container
+            variant): beside a side rail, a wide viewport is not a wide column. */}
         <div className="grid gap-3 @lg:grid-cols-2 @lg:gap-4">
           <ContactField
             id="contact-name"
@@ -260,6 +374,11 @@ export function ContactForm() {
               name="name"
               type="text"
               autoComplete="name"
+              autoCapitalize="words"
+              autoCorrect="off"
+              spellCheck={false}
+              enterKeyHint="next"
+              maxLength={CONTACT_LIMITS.name}
               required
               aria-invalid={touched.name && errors.name ? true : undefined}
               aria-describedby={touched.name && errors.name ? "contact-name-error" : undefined}
@@ -280,6 +399,8 @@ export function ContactForm() {
               name="email"
               type="email"
               autoComplete="email"
+              enterKeyHint="next"
+              maxLength={CONTACT_LIMITS.email}
               required
               aria-invalid={touched.email && errors.email ? true : undefined}
               aria-describedby={touched.email && errors.email ? "contact-email-error" : undefined}
@@ -306,20 +427,51 @@ export function ContactForm() {
             }
             className={cn(inputClasses, "min-h-[10rem] resize-y")}
             onBlur={(e) => handleBlur("message", e.currentTarget.value)}
-            onChange={(e) => handleChange("message", e.currentTarget.value)}
+            onChange={(e) => {
+              releaseHeight(e.currentTarget);
+              handleChange("message", e.currentTarget.value);
+            }}
           />
         </ContactField>
       </FieldGroup>
+      {/* Off screen, out of the tab order and hidden from assistive tech:
+          only a bot that fills every input fills this (HONEYPOT_FIELD). The
+          data attributes tell password managers to leave it alone. */}
+      <div aria-hidden="true" className="sr-only">
+        <input
+          type="text"
+          name={HONEYPOT_FIELD}
+          tabIndex={-1}
+          autoComplete="off"
+          defaultValue=""
+          data-1p-ignore=""
+          data-lpignore="true"
+          data-bwignore=""
+          data-form-type="other"
+        />
+      </div>
 
       <div className="flex items-center gap-4">
+        {/* Off while it sends and through the receipt, but still focusable: a
+            native `disabled` would drop a keyboard visitor's focus, ring and
+            all, mid-morph. Base UI marks it aria-disabled and data-disabled
+            instead and ignores every key but Tab, so data-disabled turns the
+            pointer off here (no hover, no press), as `disabled:` did. It keeps
+            full opacity: the label's morph says it is busy.
+            The press lands on the pills' strong curve (0.97 comes from
+            ui/button.tsx); the release keeps the 272 ms spring. */}
         <Button
           type="submit"
-          size="lg"
           disabled={phase !== "idle"}
+          focusableWhenDisabled
           aria-describedby="contact-send-help"
-          className="relative min-h-11 min-w-[9rem] rounded-full text-[0.9375rem] transition-[scale,transform,background-color] duration-[272ms] [transition-timing-function:var(--spring)] active:scale-[0.98] active:duration-100 active:ease-out disabled:opacity-100"
+          // The receipt's label is a drawn check (aria-hidden): name it.
+          aria-label={phase === "sent" ? "Sent" : undefined}
+          className="relative min-h-11 min-w-[9rem] rounded-full text-[0.9375rem] transition-[scale,transform,background-color] duration-[272ms] [transition-timing-function:var(--spring)] active:duration-100 active:ease-strong data-disabled:pointer-events-none"
         >
-          {/* The icons follow the label, so every swap happens under its blur. */}
+          {/* The icons follow the label, so every swap happens under its blur.
+              Under reduced motion the spinner stands still; the label's blur
+              still carries the change. */}
           <span
             className={cn(
               "morphable inline-flex items-center justify-center gap-2",
@@ -327,7 +479,10 @@ export function ContactForm() {
             )}
           >
             {buttonText === "Sending…" && (
-              <Spinner data-icon="inline-start" className="[animation-duration:600ms]" />
+              <Spinner
+                data-icon="inline-start"
+                className="[animation-duration:600ms] motion-reduce:animate-none"
+              />
             )}
             {buttonText === "" ? <CheckDraw /> : buttonText}
           </span>
@@ -337,7 +492,10 @@ export function ContactForm() {
         <p
           id="contact-send-help"
           role="status"
-          className="min-h-[1.4em] text-sm text-muted-foreground"
+          className={cn(
+            "min-h-[1.4em] text-sm",
+            status.failure ? "font-medium text-[#272a29]" : "text-muted-foreground",
+          )}
         >
           {statusM.text && (
             <span

@@ -5,33 +5,17 @@
     "plugin:react/recommended",
     "plugin:prettier/recommended"
   ],
-  "plugins": [
-    "@typescript-eslint",
-    "react",
-    "prettier"
-  ],
+  "plugins": ["@typescript-eslint", "react", "prettier"],
   "rules": {
     "react/react-in-jsx-scope": "off",
     "react/prop-types": "off",
     "@typescript-eslint/no-explicit-any": "warn",
-    "@typescript-eslint/no-unused-vars": [
-      "warn"
-    ],
-    "prettier/prettier": [
-      "error",
-      {
-        "semi": true,
-        "singleQuote": false,
-        "trailingComma": "all",
-        "printWidth": 100
-      }
-    ]
+    "@typescript-eslint/no-unused-vars": ["warn"],
+    "prettier/prettier": "error"
   },
   "overrides": [
     {
-      "files": [
-        "components/pack/**/*.tsx"
-      ],
+      "files": ["components/pack/**/*.tsx"],
       "rules": {
         "react/no-unknown-property": "off"
       }

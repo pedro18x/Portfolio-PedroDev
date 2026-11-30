@@ -134,8 +134,32 @@ export function unlockSound(): void {
   p.unlock()
     .then((ok) => {
       armed = ok;
+      if (ok) warmCues(p);
     })
     .catch(() => {});
+}
+
+/**
+ * A cue is synthesised on the main thread the first time it plays: the
+ * opening's cues (the seal giving, the stack rising, the fan) would each cost
+ * a dropped frame at the moment they play. They are rendered ahead, one per
+ * idle moment, once sound is unlocked.
+ */
+function warmCues(p: UISFXPlayer): void {
+  const queue = Array.from(new Set((Object.keys(MOMENTS) as Moment[]).map((m) => momentCue(m))));
+  const later = (fn: () => void) => {
+    if (typeof window.requestIdleCallback === "function")
+      window.requestIdleCallback(fn, { timeout: 500 });
+    else setTimeout(fn, 50);
+  };
+  const next = () => {
+    const cue = queue.shift();
+    if (!cue) return;
+    p.preload([cue])
+      .catch(() => {})
+      .finally(() => later(next));
+  };
+  later(next);
 }
 
 export function playSound(cue: CueName, options?: PlayOptions): void {
@@ -440,7 +464,12 @@ export function cueForTransition(prev: PackState, next: PackState): Cue | null {
       return { name: "select", options: { volume: SOUND.quiet } };
     return null;
   }
-  if (next.phase === "unfolded") return { name: "expand" };
+  if (next.phase === "unfolded")
+    // Page to page (Write to me from /work) is the same cue, quieter: the
+    // paper stays up and only its page changes.
+    return prev.phase === "unfolded"
+      ? { name: "expand", options: { volume: SOUND.quiet } }
+      : { name: "expand" };
   if (next.phase === "sealed") {
     if (prev.phase === "tearing") return cueFor("release");
     // A put-away is scored on its timeline (the riffle back, then the seal).

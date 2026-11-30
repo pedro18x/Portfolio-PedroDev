@@ -22,8 +22,12 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 
-# Local .env files
-.env*.local
+# Local .env files (any of them: a plain .env would hold real keys)
+.env*
+!.env.example
+
+# Vercel
+/.vercel
 
 # Editor directories and files
 .vscode

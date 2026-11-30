@@ -38,5 +38,11 @@ export default defineConfig({
       name: "phone",
       use: { ...devices["Pixel 7"], channel: "chrome", defaultBrowserType: "chromium" },
     },
+    {
+      // Pure Node checks (no page, so no browser): the reducer, the data
+      // path, geometry. Seconds; `npm run test:unit`.
+      name: "unit",
+      testDir: "./tests/unit",
+    },
   ],
 });

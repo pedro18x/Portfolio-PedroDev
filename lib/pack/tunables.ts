@@ -16,8 +16,6 @@ export const PACK = {
   height: 10.0, // cm
   /** Height of the crimped seal at the bottom (zigzag + crimp band). */
   sealHeight: 0.7, // cm
-  /** Height of the printed tear strip below the top crimp. */
-  stripHeight: 0.5, // cm
   /**
    * The lid = top crimp (0.7) + the upper half of the tear strip, torn off
    * along the printed dashed line 0.95 cm below the top edge.
@@ -42,8 +40,8 @@ export const TEAR = {
   handZ: 1.0,
   /** Largest fold behind the tear front, cm (the film doubles back over the front). */
   bend: 0.6,
-  /** Torsion of the detached ribbon at its free end, radians. */
-  twist: 1.1,
+  /** Torsion of the detached ribbon at its free end, radians: a hint, so it is not a plank (1.1 read as a swirl). */
+  twist: 0.25,
   /** Critical spring response, per second: carries velocity with about 22 ms of tracking lag. */
   handFollow: 90,
   /** Tear progress that commits the opening on release. */
@@ -63,31 +61,32 @@ export const CAMERA = {
 
 /**
  * The opening scene: one continuous product shot from the whole suspended
- * pack in a thin side profile to the interactive framing. Seconds from
+ * pack seen at three quarters to the interactive framing. Seconds from
  * visual readiness; every beat is a label on one timeline.
  */
 export const ENTRANCE = {
   /**
    * Beat starts (s), from the cut to the live scene. `ready` is the hand-over
-   * to interactive control. The reveal starts at the cut: the side profile
-   * shows almost no face, so any wait before the turn reads as a frozen page.
+   * to interactive control. The reveal starts at the cut: any wait before the
+   * turn reads as a frozen page.
    * It starts from rest, though: the still's push-in (`preroll`) is already
    * moving the frame, and a turn that jumped to speed at the cut read as the
-   * shot starting late. The settle overlaps the reveal's tail, so the shot
-   * lands instead of pausing and then nodding.
+   * shot starting late. The settle runs under the turn (from 0.8 s, easing
+   * out, so most of it is done before the camera slows): started at 2.1 s,
+   * after the turn had nearly stopped, it was a second move, the pack sinking
+   * about 30 px and shrinking 3 % (a bob, not a landing).
    */
-  beats: { material: 0, light: 0, reveal: 0, sway: 1.35, weight: 1.6, invite: 2.0, ready: 2.5 },
+  beats: { material: 0, light: 0, reveal: 0, sway: 1.8, weight: 0.8, invite: 2.6, ready: 3.1 },
   /** How long the pull-back (reveal) and the settle (weight) take, from their beats. */
-  revealDuration: 2.4,
-  weightDuration: 0.9,
-  /** Short, so the highlight peaks at 0.5 s while the face is still steep to the eye (where film flashes). */
-  lightDuration: 1.0,
+  revealDuration: 3.0,
+  weightDuration: 1.6,
+  /** Long enough that the highlight travels across the film as the pack turns (at 1 s it flashed once). */
+  lightDuration: 1.6,
   /** The drift of the first beat: a slow move that eases in at the cut, under the still's push-in. */
-  driftDuration: 1.15,
+  driftDuration: 1.4,
   /**
    * A camera arc during the pull-back. Both ends meet their authored framing
-   * exactly. Negative yaw swings toward the front, with the turn: +18 swung
-   * back around the side and held the first 0.3 s at a sliver.
+   * exactly. Negative yaw swings toward the front, with the turn.
    */
   arc: { yaw: -10, lift: 0.055 },
   /**
@@ -96,28 +95,34 @@ export const ENTRANCE = {
    * `eye` is the direction from that point to the camera in pack-local
    * space (turned with the pack); `distance` is in pack heights.
    */
+  // About 53 degrees off the face, a little from above, and further than the
+  // rest so the pack comes toward the visitor. It began edge-on (eye x 1,
+  // z 0.12), tipped 12 and rolled 10 degrees: for the 1.5 s before the scene
+  // could render, the page showed a thin tilted sliver, and Pedro (2026-11-13):
+  // "the boosterpack is tilted in this weird state that its ugly".
   desktop: {
     target: { x: 0, y: 0.1, z: 0.1 },
-    eye: { x: 1, y: 0.1, z: 0.12 },
-    distance: 3.8,
+    eye: { x: 0.8, y: 0.12, z: 0.6 },
+    distance: 4.2,
   },
+  // (On a phone a little nearer the face: at 53 degrees the narrow pack read as a book's spine.)
   mobile: {
-    target: { x: 0.3, y: 0.1, z: 0.1 },
-    eye: { x: 1, y: 0.1, z: 0.12 },
-    distance: 6.0,
+    target: { x: 0, y: 0.1, z: 0.1 },
+    eye: { x: 0.72, y: 0.12, z: 0.69 },
+    distance: 6.4,
   },
   /**
-   * The pack at frame one, relative to its rest: turned further toward its
-   * folded side, tipped a little, higher and off the wall. Angles in degrees,
-   * offsets in pack heights (dx, dy) and cm (dz).
+   * The pack at frame one, relative to its rest: turned a little further,
+   * barely tipped, higher and off the wall. Angles in degrees, offsets in
+   * pack heights (dx, dy) and cm (dz).
    */
-  start: { turn: -26, pitch: 12, roll: -10, dx: 0.02, dy: 0.05, dz: 1.1 },
+  start: { turn: -14, pitch: 5, roll: -3, dx: 0.02, dy: 0.04, dz: 1.1 },
   /**
-   * The first beat's own motion, easing in and out: the eye slides along the
-   * crimp toward the corner (cm, pack-local x), the pack turns a little
-   * further and the camera dollies 3%.
+   * The first beat's own motion, easing in and out: the eye slides a little
+   * along the crimp (cm, pack-local x), the pack turns a little further and
+   * the camera dollies 3%.
    */
-  drift: { pan: 0.55, turn: -3.5, dolly: 0.03 },
+  drift: { pan: 0.2, turn: -2, dolly: 0.03 },
   /** Weight: the drop to the rest height (pack heights), the pitch of the one damped nod (degrees). */
   settle: { drop: 0.045, out: 0.9, nod: 1.6 },
   /**
@@ -158,16 +163,50 @@ export const ENTRANCE = {
    * 5 s) so a slow phone load still sees it move; at rest only by 8 s.
    */
   preroll: { zoom: 0.08, duration: 8, ease: [0.12, 0.4, 0.35, 1] as const },
+  /**
+   * How the still arrives: a focus pull. It is solid within `fade` (s) while
+   * still soft (`blur`, px), and the lens racks it sharp over `duration` (s),
+   * holding soft a moment, then settling into focus (a 0.9 s fade under the
+   * blur read as a pale ghost, a dissolve rather than a lens). It starts when
+   * the image has decoded, not at the first paint (STILL_READY_JS: over 3G
+   * the image lands seconds later, after the pull had run). On the compositor
+   * with the push-in, and the cut to the live scene waits for it, so the
+   * scene never lands on a soft or half-faded still. Without it the pack was
+   * simply there, already moving ("BOOM").
+   */
+  appear: { duration: 1.4, fade: 0.3, blur: 12 },
 };
 
-/** The still's push-in as CSS: the keyframes and the rule that runs them, from `ENTRANCE.preroll`. */
+/**
+ * The still's arrival and push-in as CSS, from `ENTRANCE.appear` and
+ * `ENTRANCE.preroll`. Declared together, in the poster's own markup, so the
+ * two start on the same frame, and held on their first frame until the image
+ * is in (`html[data-pack-still]`, set by STILL_READY_JS).
+ */
 export const PREROLL_CSS = (() => {
   const p = ENTRANCE.preroll;
+  const a = ENTRANCE.appear;
   return (
     `@keyframes pack-preroll{from{transform:translateX(-50%) scale(1)}to{transform:translateX(-50%) scale(${1 + p.zoom})}}` +
-    `.pack-poster-motion img{animation:pack-preroll ${p.duration}s cubic-bezier(${p.ease.join(",")}) both}`
+    `.pack-poster-motion img{animation:pack-preroll ${p.duration}s cubic-bezier(${p.ease.join(",")}) both}` +
+    `@keyframes pack-fade{from{opacity:0}to{opacity:1}}` +
+    `@keyframes pack-focus{from{filter:blur(${a.blur}px)}to{filter:blur(0)}}` +
+    `.pack-poster-motion{animation:pack-fade ${a.fade}s cubic-bezier(0.23,1,0.32,1) both,pack-focus ${a.duration}s cubic-bezier(0.65,0,0.35,1) both}` +
+    `html:not([data-pack-still]) .pack-poster-motion,html:not([data-pack-still]) .pack-poster-motion img{animation-play-state:paused}`
   );
 })();
+
+/**
+ * Marks <html data-pack-still> once the opening still's image has decoded, so
+ * its arrival (PREROLL_CSS) starts from the image, not from the first paint:
+ * over 3G the image lands seconds later, and the pull had already run.
+ * Inline in the poster's markup, it runs as the HTML is parsed. A failed
+ * image releases it too (nothing to show, nothing to wait for).
+ */
+export const STILL_READY_JS =
+  "(function(){var d=document.documentElement,i=document.querySelector('.pack-poster-motion img');" +
+  "function go(){d.dataset.packStill='1'}function ok(){i.decode?i.decode().then(go,go):go()}" +
+  "if(!i)return go();if(i.complete)ok();else{i.addEventListener('load',ok);i.addEventListener('error',go)}})()";
 
 /**
  * The sealed pack at rest never quite stops: a slow sway carried out of the
@@ -231,8 +270,8 @@ export const TIMING = {
   tearRun: 0.24,
   /** The pouch's recoil after the strip lets go. */
   recoil: 0.55,
-  /** Flight of the detached strip out of frame. */
-  flight: 1.05,
+  /** Flight of the detached strip out of frame: up and out along the pull. */
+  flight: 0.55,
   mouth: 0.46,
   rise: 0.72,
   riseStagger: 0.03,
@@ -266,20 +305,28 @@ export const EASE = {
   flip: "power2.out",
 };
 
+/**
+ * The page's UI curve (`--ease-strong` in app/globals.css) for the HTML
+ * layer's WAAPI calls, which cannot read a CSS variable. Change the two
+ * together.
+ */
+export const CSS_EASE_STRONG = "cubic-bezier(0.23, 1, 0.32, 1)";
+
 /** Hand hover and drag-to-flip feel. */
 export const HAND = {
   /** World units a hovered card lifts. */
   hoverLift: 0.55,
-  /** World units a hovered card comes toward the camera (fixes overlap order). */
-  hoverForward: 1.0,
   /**
-   * Seconds a newly hovered card waits before it comes in front. Its lift
-   * starts at once; only the change of overlap waits, so the card it passes
-   * over has already sunk back instead of being swapped under while still up.
+   * A hovered card stays in its place in the fan, under the card on its
+   * right and over the one on its left, as in a real hand: it never changes
+   * places with them (coming forward over them and back through them read
+   * as cards passing through cards). The card on its right slides off it by
+   * this fraction of a card's width: it covers 0.224 at rest, up to 0.29
+   * once the card is lifted along its tilt.
    */
-  hoverFrontDelay: 0.07,
-  /** How far neighbours slide away from a hovered card (world units, first neighbour). */
-  hoverSpread: 0.45,
+  hoverPartRight: 0.3,
+  /** The card on its left eases away too (fraction of a card's width), so the hand opens around it. */
+  hoverPartLeft: 0.1,
   /** CSS px of drag for one half turn, on either axis (a grabbed card turns freely). */
   flipDragPx: 260,
   /** Seconds the flip keeps turning after release, per unit of velocity. */
@@ -294,3 +341,9 @@ export const HAND = {
 
 /** Breakpoint below which the hand becomes a centred carousel. */
 export const MOBILE_MAX_WIDTH = 600;
+/**
+ * Stages at most this tall (a landscape phone) set the hint and the calendar's
+ * range beside the bottom row, not above it. The same 480 px as the
+ * `max-height: 480px` rules in globals.css.
+ */
+export const SHORT_SCREEN_MAX_HEIGHT = 480;

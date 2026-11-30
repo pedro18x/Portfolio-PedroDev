@@ -6,11 +6,13 @@
  * never the thing that decides the next state.
  */
 import { cards, SET_SIZE } from "../cards";
+import type { DetailRoute } from "./routes";
+
+export type { DetailRoute } from "./routes";
 
 export type Side = "front" | "back";
 /** How a move was started, when it matters for pace: keys never wait on pointer-paced motion. */
 export type EventVia = "keyboard" | "gesture";
-export type DetailRoute = "/work" | "/contact";
 
 /** The card whose reverse unfolds into a given route. */
 export const indexForRoute = (route: DetailRoute): number =>
@@ -28,7 +30,11 @@ export type PackState = (
   | { phase: "opening" }
   | { phase: "hand"; focus: number }
   | { phase: "inspecting"; index: number; side: Side }
-  | { phase: "unfolded"; index: number; route: DetailRoute }
+  /**
+   * A page. `failed`: the scene is gone (no WebGL, its module failed, its
+   * context was lost): the page stays readable and folds back to the list.
+   */
+  | { phase: "unfolded"; index: number; route: DetailRoute; failed?: true }
   | { phase: "fallback" }
 ) & {
   /** Set on the state a key or a swipe produced; absent otherwise. */
@@ -60,7 +66,7 @@ export type PackEvent =
   /** Previous/next while inspecting keeps the side; in the hand it moves focus. */
   | { type: "STEP"; delta: 1 | -1; via?: EventVia }
   | { type: "PUT_BACK"; via?: EventVia }
-  | { type: "UNFOLD"; route: DetailRoute }
+  | { type: "UNFOLD"; route: DetailRoute; via?: EventVia }
   /** Page folds back into the card, landing on its reverse. */
   | { type: "REFOLD"; via?: EventVia }
   /** Fresh sealed pack. */
@@ -77,7 +83,12 @@ export const initialPackState: PackState = { phase: "loading" };
 export function packReducer(state: PackState, event: PackEvent): PackState {
   switch (event.type) {
     case "SCENE_FAILED":
-      return state.phase === "fallback" ? state : { phase: "fallback" };
+      if (state.phase === "fallback") return state;
+      // A page is an ordinary page: it stays where it is without the scene
+      // (a contact form keeps its typed message), and only its return leads
+      // to the list.
+      if (state.phase === "unfolded") return state.failed ? state : { ...state, failed: true };
+      return { phase: "fallback" };
 
     case "SCENE_READY":
       return state.phase === "loading"
@@ -159,13 +170,17 @@ export function packReducer(state: PackState, event: PackEvent): PackState {
     case "UNFOLD": {
       if (state.phase === "fallback") return state;
       const index = state.phase === "inspecting" ? state.index : indexForRoute(event.route);
-      return { phase: "unfolded", index, route: event.route };
+      // A page swapped for another (Write to me, from /work) stays without the scene too.
+      if (state.phase === "unfolded" && state.failed)
+        return { phase: "unfolded", index, route: event.route, failed: true, via: event.via };
+      return { phase: "unfolded", index, route: event.route, via: event.via };
     }
 
     case "REFOLD":
-      return state.phase === "unfolded"
-        ? { phase: "inspecting", index: state.index, side: "back", via: event.via }
-        : state;
+      if (state.phase !== "unfolded") return state;
+      // With no scene to fold back into, the page returns to the list.
+      if (state.failed) return { phase: "fallback" };
+      return { phase: "inspecting", index: state.index, side: "back", via: event.via };
 
     case "REPLAY":
       return state.phase === "hand" || state.phase === "inspecting" ? { phase: "sealed" } : state;
@@ -179,11 +194,3 @@ export const cardsHidden = (s: PackState): boolean =>
   s.phase === "sealed" ||
   s.phase === "tearing" ||
   s.phase === "opening";
-
-/** The card the visitor is currently on, if any. */
-export const currentIndex = (s: PackState): number | null =>
-  s.phase === "inspecting" || s.phase === "unfolded"
-    ? s.index
-    : s.phase === "hand"
-      ? s.focus
-      : null;

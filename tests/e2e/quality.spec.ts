@@ -13,7 +13,7 @@ test("long pages keep the stage viewport-sized and return to the same card", asy
   await expect.poll(async () => (await canvas.boundingBox())?.height).toBe(before!.height);
   await page.getByRole("link", { name: "Projects", exact: true }).click();
   await expect(page.getByRole("region", { name: "Projects" })).toBeInViewport();
-  const returnButton = page.locator(".pack-page-bar button");
+  const returnButton = page.getByRole("button", { name: /^Back/ });
   await expect(returnButton).toBeInViewport();
   await returnButton.click();
   await expect(page.getByRole("button", { name: "Turn back", exact: true })).toBeFocused();

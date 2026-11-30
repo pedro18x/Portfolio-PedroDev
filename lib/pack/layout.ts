@@ -5,7 +5,7 @@
  * like a 2D layout while staying real 3D.
  */
 import { SET_SIZE } from "../cards";
-import { CAMERA, CARD, MOBILE_MAX_WIDTH, PACK } from "./tunables";
+import { CAMERA, CARD, MOBILE_MAX_WIDTH, PACK, SHORT_SCREEN_MAX_HEIGHT } from "./tunables";
 
 export interface Pose {
   x: number;
@@ -42,6 +42,24 @@ export const worldPerPx = (vp: Viewport): number => worldHeight() / vp.height;
 
 export const isMobile = (vp: Viewport): boolean => vp.width < MOBILE_MAX_WIDTH;
 
+/**
+ * A phone's GPU and memory budget, decided by the screen's short side rather
+ * than the window's current width: a phone held sideways is still a phone
+ * (heat, a lost context), and a narrow desktop window is still a desktop.
+ * Composition keeps following the width (isMobile).
+ */
+export const lowPowerDevice = (): boolean =>
+  typeof window !== "undefined" &&
+  Math.min(window.screen.width, window.screen.height) < MOBILE_MAX_WIDTH;
+
+/**
+ * The density the card and pouch canvases are drawn at: the screen's own
+ * pixel ratio, capped at 2 (1.5 on a phone). The first images follow it, so
+ * a 1x desktop does not download prints its canvas throws away.
+ */
+export const textureDpr = (): number =>
+  Math.min(lowPowerDevice() ? 1.5 : 2, Math.max(1, window.devicePixelRatio || 1));
+
 const deg = (d: number): number => (d * Math.PI) / 180;
 
 /**
@@ -55,8 +73,10 @@ function metrics(vp: Viewport) {
   // Everything scales with the viewport height so a large screen gets a large
   // pack and hand, not a small one floating in the middle. Width still caps
   // narrow screens.
+  // A phone's hand also fits short screens (an in-app browser on a small
+  // phone): 215 px is the status line and the bottom row with their margins.
   const handCardPx = mobile
-    ? Math.min(300, vp.width * 0.7 * ratio)
+    ? Math.min(300, vp.width * 0.7 * ratio, vp.height - 215)
     : Math.min(vp.height * 0.45, (vp.width / 5.2) * ratio);
   const inspectCardPx = Math.min(
     mobile ? vp.width * 0.9 * ratio : vp.width * 0.42 * ratio,
@@ -175,6 +195,15 @@ export function handPose(vp: Viewport, i: number, focus: number): Pose {
   });
 }
 
+/**
+ * A hovered card's lift (world units) along its own up axis: in the fan it
+ * slides out along its length, the way a card is drawn from a hand, not
+ * straight up across its own edges.
+ */
+export function liftAlong(rz: number, v: number): { x: number; y: number } {
+  return { x: -Math.sin(rz) * v, y: Math.cos(rz) * v };
+}
+
 /** The lifted, centred card in inspection. */
 export function inspectPose(vp: Viewport): Pose {
   const m = metrics(vp);
@@ -183,9 +212,14 @@ export function inspectPose(vp: Viewport): Pose {
   // On short screens the printed reverse must finish above the controls.
   // Keep the approved composition wherever it fits; constrain only the
   // inspected card, leaving the pack, entrance and hand layouts unchanged.
-  // Clear of the status line, so the card never crowds it.
-  const top = 92;
-  const bottom = m.mobile ? 200 : 144;
+  // Clear of the status line, so the card never crowds it. On short screens
+  // (SHORT_SCREEN_MAX_HEIGHT, a landscape phone) the hint and the calendar's
+  // range sit beside the controls instead of above them (globals.css), so
+  // the card keeps only the status line and the one row: 240 px of a 390 px
+  // screen instead of 154.
+  const short = vp.height <= SHORT_SCREEN_MAX_HEIGHT && !m.mobile;
+  const top = short ? 70 : 92;
+  const bottom = short ? 80 : m.mobile ? 200 : 144;
   const available = Math.max(80, vp.height - top - bottom);
   const constrained = m.inspectCardPx / depth > available;
   const height = constrained ? available * depth : m.inspectCardPx;
@@ -241,11 +275,4 @@ export function recededPose(vp: Viewport, i: number, selected: number): Pose {
     rz: deg(d * -2.5),
     s,
   });
-}
-
-export interface Rect {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
 }

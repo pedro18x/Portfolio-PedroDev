@@ -1,19 +1,18 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { GeistSans } from "geist/font/sans";
 import { GeistMono } from "geist/font/mono";
 import "./globals.css";
 import { site } from "@/lib/content";
+import { shareMetadata } from "@/lib/share";
 import { cn } from "@/lib/utils";
 
 const title = `${site.name} | ${site.role}`;
 
-/** The share card. A new path (not /og-image.png) so cached link previews refresh. */
-const shareImage = "/og-pack.png";
-const shareAlt = `The name ${site.name} and the words ${site.role} beside a sealed card pack.`;
-
 /**
- * Metadados para SEO e compartilhamento em redes sociais.
- * O favicon vem de `app/icon.svg` (convenção do App Router).
+ * Metadata for search engines and link previews. The favicon comes from
+ * `app/icon.svg` and the Apple touch icon from `app/apple-icon.png` (App
+ * Router conventions). The share card is in lib/share.ts, which /work and
+ * /contact use too.
  */
 export const metadata: Metadata = {
   metadataBase: new URL(site.url),
@@ -22,28 +21,40 @@ export const metadata: Metadata = {
     default: title,
   },
   description: site.description,
-  openGraph: {
-    title,
-    description: site.description,
-    url: site.url,
-    siteName: site.name,
-    images: [{ url: shareImage, width: 1200, height: 630, alt: shareAlt }],
-    locale: "en_US",
-    type: "website",
-  },
-  twitter: {
-    card: "summary_large_image",
-    title,
-    description: site.description,
-    images: [{ url: shareImage, alt: shareAlt }],
-  },
+  ...shareMetadata(title, site.url),
+};
+
+/** The browser's own chrome (address bar, status bar) in the pages' paper. */
+export const viewport: Viewport = {
+  themeColor: "#f7f8f3",
 };
 
 /**
- * Layout raiz da aplicação.
- * @param {object} props - As propriedades do componente.
- * @param {React.ReactNode} props.children - As páginas a serem renderizadas.
+ * Which Pedro Ernesto this is, for search engines: schema.org Person. No
+ * email here; the contact page has it.
  */
+const person = {
+  "@context": "https://schema.org",
+  "@type": "Person",
+  name: site.name,
+  jobTitle: site.role,
+  url: site.url,
+  sameAs: [site.github, site.linkedin],
+  address: { "@type": "PostalAddress", addressLocality: "João Pessoa", addressCountry: "BR" },
+};
+
+/**
+ * Without JavaScript the home page reads as its plain list: the list is in
+ * the HTML already (sr-only), while the sealed pack's poster and the controls
+ * under it need the scene. Scoped to the poster's siblings, so only the home
+ * page changes; /work and /contact render their own pages without it.
+ * Tailwind's sr-only clips with clip-path, so that is undone too.
+ */
+const NO_SCRIPT_CSS =
+  ".pack-poster~[data-pack-list]{position:static;width:auto;height:auto;margin:0;padding:0;overflow:visible;clip:auto;clip-path:none;white-space:normal;background:#f7f8f3;color:#272a29;min-height:100svh}" +
+  ".pack-poster,.pack-poster~.pack-hud{display:none}";
+
+/** The app's root layout: every page renders inside it. */
 export default function RootLayout({
   children,
 }: Readonly<{
@@ -58,6 +69,9 @@ export default function RootLayout({
       suppressHydrationWarning
     >
       <body className="text-base leading-[1.6]">
+        <noscript>
+          <style dangerouslySetInnerHTML={{ __html: NO_SCRIPT_CSS }} />
+        </noscript>
         {/* Before the first paint: a direct card link or an already opened
             session must not show the sealed pack's poster at all. */}
         <script
@@ -65,6 +79,10 @@ export default function RootLayout({
             __html:
               "try{if(/[?&]card=/.test(location.search)||sessionStorage.getItem('pack-opened')==='1')document.documentElement.dataset.packSkip='1'}catch(e){}",
           }}
+        />
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(person).replace(/</g, "\\u003c") }}
         />
         {children}
       </body>

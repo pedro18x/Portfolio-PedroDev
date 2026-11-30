@@ -32,8 +32,6 @@ export interface Card {
   reverseBody: string[];
   /** What the unfolded page says under its heading; the reverse body when absent. */
   pageIntro?: string[];
-  /** Mono metadata line at the foot of the reverse. */
-  metadata: string;
   primaryAction?: PrimaryAction;
   /** Looping video in /public/art (id.mp4 + id.jpg poster). */
   artAsset: ArtId;
@@ -43,17 +41,7 @@ export interface Card {
   detailRoute?: "/work" | "/contact";
 }
 
-export type ArtId =
-  | "aura"
-  | "frond"
-  | "bloom"
-  | "prism"
-  | "husk"
-  | "desk"
-  | "lecture"
-  | "trail"
-  | "greenhouse"
-  | "stack";
+export type ArtId = "desk" | "lecture" | "trail" | "greenhouse" | "stack";
 
 export const artSrc = (id: ArtId) => ({
   /** The loop at 30 fps, 800 × 1000 (the print's own size). */
@@ -65,7 +53,7 @@ export const artSrc = (id: ArtId) => ({
   poster: `/art/${id}.jpg`,
   /**
    * The poster at the size the fan on the pack's cover needs (420 × 525),
-   * so the sealed pack waits on less (riso arts only; see build-light.mjs).
+   * so the sealed pack waits on less (see build-light.mjs).
    */
   cover: `/art/${id}-cover.webp`,
 });
@@ -87,44 +75,13 @@ export const rarityMark: Record<Rarity, string> = {
   special: "❖",
 };
 
-/** The finish, as printed on the card foot and the reverse's spec table. */
-export const finishLabel: Record<Rarity, string> = {
-  common: "Matte",
-  uncommon: "Silver-sage foil",
-  rare: "Holographic",
-  ultra: "Etched foil",
-  special: "Prismatic",
-};
-
-/** How each art loop is named on the reverse. */
-export const artLabel: Record<ArtId, string> = {
-  aura: "Aura · soft pastel noise",
-  frond: "Frond · sketched plant on green",
-  bloom: "Bloom · pixel mandala",
-  prism: "Prism · glitchy CMYK pixels",
-  husk: "Husk · pink halftone on navy",
-  desk: "Desk · risograph, four inks",
-  lecture: "Lecture · risograph, four inks",
-  trail: "Trail · risograph, four inks",
-  greenhouse: "Greenhouse · risograph, four inks",
-  stack: "Stack · risograph, four inks",
-};
-
 export const SET_SIZE = 5;
 
 /** What is printed on the pack itself. */
 export const pack = {
-  collection: "Personal collection / 01",
   name: site.name,
   /** Printed under the name on the pouch, in the live site's words. */
   tagline: "Software engineer.",
-  count: "Five cards. One person.",
-  edition: `${site.location} · First edition`,
-  /** Edition row on every reverse. */
-  editionLine: "First · João Pessoa, BR · 2026",
-  domain: "pedroernesto.me",
-  /** Short prefix for collector numbers: "PE / 01". */
-  prefix: "PE",
 };
 
 export const cards: Card[] = [
@@ -137,7 +94,6 @@ export const cards: Card[] = [
     frontSummary: "Software engineer.\nJoão Pessoa, Brazil.",
     reverseHeading: "Software engineer.",
     reverseBody: [bio.thesis, `${bio.prefix}${bio.linkText}${bio.suffix}`],
-    metadata: "João Pessoa, Brazil · Class of 2026",
     primaryAction: { kind: "unfold", label: "Write to me", route: "/contact" },
     artAsset: "desk",
     finishMask: "none",
@@ -156,7 +112,6 @@ export const cards: Card[] = [
       "Feb to Jun 2023: Software Factory (UBTech Office, UNIPÊ), my first team experience.",
       "Aug to Dec 2023: computing tutor at the Solidarity Computing School. Taught intro computing to kids: lesson plans, hands-on activities, and keeping track of how everyone was doing.",
     ],
-    metadata: "UNIPÊ · 2023 to 2026",
     artAsset: "lecture",
     finishMask: "border",
   },
@@ -172,7 +127,6 @@ export const cards: Card[] = [
       "I like hiking, a day at the beach, games, and trading cards.",
       "The trading cards are where this pack's format comes from.",
     ],
-    metadata: "Likes · Hiking · Beach · Games · TCGs",
     artAsset: "trail",
     finishMask: "art-window",
   },
@@ -189,7 +143,6 @@ export const cards: Card[] = [
     reverseBody: [
       "My GitHub contributions, half a year at a time. This\u00A0site's\u00A0source is there too.",
     ],
-    metadata: `github.com/${site.githubUser}`,
     primaryAction: { kind: "external", label: "Open GitHub", href: site.github },
     artAsset: "greenhouse",
     finishMask: "extended",
@@ -210,7 +163,6 @@ export const cards: Card[] = [
     pageIntro: [
       "I started at UNIPÊ's Software Factory, interned at ServiceNet, and now work at Maestro. On the side, I build earthToPixels with friends: pixel-art maps of real cities.",
     ],
-    metadata: "Software Factory · ServiceNet · Maestro",
     primaryAction: { kind: "unfold", label: "Full work history", route: "/work" },
     artAsset: "stack",
     finishMask: "full-art",
@@ -218,12 +170,6 @@ export const cards: Card[] = [
   },
 ];
 
-export const cardById = (id: string): Card | undefined => cards.find((c) => c.id === id);
-
 /** "01 / 05" */
 export const collectorString = (card: Card): string =>
   `${String(card.collectorNumber).padStart(2, "0")} / ${String(SET_SIZE).padStart(2, "0")}`;
-
-/** "PE / 01" */
-export const collectorShort = (card: Card): string =>
-  `${pack.prefix} / ${String(card.collectorNumber).padStart(2, "0")}`;

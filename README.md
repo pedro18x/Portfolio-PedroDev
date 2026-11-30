@@ -27,11 +27,11 @@ docs/booster/       spec, progress notes, evidence, design brief
 
 ```bash
 npm ci
-cp .env.example .env.local   # RESEND_API_KEY required to build; GITHUB_TOKEN optional
+cp .env.example .env.local   # both keys optional to build and run
 npm run dev
 ```
 
-Any `re_` prefixed dummy key lets the build pass; sends will fail until a real key is set.
+`RESEND_API_KEY` is needed to send, not to build: without it the contact route answers 503 and the form says sending is off. `GITHUB_TOKEN` gives the GitHub card exact daily counts; without it the card reads the public profile.
 
 ## Accessibility and fallbacks
 
@@ -41,8 +41,12 @@ Everything works with a keyboard (arrows, Space turns the card, Enter, Escape), 
 
 ```bash
 npm run typecheck        # tsc
-npm run lint             # next lint
+npm run lint             # next lint (app, components, lib, emails, tests)
+npm run format:check     # prettier
+npm run test:unit        # seconds, no browser: the reducer, the GitHub data path, the contact route, geometry
 npm run test:e2e         # Playwright, against a running server (BASE_URL, default http://127.0.0.1:3457)
 ```
+
+Every push runs the first four and a production build in CI (`.github/workflows/ci.yml`); the browser suite is heavy and runs by hand.
 
 The end-to-end suite drives real pointer, touch and keyboard input (tear, cancel, flick, replay, grab, reading, history, the calendar) in headless Chrome. Point `BASE_URL` at a production build; it never builds or starts anything itself.

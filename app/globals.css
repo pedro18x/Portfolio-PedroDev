@@ -1,48 +1,39 @@
 @import "tailwindcss";
-@import "shadcn/tailwind.css";
 
-@custom-variant dark (&:is(.dark *));
-
-/* Tema: tokens semânticos do shadcn + tokens próprios do site */
+/* Theme: shadcn's semantic tokens plus the site's own. */
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --color-card: var(--card);
-  --color-card-foreground: var(--card-foreground);
-  --color-popover: var(--popover);
-  --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
-  --color-secondary: var(--secondary);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
-  --color-accent: var(--accent);
-  --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
-  --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
-  --color-faint: #6e6e6e;
-  --color-softline: #bbbbbb;
-  --container-page: 42rem;
+  --color-faint: #6a6e69;
+  --color-softline: #c9cfc6;
   --font-sans: var(--font-geist-sans), system-ui, sans-serif;
-  --font-mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  /* Geist Mono, the cards' own mono: DOM labels sit beside printed ones. */
+  --font-mono:
+    var(--font-geist-mono), ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  /* Feeds the `ease-strong` utility. The :root copy below feeds var(), and
+     CSS_EASE_STRONG in lib/pack/tunables.ts the WAAPI calls: change all three
+     together. */
   --ease-strong: cubic-bezier(0.23, 1, 0.32, 1);
 }
 
-/* Site claro por decisão de design (spec 2026-07-15) — sem variante escura. */
+/* A light site by design (spec 2026-07-15): no dark variant. */
 :root {
   color-scheme: light;
+  /* The same curve as the @theme copy above; change them together. */
   --ease-strong: cubic-bezier(0.23, 1, 0.32, 1);
   /*
-   * Mola criticamente amortecida (apple-design §4: damping 1.0, sem overshoot),
-   * amostrada como linear(). A curva normalizada é a mesma; a "response" da
-   * Apple vive na duração: 272ms ≈ response 0.18, 454ms ≈ response 0.30.
+   * A critically damped spring (apple-design §4: damping 1.0, no overshoot),
+   * sampled as linear(). Apple's "response" lives in the duration it runs
+   * for: 272ms ≈ response 0.18, 454ms ≈ 0.30.
    */
   --spring: linear(
     0,
@@ -65,13 +56,15 @@
     0.9987,
     1
   );
-  --spring-snappy: 272ms;
-  --spring-gentle: 454ms;
 }
 
 @layer base {
   html {
-    background: #ffffff;
+    /* The pages' and the list's sticky bars: a link focused from below
+       (Shift+Tab) scrolls into view clear of them. */
+    scroll-padding-top: 5rem;
+    /* The paper, so overscroll beyond a page shows paper, not white. */
+    background: #f7f8f3;
     @apply font-sans;
   }
 
@@ -93,11 +86,10 @@
   }
 
   /*
-   * Links: sublinhado estático em softline com um "desenho" em currentColor
-   * que cresce da esquerda no hover (duas camadas de background-image).
-   * Pressionar reduz a opacidade instantaneamente (feedback no pointer-down)
-   * e recupera com easing. Links utilitários usam .plain para não receber
-   * o sublinhado (ícones, marcas).
+   * Links: a still underline in softline, with a currentColor stroke that
+   * draws in from the left on hover (two background-image layers). A press
+   * drops the opacity at once (feedback on pointer-down) and the release
+   * eases back. Utility links (icons, marks) use .plain to skip the line.
    */
   a:not(.plain) {
     color: inherit;
@@ -125,16 +117,16 @@
     opacity: 0.55;
     transition-duration: 0ms;
   }
-  /* Feedback de pressão nos "pressáveis" de texto que não são links
-     (toggle do cartão, chip ⌘K, copy) — mesma linguagem dos links */
+  /* Press feedback for text controls that are not links, in the links'
+     own language. */
   .press:active {
     opacity: 0.55;
     transition-duration: 0ms;
   }
   /* Buttons show the hand, like links and the cards on the canvas. A
      disabled one keeps the arrow, which also says it is off. */
-  button:not(:disabled),
-  [role="button"]:not(:disabled) {
+  button:not(:disabled):not([aria-disabled="true"]),
+  [role="button"]:not(:disabled):not([aria-disabled="true"]) {
     cursor: pointer;
   }
   @media (hover: hover) and (pointer: fine) {
@@ -158,77 +150,19 @@
     outline-offset: 2px;
     border-radius: 2px;
   }
-  .theme {
-    --font-heading: var(--font-geist-sans);
-    --font-sans: var(--font-geist-sans);
-  }
-  /* Valores mapeados para a paleta do site (spec v2 — claro, quase monocromático) */
+  /* The shadcn tokens, mapped onto the cards' paper system: ink #272a29,
+     quiet grey #6a6e69 (AA on the paper), hairline #dfe3dd. */
   :root {
     --background: #ffffff;
-    --foreground: #111111;
-    --card: #ffffff;
-    --card-foreground: #111111;
-    --popover: #ffffff;
-    --popover-foreground: #111111;
-    --primary: #111111;
-    --primary-foreground: #ffffff;
-    --secondary: #f5f5f5;
-    --secondary-foreground: #111111;
-    --muted: #f5f5f5;
-    --muted-foreground: #595959;
-    --accent: #f5f5f5;
-    --accent-foreground: #111111;
-    --destructive: oklch(0.577 0.245 27.325);
-    --border: #e5e5e5;
-    --input: #e5e5e5;
-    --ring: #111111;
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
+    --foreground: #272a29;
+    --primary: #272a29;
+    --primary-foreground: #f7f8f3;
+    --muted-foreground: #6a6e69;
+    --destructive: #b91c1c;
+    --border: #dfe3dd;
+    --input: #dfe3dd;
+    --ring: #272a29;
     --radius: 0.625rem;
-    --sidebar: oklch(0.985 0 0);
-    --sidebar-foreground: oklch(0.145 0 0);
-    --sidebar-primary: oklch(0.205 0 0);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.97 0 0);
-    --sidebar-accent-foreground: oklch(0.205 0 0);
-    --sidebar-border: oklch(0.922 0 0);
-    --sidebar-ring: oklch(0.708 0 0);
-  }
-  .dark {
-    --background: oklch(0.145 0 0);
-    --foreground: oklch(0.985 0 0);
-    --card: oklch(0.205 0 0);
-    --card-foreground: oklch(0.985 0 0);
-    --popover: oklch(0.205 0 0);
-    --popover-foreground: oklch(0.985 0 0);
-    --primary: oklch(0.922 0 0);
-    --primary-foreground: oklch(0.205 0 0);
-    --secondary: oklch(0.269 0 0);
-    --secondary-foreground: oklch(0.985 0 0);
-    --muted: oklch(0.269 0 0);
-    --muted-foreground: oklch(0.708 0 0);
-    --accent: oklch(0.269 0 0);
-    --accent-foreground: oklch(0.985 0 0);
-    --destructive: oklch(0.704 0.191 22.216);
-    --border: oklch(1 0 0 / 10%);
-    --input: oklch(1 0 0 / 15%);
-    --ring: oklch(0.556 0 0);
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
-    --sidebar: oklch(0.205 0 0);
-    --sidebar-foreground: oklch(0.985 0 0);
-    --sidebar-primary: oklch(0.488 0.243 264.376);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.269 0 0);
-    --sidebar-accent-foreground: oklch(0.985 0 0);
-    --sidebar-border: oklch(1 0 0 / 10%);
-    --sidebar-ring: oklch(0.556 0 0);
   }
   * {
     @apply border-border;
@@ -237,21 +171,20 @@
 }
 
 @layer components {
-  /* Entrada única por carregamento — o único momento orquestrado da página.
-     Estado escondido SÓ nos keyframes (fill both): se a animação nunca
-     rodar (keyframe perdido, CSS corrompido em dev), o elemento fica
-     visível em vez de preso em opacity 0 — falha-visível, nunca sumido. */
-
-  /* Crossfade mascarado por blur para trocas de texto (técnica emil-design-eng) */
+  /* A blur-masked crossfade for text swaps (an emil-design-eng technique). */
+  /* A transition takes its curve from the state it runs to: the new text
+     resolves on the UI curve, with the rows that fade in beside it, and the
+     old one blurs out on `ease`. */
   .morphable {
     display: inline-block;
     transition:
-      opacity 100ms ease,
-      filter 100ms ease;
+      opacity 100ms var(--ease-strong),
+      filter 100ms var(--ease-strong);
   }
   .morphable.morphing {
     opacity: 0.5;
     filter: blur(2px);
+    transition-timing-function: ease;
   }
   /* A line that clears fades all the way out before it goes. */
   .morphable.morphing.leaving {
@@ -269,11 +202,11 @@
 }
 
 /*
- * Campos do formulário: preenchimento discreto estilo iOS; no foco a
- * superfície clareia e ganha um halo monocromático suave.
- * FORA de @layer de propósito: dentro de "components" estas regras perdiam
- * para as utilities do shadcn Input (a ordem theme→base→components→utilities
- * dá a última palavra às utilities); CSS sem camada vence todas.
+ * Form fields: a quiet iOS-style fill; on focus the surface lightens and the
+ * edge turns ink (one ring, the same weight as the site's focus outline).
+ * OUTSIDE @layer on purpose: inside "components" these rules lost to the
+ * shadcn Input utilities (theme, base, components, utilities: utilities have
+ * the last word); unlayered CSS beats them all.
  */
 .field-input {
   width: 100%;
@@ -293,17 +226,25 @@
 .field-input:focus-visible {
   outline: none;
   background: var(--background);
-  border-color: var(--color-softline);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--foreground) 6%, transparent);
+  border-color: #272a29;
+  box-shadow: inset 0 0 0 1px #272a29;
+}
+/* Forced colours drop box-shadows: the focused field gets a real outline. */
+@media (forced-colors: active) {
+  .field-input:focus-visible {
+    outline: 2px solid CanvasText;
+    outline-offset: 2px;
+  }
 }
 .field-input[aria-invalid="true"] {
   border-color: color-mix(in srgb, var(--destructive) 55%, transparent);
 }
 .field-input[aria-invalid="true"]:focus {
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--destructive) 8%, transparent);
+  border-color: var(--destructive);
+  box-shadow: inset 0 0 0 1px var(--destructive);
 }
 
-/* Check de sucesso do formulário: traço que se desenha (uma vez, mola) */
+/* The form's success check: a stroke that draws itself (once, on the spring). */
 .check-draw path {
   stroke-dasharray: 1;
   stroke-dashoffset: 1;
@@ -345,7 +286,7 @@
  * frame pixel for pixel on any viewport narrower than its render; the live
  * scene takes over on the same pixels. Under reduced motion the still is the
  * settled pack instead, laid out by the same rule as the 3D pack (62% of the
- * viewport height, width-capped, centre 2.77vh above the middle).
+ * viewport height, width-capped, centre 2.77svh above the middle).
  */
 .pack-poster {
   position: absolute;
@@ -356,11 +297,11 @@
      shot the hand-over is a cut instead, and under reduced motion the stills
      inside fade on their own (both below). */
   transition: opacity 300ms var(--ease-strong);
-  --pack-px: min(62vh, 50vw);
+  --pack-px: min(62svh, 50vw);
 }
 @media (max-width: 599px) {
   .pack-poster {
-    --pack-px: min(62vh, 105vw);
+    --pack-px: min(62svh, 105vw);
   }
 }
 .pack-poster[data-shown="0"],
@@ -370,6 +311,12 @@ html[data-pack-skip] .pack-poster {
 /* Into the opening shot: a cut, not a fade (see cutToScene). */
 .pack-poster[data-cut="1"] {
   transition: none;
+}
+/* The still's own box, so it can carry its arrival (the focus pull, in PREROLL_CSS). */
+.pack-poster-motion {
+  position: absolute;
+  inset: 0;
+  display: block;
 }
 .pack-poster-motion img {
   position: absolute;
@@ -386,12 +333,36 @@ html[data-pack-skip] .pack-poster {
 .pack-poster-still {
   position: absolute;
   left: 50%;
-  top: calc(50% - 2.77vh);
+  top: calc(50% - 2.77svh);
   width: calc(var(--pack-px) * 1.3);
   height: calc(var(--pack-px) * 1.3);
   max-width: none;
   transform: translate(-50%, -50%);
   display: none;
+}
+/* The settled still's wrappers (see slowLoad): the poster's own box, moving
+   about the pack's centre. */
+.pack-poster-rest,
+.pack-poster-turn {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% calc(50% - 2.77svh);
+}
+.pack-poster-solid {
+  /* The pack's convex hull in /pack-rest.webp, from its alpha, 1 px out.
+     Trace it again if the still is rendered again. */
+  clip-path: polygon(
+    27.11% 12.84%,
+    27.63% 12.07%,
+    30.2% 11.94%,
+    78.28% 12.46%,
+    78.8% 13.36%,
+    78.42% 22.09%,
+    74.3% 89.6%,
+    73.65% 90.62%,
+    22.1% 86.64%,
+    21.71% 85.74%
+  );
 }
 @media (prefers-reduced-motion: reduce) {
   .pack-poster-motion {
@@ -409,7 +380,8 @@ html[data-pack-skip] .pack-poster {
      clip, not a mask: a mask image is fetched and decoded again, and could
      hold back the still's first paint. The poster itself waits until the
      stills are out (300 ms), then hides as in normal motion, so nothing of
-     it shows if reduced motion is turned off later. */
+     it shows if reduced motion is turned off later. A slow load hands over
+     the same way (below). */
   .pack-poster[data-shown="0"] {
     transition: opacity 0s linear 300ms;
   }
@@ -420,26 +392,101 @@ html[data-pack-skip] .pack-poster {
     opacity: 0;
   }
   .pack-poster-solid {
-    /* The pack's convex hull in /pack-rest.webp, from its alpha, 1 px out.
-       Trace it again if the still is rendered again. */
-    clip-path: polygon(
-      27.11% 12.84%,
-      27.63% 12.07%,
-      30.2% 11.94%,
-      78.28% 12.46%,
-      78.8% 13.36%,
-      78.42% 22.09%,
-      74.3% 89.6%,
-      73.65% 90.62%,
-      22.1% 86.64%,
-      21.71% 85.74%
-    );
     transition: opacity 140ms cubic-bezier(0.77, 0, 0.175, 1) 80ms;
   }
   /* Into the opening shot it is still a cut. */
   .pack-poster[data-cut="1"],
   .pack-poster[data-cut="1"] .pack-poster-still {
     transition: none;
+  }
+}
+/* A slow load (slowLoad): once the opening still's push-in has run out with
+   no scene, the settled pack comes in over it (blurred to sharp), and the
+   opening one blurs out once the new one is half in: blurred, the two read
+   as one change; sharp, the opening pack showed through as a second object,
+   and leaving sooner the studio would show through between them. The settled pack then
+   floats and turns as the sealed pack sways (IDLE's float and turn, same
+   periods and reach), on the compositor so loading cannot stall it, and
+   hands over to the live pack as under reduced motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .pack-poster-rest {
+    opacity: 0;
+  }
+  .pack-poster[data-slow] .pack-poster-still {
+    display: block;
+  }
+  .pack-poster[data-slow] .pack-poster-rest {
+    opacity: 1;
+    animation:
+      pack-wait-in 400ms var(--ease-strong) both,
+      pack-wait-float 4.6s linear infinite;
+  }
+  .pack-poster[data-slow] .pack-poster-turn {
+    animation: pack-wait-turn 7.4s linear infinite;
+  }
+  .pack-poster[data-slow] .pack-poster-motion img {
+    opacity: 0;
+    filter: blur(4px);
+    transition:
+      opacity 250ms var(--ease-strong) 80ms,
+      filter 250ms var(--ease-strong) 80ms;
+  }
+  .pack-poster[data-slow][data-shown="0"] {
+    transition: opacity 0s linear 300ms;
+  }
+  .pack-poster[data-slow] .pack-poster-still {
+    transition: opacity 300ms var(--ease-strong);
+  }
+  .pack-poster[data-slow][data-shown="0"] .pack-poster-still {
+    opacity: 0;
+  }
+  .pack-poster[data-slow] .pack-poster-solid {
+    transition: opacity 140ms cubic-bezier(0.77, 0, 0.175, 1) 80ms;
+  }
+}
+@keyframes pack-wait-in {
+  from {
+    opacity: 0;
+    filter: blur(6px);
+  }
+  to {
+    opacity: 1;
+    filter: none;
+  }
+}
+/* A sine in four arcs: out from rest, over the crest, back, into rest. */
+@keyframes pack-wait-float {
+  0% {
+    transform: translateY(0);
+    animation-timing-function: cubic-bezier(0.61, 1, 0.88, 1);
+  }
+  25% {
+    transform: translateY(calc(var(--pack-px) * -0.018));
+    animation-timing-function: cubic-bezier(0.37, 0, 0.63, 1);
+  }
+  75% {
+    transform: translateY(calc(var(--pack-px) * 0.018));
+    animation-timing-function: cubic-bezier(0.12, 0, 0.39, 0);
+  }
+  100% {
+    transform: translateY(0);
+  }
+}
+@keyframes pack-wait-turn {
+  0% {
+    transform: perspective(1400px) rotateY(0deg);
+    animation-timing-function: cubic-bezier(0.61, 1, 0.88, 1);
+  }
+  25% {
+    transform: perspective(1400px) rotateY(2.2deg);
+    animation-timing-function: cubic-bezier(0.37, 0, 0.63, 1);
+  }
+  75% {
+    transform: perspective(1400px) rotateY(-2.2deg);
+    animation-timing-function: cubic-bezier(0.12, 0, 0.39, 0);
+  }
+  100% {
+    transform: perspective(1400px) rotateY(0deg);
   }
 }
 
@@ -502,13 +549,17 @@ html[data-pack-skip] .pack-poster {
   z-index: 20;
   pointer-events: none;
   opacity: 1;
-  transition: opacity 120ms ease-out;
+  /* The same curve as the card's grow-in, so it is opaque as it lands. */
+  transition: opacity 120ms var(--ease-strong);
 }
 .pack-tooltip[data-shown="0"] {
   opacity: 0;
 }
 /* The card grows in from the cell it points at (origin on the edge nearest
-   the cell); moving between cells swaps the content with no animation. */
+   the cell); moving between cells swaps the content with no animation. Its
+   offset is on `translate`, which applies before `scale`: on `transform` the
+   0.97 start would scale the offset too and grow the card from its far
+   corner. */
 .pack-tooltip-card {
   scale: 1;
   transform-origin: 50% 100%;
@@ -524,11 +575,11 @@ html[data-pack-skip] .pack-poster {
   box-shadow:
     0 1px 0 rgba(0, 0, 0, 0.05),
     0 8px 20px -12px rgba(0, 0, 0, 0.28);
-  transform: translate(-50%, calc(-100% - 12px));
+  translate: -50% calc(-100% - 12px);
   white-space: nowrap;
 }
 .pack-tooltip[data-place="below"] .pack-tooltip-card {
-  transform: translate(-50%, 12px);
+  translate: -50% 12px;
   transform-origin: 50% 0;
 }
 @starting-style {
@@ -610,37 +661,56 @@ html[data-pack-skip] .pack-poster {
     0 1px 0 rgba(0, 0, 0, 0.05),
     0 8px 20px -12px rgba(0, 0, 0, 0.28);
   transition:
-    transform 160ms cubic-bezier(0.23, 1, 0.32, 1),
+    transform 160ms var(--ease-strong),
     background-color 150ms ease,
     opacity 150ms ease;
 }
 .pack-pill-primary {
   font-weight: 500;
 }
-/* A pill label that changes in place (Turn card, Turn back): both words
-   share one cell, so the pill never resizes, and they cross-fade through the
-   same blur as the other text changes. */
+/* A pill label that changes in place (Turn card, Turn back; the calendar's
+   Earlier, Later): both words share one cell, so the pill never resizes, and
+   they cross-fade through the same blur as the other text changes. The word
+   coming in resolves on the UI curve, the one going out blurs on `ease`. */
 .pack-swap {
   display: inline-grid;
 }
 .pack-swap > span {
   grid-area: 1 / 1;
   transition:
-    opacity 100ms ease,
-    filter 100ms ease;
+    opacity 100ms var(--ease-strong),
+    filter 100ms var(--ease-strong);
 }
 .pack-swap > span[data-shown="0"] {
   opacity: 0;
   filter: blur(2px);
+  transition-timing-function: ease;
 }
-.pack-pill:disabled {
+/* The calendar's two labels differ in length: each sits centred in the cell. */
+.pack-calendar-range .pack-swap {
+  justify-items: center;
+}
+/* Controls, never body text: no double-tap zoom on quick repeated taps, no
+   selection or callout on a long press. */
+.pack-pill,
+.pack-text-action,
+.pack-sound {
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+/* An arrow at the end of the row is off but keeps its focus (aria-disabled,
+   never native disabled: that would drop a keyboard visitor's focus). */
+.pack-pill:disabled,
+.pack-pill[aria-disabled="true"] {
   opacity: 0.35;
 }
-.pack-pill:active:not(:disabled) {
+.pack-pill:active:not(:disabled):not([aria-disabled="true"]) {
   transform: scale(0.97);
 }
 @media (hover: hover) and (pointer: fine) {
-  .pack-pill:hover:not(:disabled) {
+  .pack-pill:hover:not(:disabled):not([aria-disabled="true"]) {
     background: #ffffff;
   }
 }
@@ -728,6 +798,58 @@ html[data-pack-skip] .pack-poster {
 .pack-hand-controls > .pack-pill-primary {
   width: min(200px, calc(100vw - 144px));
 }
+/* A short screen (a phone held sideways): over the sealed pack the hint
+   stands on one line with Open the pack and View as a list, about 44 px
+   lower (centred on the 44 px row instead of 12 px above it), so it never
+   prints over the pack's bottom crimp. The pack keeps its pose. The row
+   keeps the middle column whatever the hint says, so it stays centred under
+   the pack and never moves sideways when the hint comes, changes or goes
+   (the hint arrives a commit after the row, and View as a list glides only
+   on a phase change); a hint too wide for its side wraps there. */
+@media (max-height: 480px) {
+  .pack-hud[data-sealed] {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    column-gap: 28px;
+  }
+  .pack-hud[data-sealed] > [data-row="hint"] {
+    grid-area: 1 / 1;
+    justify-self: end;
+    text-align: right;
+  }
+  .pack-hud[data-sealed] > [data-row="sealed"] {
+    grid-area: 1 / 2;
+  }
+}
+/* A landscape phone's inspection: the hint left of the controls and the
+   card's context (the calendar's range) right of them, the sealed row's
+   layout, so the card keeps the height above the one row (inspectPose,
+   SHORT_SCREEN_MAX_HEIGHT). Not on narrow screens: the row spans them. */
+@media (max-height: 480px) and (min-width: 600px) {
+  .pack-hud:has(> [data-row="inspect"]) {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    column-gap: 28px;
+  }
+  .pack-hud:has(> [data-row="inspect"]) > [data-row="hint"] {
+    grid-area: 1 / 1;
+    justify-self: end;
+    text-align: right;
+  }
+  .pack-hud:has(> [data-row="inspect"]) > [data-row="inspect"] {
+    grid-area: 1 / 2;
+  }
+  .pack-inspect-context {
+    bottom: auto;
+    top: 50%;
+    left: calc(100% + 28px);
+    transform: translateY(-50%);
+    justify-content: flex-start;
+    max-width: calc(50vw - 196px);
+  }
+}
 @media (max-width: 599px) {
   .pack-inspect-context {
     flex-direction: column-reverse;
@@ -768,13 +890,14 @@ html[data-pack-skip] .pack-poster {
 }
 .pack-page .field-input:focus,
 .pack-page .field-input:focus-visible {
-  border-color: #9aa396;
-  box-shadow: 0 0 0 3px rgba(39, 42, 41, 0.06);
+  border-color: #272a29;
+  box-shadow: inset 0 0 0 1px #272a29;
 }
 /* An invalid field keeps its red edge on paper: these outrank the rules above. */
 .pack-page .field-input[aria-invalid="true"] {
   border-color: color-mix(in srgb, var(--destructive) 55%, transparent);
 }
 .pack-page .field-input[aria-invalid="true"]:focus {
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--destructive) 8%, transparent);
+  border-color: var(--destructive);
+  box-shadow: inset 0 0 0 1px var(--destructive);
 }

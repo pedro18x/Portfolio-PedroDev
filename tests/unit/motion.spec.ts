@@ -8,8 +8,6 @@ import { packPose } from "../../lib/pack/layout";
 import { CAMERA, PACK, TEAR } from "../../lib/pack/tunables";
 
 test.describe("motion continuity", () => {
-  test.skip(({ isMobile }) => !!isMobile, "numerical checks run once, independent of browser");
-
   test("a ribbon column crossing the tear front has no positional jump", () => {
     const geo = createPouchGeometry();
     try {
@@ -74,9 +72,11 @@ test.describe("motion continuity", () => {
         .clone()
         .sub(new THREE.Vector3(p.x, p.y, p.z))
         .normalize();
-      // The first image shows the narrow side, with only a sliver of the front.
-      expect(normal.dot(sight)).toBeGreaterThan(0);
-      expect(normal.dot(sight)).toBeLessThan(0.2);
+      // The first image shows the pack at three quarters (2026-11-13): about
+      // 53 degrees off its face on a desktop, 46 on a phone. The face reads,
+      // turned; never the edge-on sliver it replaced.
+      expect(normal.dot(sight)).toBeGreaterThan(0.5);
+      expect(normal.dot(sight)).toBeLessThan(0.75);
       for (const x of [-PACK.width * 0.525, PACK.width * 0.525]) {
         for (const y of [-PACK.height / 2, PACK.height / 2]) {
           for (const z of [-0.6, 0.6]) {

@@ -10,7 +10,9 @@ test.describe("phone", () => {
     await page.touchscreen.tap(box.width / 2, box.height / 2);
     await expect(page.locator('main[data-phase="hand"]')).toBeVisible({ timeout: 15000 });
     const pick = page.locator(".pack-pill-primary");
-    await expect(pick).toHaveText(/^Pick up /);
+    // The label stays "Pick up" while the hand moves; the name carries the card.
+    await expect(pick).toHaveText("Pick up");
+    await expect(pick).toHaveAccessibleName(/^Pick up \S/);
     // the pill picks up the focused card; the pills follow the side
     await pick.click();
     await expect(page.locator('main[data-phase="inspecting"]')).toBeVisible({ timeout: 8000 });
@@ -41,8 +43,9 @@ test.describe("phone", () => {
     await page.touchscreen.tap(box.width / 2, box.height / 2);
     await expect(page.locator('main[data-phase="hand"]')).toBeVisible({ timeout: 15000 });
     const pick = page.locator(".pack-pill-primary");
-    await expect(pick).toHaveText(/^Pick up /);
-    const first = await pick.textContent();
+    await expect(pick).toHaveAccessibleName(/^Pick up \S/);
+    // The focused card is in the pill's name (its label stays "Pick up").
+    const first = await pick.getAttribute("aria-label");
     const cx = box.width / 2;
     const cy = box.height / 2;
     // Slow and short (24 px over about half a second): under both thresholds.
@@ -54,7 +57,7 @@ test.describe("phone", () => {
     }
     await page.mouse.up();
     await page.waitForTimeout(600);
-    await expect(pick).toHaveText(first!);
+    await expect(pick).toHaveAccessibleName(first!);
     // The same 24 px as a flick, with explicit 8 ms timestamps: speed commits.
     const cdp = await page.context().newCDPSession(page);
     let t = Date.now() / 1000;
@@ -72,8 +75,21 @@ test.describe("phone", () => {
     for (let i = 1; i <= 4; i++) await send("mouseMoved", cx - 6 * i);
     await send("mouseReleased", cx - 24);
     await cdp.detach();
-    await expect(pick).not.toHaveText(first!, { timeout: 3000 });
-    await expect(pick).toHaveText(/^Pick up /);
+    await expect(pick).not.toHaveAccessibleName(first!, { timeout: 3000 });
+    await expect(pick).toHaveAccessibleName(/^Pick up \S/);
+    await expect(pick).toHaveText("Pick up");
+  });
+
+  test("the swipe hint gives way once the hand has moved", async ({ page }) => {
+    await loadSealed(page);
+    const box = page.viewportSize()!;
+    await page.touchscreen.tap(box.width / 2, box.height / 2);
+    await expect(page.locator('main[data-phase="hand"]')).toBeVisible({ timeout: 15000 });
+    await expect(page.getByText("Swipe to browse.", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Next card" }).click();
+    await expect(page.getByText("Swipe to browse.", { exact: true })).toHaveCount(0, {
+      timeout: 3000,
+    });
   });
 
   test("no horizontal overflow with a card open", async ({ page }) => {

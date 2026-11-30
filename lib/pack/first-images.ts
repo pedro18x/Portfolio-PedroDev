@@ -3,11 +3,13 @@
  * the thumb's overlay and each card's small poster for the fan on its cover.
  * Requested once, all together, as soon as the page's own code runs (the
  * scene's code downloads alongside), so none of them waits in line behind
- * another or behind the scene. Phones get the prints at their canvas's width.
+ * another or behind the scene. The prints come at the canvas's density: the
+ * 1050 × 1500 "-m" set serves every canvas drawn at 1.5x or less (phones,
+ * 1x desktops), the full set only 2x screens.
  * No three.js here: this runs in the first load.
  */
 import { artSrc, cards } from "@/lib/cards";
-import { MOBILE_MAX_WIDTH } from "./tunables";
+import { textureDpr } from "./layout";
 
 export interface FirstImages {
   print: HTMLImageElement | null;
@@ -29,7 +31,7 @@ let pending: Promise<FirstImages> | null = null;
 
 export function requestFirstImages(): Promise<FirstImages> {
   pending ??= (() => {
-    const m = window.innerWidth < MOBILE_MAX_WIDTH ? "-m" : "";
+    const m = textureDpr() <= 1.5 ? "-m" : "";
     return Promise.all([
       image(`/pack-print-front${m}.webp`),
       image(`/pack-print-back${m}.webp`),

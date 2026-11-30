@@ -14,7 +14,7 @@ import {
   type PouchState,
 } from "@/lib/pack/pouch-geometry";
 import { precompile } from "@/lib/pack/compile";
-import { isMobile } from "@/lib/pack/layout";
+import { lowPowerDevice } from "@/lib/pack/layout";
 import { tearY, type Rig } from "@/lib/pack/rig";
 import { PACK, TEAR } from "@/lib/pack/tunables";
 import { tearProgress } from "@/lib/pack/sound";
@@ -64,6 +64,9 @@ const coverShader = (): string => {
       if ( length( max( e, 0.0 ) ) + min( max( e.x, e.y ), 0.0 ) - uCoverB[ ${k} ].z < 1.0 ) {
         vec2 a = clamp( q / ( 2.0 * uCoverA[ ${k} ].zw ) + 0.5, 0.0, 1.0 );
         vec4 live = sRGBTransferEOTF( texture2D( uArt${k}, uCoverCrop[ ${k} ].zw + vec2( a.x, 1.0 - a.y ) * uCoverCrop[ ${k} ].xy ) );
+        // In his moonlit hand: a little colour out, the night's blue in (as the poster, see MOONLIT in textures.ts).
+        float lum = dot( live.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );
+        live.rgb = mix( vec3( lum ), live.rgb, 0.85 ) * vec3( 0.66, 0.71, 1.0 );
         diffuseColor.rgb = mix( diffuseColor.rgb, live.rgb, win * uCoverB[ ${k} ].w );
         win = 0.0;
       }
@@ -416,9 +419,8 @@ export function Pouch({
   const stripGroup = useRef<THREE.Group>(null);
   const glow = useRef<THREE.Mesh>(null);
 
-  const size = useThree((s) => s.size);
   // Decided once: the grids are built for the device this scene opened on.
-  const density = useRef(isMobile({ width: size.width, height: size.height }) ? 1.5 : 2).current;
+  const density = useRef(lowPowerDevice() ? 1.5 : 2).current;
   const geo = useMemo(() => createPouchGeometry(density), [density]);
   useEffect(() => () => geo.dispose(), [geo]);
 
@@ -660,13 +662,30 @@ uniform float uCoverOn;`,
   // the background on hidden stand-ins: programs are shared by their key, so
   // the fade finds them ready. The stand-ins live as long as the pouch, so
   // their programs stay.
+  // Linked is not ready: Metal builds a program's pipeline at its first draw,
+  // and on a cold first visit the fade's three froze the opening for about
+  // 300 ms (measured). So each stand-in is also drawn once, behind the
+  // camera, apart from the others, while the pack is still sealed.
   const gl = useThree((s) => s.gl);
   const camera = useThree((s) => s.camera);
   const scene = useThree((s) => s.scene);
   useEffect(() => {
     if (!arts || !textures || !env) return;
     const ghosts = new THREE.Group();
-    const timer = setTimeout(() => {
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const draw = (k: number) => {
+      if (!alive || !rig.cardsInPack || k >= ghosts.children.length) {
+        scene.remove(ghosts);
+        return;
+      }
+      ghosts.children.forEach((ghost, i) => (ghost.visible = i === k));
+      ghosts.position.set(0, 0, camera.position.z + 100);
+      scene.add(ghosts);
+      invalidate();
+      timer = setTimeout(() => draw(k + 1), 250);
+    };
+    timer = setTimeout(() => {
       const pairs: [THREE.MeshStandardMaterial, THREE.BufferGeometry][] = [
         [mats.front, geo.front.geo],
         [mats.back, geo.back.geo],
@@ -679,15 +698,21 @@ uniform float uCoverOn;`,
         c.onBeforeCompile = m.onBeforeCompile;
         c.customProgramCacheKey = m.customProgramCacheKey;
         c.transparent = true;
-        ghosts.add(new THREE.Mesh(g, c));
+        const ghost = new THREE.Mesh(g, c);
+        ghost.frustumCulled = false;
+        ghosts.add(ghost);
       }
-      precompile(gl, ghosts, camera, scene).catch(() => {});
+      precompile(gl, ghosts, camera, scene)
+        .then(() => draw(0))
+        .catch(() => {});
     }, 1500);
     return () => {
+      alive = false;
       clearTimeout(timer);
+      scene.remove(ghosts);
       ghosts.traverse((o) => ((o as THREE.Mesh).material as THREE.Material | undefined)?.dispose());
     };
-  }, [arts, textures, env, mats, geo, gl, camera, scene]);
+  }, [arts, textures, env, mats, geo, gl, camera, scene, rig, invalidate]);
 
   useEffect(() => {
     rig.objects.pack = root.current;

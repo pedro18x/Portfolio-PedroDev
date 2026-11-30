@@ -1,0 +1,22 @@
+# Local working files and folders Prettier must not touch (agent notes,
+# scratch work, plans: none of them are formatted source)
+.scratch/
+.playwright-mcp/
+.remember/
+.claude/
+.agents/
+plans/
+docs/agents/
+AGENTS.md
+CONTEXT.md
+CLAUDE.local.md
+
+# Prose and agent tooling, formatted by hand
+docs/
+.mcp.json
+
+# Generated or binary
+public/
+test-results/
+playwright-report/
+package-lock.json

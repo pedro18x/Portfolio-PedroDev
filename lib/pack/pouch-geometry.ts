@@ -30,8 +30,9 @@ const SLAB = { halfWidth: 2.84, top: 3.36, bottom: -4.24, soft: 0.75 };
 /** Film thickness shown at a torn edge (exaggerated so it reads at product scale). */
 const EDGE = 0.035;
 /** Radius of the roll the detached ribbon curls into, and its growth per turn. */
-const CURL = 0.42;
-const CURL_GROWTH = 0.14;
+/** The torn ribbon's one soft bend past its straight run: radius (cm) and the most it turns (radians). */
+const ARC = 5.0;
+const ARC_MAX = 1.2;
 
 const clamp01 = (x: number): number => (x < 0 ? 0 : x > 1 ? 1 : x);
 const smooth = (x: number): number => {
@@ -267,7 +268,6 @@ function strip(density: number): Strip {
 /** A two-row ribbon along a torn edge: the film's cut showing as a thin bright line. */
 export interface Edge {
   geo: THREE.BufferGeometry;
-  n: number;
 }
 
 function edge(n: number): Edge {
@@ -283,7 +283,7 @@ function edge(n: number): Edge {
   geo.setAttribute("color", new THREE.BufferAttribute(col, 4));
   geo.setIndex(index);
   geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), PACK.height);
-  return { geo, n };
+  return { geo };
 }
 
 /* --------------------------------------------------------------- assembly */
@@ -412,8 +412,8 @@ const clamp = (x: number, lo: number, hi: number): number => (x < lo ? lo : x > 
 /**
  * The lid. Right of the tear front it lies crimped to the pouch. Left of it
  * the film is a ribbon peeled off the seam: it doubles back over the front,
- * rises toward the hand, and the length already torn rolls up in a loose
- * curl, twisting as it goes. One frame per column; rows offset along the
+ * rises toward the hand, and the length already torn bends away in one soft
+ * arc, twisting a little. One frame per column; rows offset along the
  * ribbon's height.
  */
 export function deformStrip(sp: Strip, st: PouchState): void {
@@ -470,17 +470,17 @@ export function deformStrip(sp: Strip, st: PouchState): void {
       vC.copy(vArcEnd).addScaledVector(vH, s - sArc);
       vT.copy(vH);
     } else {
-      // The rest rolls up into a loose curl that grows with the length torn.
+      // The rest bends away in one soft arc, then runs straight on along its
+      // end tangent: a ribbon, never a roll (a growing spiral read as a curled,
+      // swirled strip; Pedro, 2026-11-13).
       const sc = s - sArc - sStr;
-      const th = sc / CURL;
-      // Start the spiral with zero radial growth, tangent to the straight.
-      const rr = CURL + (CURL_GROWTH * (th - Math.sin(th))) / (2 * Math.PI);
-      const dr = (CURL_GROWTH * (1 - Math.cos(th))) / (2 * Math.PI);
-      vC.copy(vCurl).addScaledVector(vN, CURL);
-      vC.addScaledVector(vN, -rr * Math.cos(th)).addScaledVector(vH, rr * Math.sin(th));
-      vT.copy(vN)
-        .multiplyScalar(rr * Math.sin(th) - dr * Math.cos(th))
-        .addScaledVector(vH, rr * Math.cos(th) + dr * Math.sin(th));
+      const th = Math.min(sc / ARC, ARC_MAX);
+      const tail = sc - th * ARC;
+      vT.copy(vH).multiplyScalar(Math.cos(th)).addScaledVector(vN, Math.sin(th));
+      vC.copy(vCurl)
+        .addScaledVector(vN, ARC * (1 - Math.cos(th)))
+        .addScaledVector(vH, ARC * Math.sin(th))
+        .addScaledVector(vT, tail);
     }
     vT.normalize();
     // Ribbon height direction: up, kept perpendicular to the tangent, twisted along the ribbon.
@@ -599,11 +599,13 @@ export function updateStripEdge(e: Edge, sp: Strip, st: PouchState, baked: boole
 /* --------------------------------------------------------------- flight */
 
 /**
- * The detached lid's path once it lets go: flicked on in the direction of the
- * pull, then falling out of frame while it tumbles. `t` is 0..1 over the
- * flight; the result is an offset from the point of separation and a rotation.
+ * The detached lid's path once it lets go: it carries on along the pull, up
+ * and out of the frame's top right, turning a little and once. It never
+ * falls back across the pack (tumbling down past the cards, it read as a
+ * swirled strip). `t` is 0..1 over the flight; the result is an offset from
+ * the point of separation and a rotation.
  */
 export function flightPose(t: number, offset: THREE.Vector3, rotation: THREE.Euler): void {
-  offset.set(7 * t + 3 * t * t, 6.5 * t - 27 * t * t, 3 * t - 0.6 * t * t);
-  rotation.set(-2.2 * t * t - 0.9 * t, 0.6 * t, -1.3 * t);
+  offset.set(6 * t + 6 * t * t, 3.5 * t + 1.5 * t * t, 2.5 * t);
+  rotation.set(-0.35 * t, 0.25 * t, -0.5 * t);
 }

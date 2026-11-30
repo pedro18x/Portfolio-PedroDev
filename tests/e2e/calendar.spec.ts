@@ -105,13 +105,15 @@ test.describe("calendar ownership and range", () => {
     await expect(page.locator("#calendar-day")).toHaveAttribute("data-shown", "0");
   });
 
-  test("the range pills and Page Up change the half year and keep the day", async ({ page }) => {
+  test("the range pill and Page Up change the half year and keep the day", async ({ page }) => {
     await page.goto("/?card=github");
     await expect(page.getByRole("button", { name: "Turn back" })).toBeVisible();
     test.skip((await page.getByRole("grid").count()) === 0, "no GitHub snapshot in this build");
-    const later = page.getByRole("button", { name: "Later weeks" });
-    const earlier = page.getByRole("button", { name: "Earlier weeks" });
-    await expect(later).toBeDisabled();
+    // One pill pages to the other half year; its label and name follow the half shown.
+    const later = page.getByRole("button", { name: "Later weeks", exact: true });
+    const earlier = page.getByRole("button", { name: "Earlier weeks", exact: true });
+    await expect(earlier).toBeEnabled();
+    await expect(later).toHaveCount(0);
     // The dates are printed on the card (not repeated in the control row);
     // the grid's name carries them for keyboards and screen readers.
     const range = async () =>
@@ -121,11 +123,14 @@ test.describe("calendar ownership and range", () => {
     const before = await range();
     await earlier.click();
     await expect(later).toBeEnabled();
+    await expect(earlier).toHaveCount(0);
     const after = await range();
     expect(after).not.toBe(before);
     expect(after).toMatch(/^\d{1,2} \w{3}( \d{4})? to \d{1,2} \w{3} \d{4}$/);
     await later.click();
-    await expect(later).toBeDisabled();
+    await expect(earlier).toBeEnabled();
+    await expect(later).toHaveCount(0);
+    expect(await range()).toBe(before);
     // keyboard paging from inside the grid keeps focus and the tooltip
     await page.getByRole("button", { name: "Turn back" }).focus();
     for (let i = 0; i < 8; i++) {

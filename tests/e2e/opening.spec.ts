@@ -46,7 +46,7 @@ test.describe("opening the pack", () => {
     await expect(page.locator('main[data-phase="hand"]')).toBeVisible({ timeout: 15000 });
     await page.getByRole("button", { name: "Put the pack away" }).click();
     await expect(page.locator('main[data-phase="sealed"]')).toBeVisible();
-    await page.keyboard.press("Tab");
+    // The pressed control goes with the hand, so its focus moves to this one.
     await expect(page.getByRole("button", { name: "Open the pack" })).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(page.locator('main[data-phase="hand"]')).toBeVisible({ timeout: 15000 });

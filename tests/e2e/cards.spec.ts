@@ -117,4 +117,49 @@ test.describe("cards", () => {
     await page.keyboard.press("Escape");
     await expect(page.getByRole("button", { name: "Open the pack" })).toBeFocused();
   });
+
+  test("the browser's Back closes the list and stays on the site", async ({ page }) => {
+    await loadSealed(page);
+    await page.getByRole("button", { name: "View as a list" }).click();
+    await expect(page.getByRole("heading", { name: "Five cards, as a list" })).toBeFocused();
+    await page.goBack();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.locator(".pack-list")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Open the pack" })).toBeFocused();
+    // Forward opens it again.
+    await page.goForward();
+    await expect(page.getByRole("heading", { name: "Five cards, as a list" })).toBeFocused();
+  });
+
+  test("the hand's and the card's hints give way once their move is made", async ({ page }) => {
+    await openToHand(page);
+    await expect(page.getByText("Pick a card up.", { exact: true })).toBeVisible();
+    await page.mouse.click(720, 430);
+    await expect(page.getByText("Drag to turn it over.", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Turn card" }).click();
+    await page.getByRole("button", { name: "Turn back" }).click();
+    await expect(page.getByRole("button", { name: "Turn card" })).toBeVisible();
+    await expect(page.getByText("Drag to turn it over.", { exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "Put back" }).click();
+    await expect(page.locator('main[data-phase="hand"]')).toBeVisible();
+    await expect(page.getByText("Pick a card up.", { exact: true })).toHaveCount(0);
+  });
+
+  test("Write to me on /work swaps in /contact; Back lands on card 01", async ({ page }) => {
+    await page.goto("/?card=work");
+    await expect(page.getByRole("button", { name: "Turn back" })).toBeVisible();
+    await page.getByRole("button", { name: /Full work history/ }).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("heading", { name: "My career so far." })).toBeFocused();
+    // Past the guard that ignores a double click's second press as the page comes in.
+    await page.waitForTimeout(500);
+    await page.getByRole("link", { name: /Write to me/ }).click();
+    await expect(page).toHaveURL(/\/contact$/);
+    await expect(page.getByRole("heading", { name: "Write to me." })).toBeFocused();
+    // The way back is the bar's alone.
+    await expect(page.getByRole("button", { name: /Back to the cards/ })).toHaveCount(1);
+    await page.goBack();
+    await expect(page).toHaveURL(/\/\?card=pedro$/);
+    await expect(page.locator('main[data-phase="inspecting"]')).toBeVisible();
+  });
 });

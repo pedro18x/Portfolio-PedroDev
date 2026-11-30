@@ -1,6 +1,6 @@
 /**
  * The opening scene: discover the object. One continuous shot that begins
- * with the whole pack in a thin side profile and turns to the interactive framing.
+ * with the whole pack at three quarters and turns to the interactive framing.
  *
  * The scene is driven by four parameters on the rig (`rig.entrance`): the
  * first beat's drift, the reveal, the weight of the settle and the grazing
@@ -12,12 +12,12 @@
  * settle a deliberate input asks for.
  *
  * The shot starts before the scene can render: the page's still of frame
- * one already pushes in slowly (a CSS lens zoom, `ENTRANCE.preroll`). The
+ * one fades in (`ENTRANCE.appear`) and pushes in slowly (a CSS lens zoom,
+ * `ENTRANCE.preroll`). The
  * camera follows that animation's own clock (`entranceZoom`), so the cut
  * to the live scene lands on the same pixels mid-move, and everything the
  * scene adds (the turn, the light, the pull-back) eases in from rest there.
  */
-import gsap from "gsap";
 import * as THREE from "three";
 import { isMobile, packPose, stackPose, type Viewport } from "./layout";
 import type { Rig } from "./rig";
@@ -231,7 +231,7 @@ export function entranceZoom(rig: Rig): number {
  * cubic-bezier(x1, y1, x2, y2) as a GSAP ease: solves x for t by Newton's
  * method (the curves used here are monotonic), then returns y.
  */
-function cubicBezier(x1: number, y1: number, x2: number, y2: number): (x: number) => number {
+export function cubicBezier(x1: number, y1: number, x2: number, y2: number): (x: number) => number {
   const bez = (t: number, a: number, b: number) =>
     3 * a * t * (1 - t) ** 2 + 3 * b * t * t * (1 - t) + t ** 3;
   const slope = (t: number, a: number, b: number) =>
@@ -252,14 +252,15 @@ function cubicBezier(x1: number, y1: number, x2: number, y2: number): (x: number
 
 /**
  * The reveal's pace: from rest at the cut, gathering pace to a peak at about
- * 0.5 s, then decelerating all the way into the interactive framing. The
- * frame is already moving at the cut (the still's push-in), so the turn
- * needs no speed of its own there: one that started at speed (the old start
- * slope 0.8) read as the shot starting late, after a frozen still. A slow
- * ease-in spent the first second on a profile that barely changes on screen,
- * so the climb is short: 72 % of the way at 1 s (76 % before).
+ * 0.7 s, then a long glide into the interactive framing. The frame is already
+ * moving at the cut (the still's push-in), so the turn needs no speed of its
+ * own there: one that started at speed (the old start slope 0.8) read as the
+ * shot starting late, after a frozen still. Since the shot opens at three
+ * quarters (2026-11-13) the face reads from frame one, so the turn can take
+ * its time: 13 % of the way at 0.5 s, 57 % at 1 s, 93 % at 2 s, over 3 s
+ * (it was 72 % at 1 s over 2.4 s, hurrying off an edge-on sliver).
  */
-const revealEase = cubicBezier(0.28, 0, 0.16, 1);
+const revealEase = cubicBezier(0.34, 0, 0.14, 1);
 
 export interface EntranceHooks {
   onUpdate: () => void;
@@ -298,10 +299,11 @@ export function buildEntrance(
   timeline.to(e, { g: 1, duration: ENTRANCE.lightDuration, ease: "sine.inOut" }, "light");
   // Beat 3: the reveal, one continuous pull-back.
   timeline.to(e, { u: 1, duration: ENTRANCE.revealDuration, ease: revealEase }, "reveal");
-  // Beat 4: weight; the camera has already come to rest. The resting sway
-  // fades in under the reveal's tail (its own beat, just before the settle),
-  // so the pack never comes to a dead stop.
-  timeline.to(e, { w: 1, duration: ENTRANCE.weightDuration, ease: "sine.inOut" }, "weight");
+  // Beat 4: weight, under the turn's glide, so the pack drops onto the wall
+  // while the camera is still closing in and lands in one move. The resting
+  // sway fades in under it (its own beat), so the pack never comes to a dead
+  // stop.
+  timeline.to(e, { w: 1, duration: ENTRANCE.weightDuration, ease: "power2.out" }, "weight");
   rig.idle.v = 0;
   timeline.to(rig.idle, { v: 1, duration: IDLE.fadeIn, ease: "sine.inOut" }, "sway");
   timeline.eventCallback("onUpdate", apply);

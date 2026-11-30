@@ -6,8 +6,6 @@
  */
 export const MARK_INK = "#272a29";
 export const MARK_PAPER = "#f7f8f3";
-export const MARK_CHAMPAGNE = "#a8955c";
-export const MARK_CHAMPAGNE_PAPER = "#fbf7ea";
 
 interface MarkCard {
   x: number;

@@ -59,30 +59,44 @@ test.describe("hand hover", () => {
   test("reversing across a boundary alternates between the two neighbours only", async ({
     page,
   }) => {
-    let boundary = 0;
+    // Going right, the hover passes from 1 to 2 where card 1's face ends.
+    let right = 0;
     let prev = -1;
     for (let x = 140; x <= 1300; x += 4) {
       await page.mouse.move(x, 430);
       const h = await hovered(page);
       if (prev === 1 && h === 2) {
-        boundary = x;
+        right = x;
         break;
       }
       prev = h;
     }
-    expect(boundary).toBeGreaterThan(0);
+    expect(right).toBeGreaterThan(0);
+    // Going back, it passes from 2 to 1 where card 2's face begins, further
+    // left: a lifted card keeps its whole face, the strip its neighbour slid
+    // off included, so the two cards overlap by a band either can own.
+    let left = 0;
+    for (let x = right; x >= 140; x -= 4) {
+      await page.mouse.move(x, 430);
+      if ((await hovered(page)) === 1) {
+        left = x;
+        break;
+      }
+    }
+    expect(left).toBeGreaterThan(0);
+    expect(right - left).toBeGreaterThan(20);
     const seq: number[] = [];
     for (let k = 0; k < 5; k++) {
-      await page.mouse.move(boundary - 6, 430);
+      await page.mouse.move(left - 6, 430);
       await page.waitForTimeout(30);
       seq.push(await hovered(page));
-      await page.mouse.move(boundary + 6, 430);
+      await page.mouse.move(right + 6, 430);
       await page.waitForTimeout(30);
       seq.push(await hovered(page));
     }
     expect(seq).toEqual([1, 2, 1, 2, 1, 2, 1, 2, 1, 2]);
     // a still pointer beside the boundary keeps its card while the cards settle
-    await page.mouse.move(boundary + 3, 430);
+    await page.mouse.move(right + 3, 430);
     const still: number[] = [];
     for (let k = 0; k < 8; k++) {
       await page.waitForTimeout(80);

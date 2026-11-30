@@ -14,8 +14,6 @@ export interface GithubSnapshot {
   counts: (number | null)[][];
   /** Calendar date (YYYY-MM-DD, as GitHub states it) of the first day. */
   start: string;
-  /** ISO timestamp of the fetch (the page regenerates hourly). */
-  fetchedAt: string;
 }
 
 /** "3 contributions on July 14th." → 3; "No contributions on …" → 0; anything else → null. */
@@ -27,10 +25,7 @@ export function countFromLabel(label: string | undefined): number | null {
 }
 
 /** Fold the day list into 52 columns of 7, aligned so the last column ends on the last day. */
-export function toSnapshot(
-  data: ContributionData | null,
-  fetchedAt = new Date().toISOString(),
-): GithubSnapshot | null {
+export function toSnapshot(data: ContributionData | null): GithubSnapshot | null {
   if (!data || !data.days.length) return null;
   const days = data.days.slice(-52 * 7);
   const weeks: number[][] = [];
@@ -40,7 +35,7 @@ export function toSnapshot(
     weeks.push(week.map((d) => d.level));
     counts.push(week.map((d) => (typeof d.count === "number" ? d.count : countFromLabel(d.label))));
   }
-  return { total: data.total, weeks, counts, start: days[0].date, fetchedAt };
+  return { total: data.total, weeks, counts, start: days[0].date };
 }
 
 /** The calendar date of a cell, from the snapshot's own start date: no timezone arithmetic. */
@@ -50,16 +45,22 @@ export function dayOf(snapshot: GithubSnapshot, week: number, day: number): stri
   return new Date(t).toISOString().slice(0, 10);
 }
 
+/**
+ * One formatter for every long date: toLocaleDateString with options builds a
+ * new one per call, and the calendar grid labels 182 days at once.
+ */
+const LONG_DATE = new Intl.DateTimeFormat("en-GB", {
+  weekday: "long",
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+  timeZone: "UTC",
+});
+
 /** "Tuesday, 3 March 2026" for a YYYY-MM-DD date, read as a calendar date. */
 export function longDate(iso: string): string {
   const [y, m, d] = iso.split("-").map(Number);
-  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("en-GB", {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-    timeZone: "UTC",
-  });
+  return LONG_DATE.format(Date.UTC(y, m - 1, d));
 }
 
 /** "4 contributions", "1 contribution", "No contributions", or "Activity level 2 of 4" without a count. */
@@ -112,9 +113,7 @@ export function monthLabels(
     const iso = dayOf(snapshot, offset + w, 0);
     const month = iso.slice(0, 7);
     if (month !== prev) {
-      const [y, m] = iso.split("-").map(Number);
-      void y;
-      out.push({ week: w, label: MONTHS[m - 1] });
+      out.push({ week: w, label: MONTHS[Number(iso.slice(5, 7)) - 1] });
       prev = month;
     }
   }

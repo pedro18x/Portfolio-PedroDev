@@ -20,7 +20,15 @@ export interface Fonts {
 }
 
 const INK = "#272a29";
-const MUTED = "#65715f";
+/**
+ * The cards' small labels (subject, rarity, number, the calendar's): the
+ * site's grey-green, darker (about 7:1 on the paper; the #65715f it replaces
+ * was about 5:1). Sized for the smallest the hand gets: a card about 200 css px
+ * wide on a 1x screen is 0.4 px a unit, so a 12 unit label came out about 5 px
+ * tall and pale (Pedro, 2026-11-13: "you cant barely read some of the text";
+ * at 14 to 15 units, "text still looks iffy"). The front's labels are 17 to 19.
+ */
+const LABEL = "#4c5648";
 
 /** Resolve the site's real font families and wait until they are usable. */
 export async function loadFonts(): Promise<Fonts> {
@@ -244,23 +252,23 @@ function footRow(
   ctx.stroke();
   const y = ruleY + 12 + 7;
   const gw = text(ctx, rarityMark[card.rarity], x, y, {
-    font: mono(fonts, 11),
+    font: mono(fonts, 15),
     color: glyphColor,
     baseline: "middle",
   });
   text(ctx, rarityLabel[card.rarity], x + gw + 8, y, {
-    font: mono(fonts, 12),
-    color: MUTED,
+    font: mono(fonts, 17, 500),
+    color: LABEL,
     baseline: "middle",
-    spacing: 1.3,
+    spacing: 0.6,
     upper: true,
   });
   text(ctx, collectorString(card), right, y, {
-    font: mono(fonts, 12),
-    color: MUTED,
+    font: mono(fonts, 17, 500),
+    color: LABEL,
     align: "right",
     baseline: "middle",
-    spacing: 1.3,
+    spacing: 0.6,
   });
 }
 
@@ -333,11 +341,11 @@ export function drawCardFront(card: Card, fonts: Fonts, dpr = 1): HTMLCanvasElem
     rrect(ctx, a.x + 0.5, a.y + 0.5, a.w - 1, a.h - 1, a.r);
     ctx.stroke();
     headerRow(ctx, fonts, card, 36, 36, 468);
-    text(ctx, card.subject, 36, 510, {
-      font: mono(fonts, 12),
-      color: MUTED,
+    text(ctx, card.subject, 36, 504, {
+      font: mono(fonts, 19, 500),
+      color: LABEL,
       baseline: "top",
-      spacing: 1.5,
+      spacing: 0.7,
       upper: true,
     });
     frontLines(ctx, fonts, card, 36, 534, FRONT_SIZE);
@@ -370,19 +378,19 @@ export function drawCardFront(card: Card, fonts: Fonts, dpr = 1): HTMLCanvasElem
     ctx.fill();
     cutout(ctx, a);
     // Subject in a tagged box.
-    ctx.font = mono(fonts, 11);
-    ctx.letterSpacing = "1.4px";
+    ctx.font = mono(fonts, 17, 500);
+    ctx.letterSpacing = "0.7px";
     const tw = ctx.measureText(card.subject.toUpperCase()).width;
     ctx.letterSpacing = "0px";
     ctx.strokeStyle = SAGE_RULE;
     ctx.lineWidth = 1;
-    rrect(ctx, 36.5, 515.5, tw + 16, 23, 3);
+    rrect(ctx, 36.5, 511.5, tw + 20, 31, 3);
     ctx.stroke();
-    text(ctx, card.subject, 44, 527, {
-      font: mono(fonts, 11),
+    text(ctx, card.subject, 46, 527, {
+      font: mono(fonts, 17, 500),
       color: INK,
       baseline: "middle",
-      spacing: 1.4,
+      spacing: 0.7,
       upper: true,
     });
     frontLines(ctx, fonts, card, 36, 551, FRONT_SIZE);
@@ -411,11 +419,11 @@ export function drawCardFront(card: Card, fonts: Fonts, dpr = 1): HTMLCanvasElem
     ].forEach(([o, col]) => pg.addColorStop(o as number, col as string));
     ctx.fillStyle = pg;
     ctx.fillRect(0, a.h, DW, 3);
-    text(ctx, card.subject, 36, a.h + 28, {
-      font: mono(fonts, 12),
-      color: MUTED,
+    text(ctx, card.subject, 36, a.h + 20, {
+      font: mono(fonts, 19, 500),
+      color: LABEL,
       baseline: "top",
-      spacing: 1.5,
+      spacing: 0.7,
       upper: true,
     });
     frontLines(ctx, fonts, card, 36, a.h + 52, FRONT_SIZE);
@@ -493,11 +501,11 @@ export function drawCardFront(card: Card, fonts: Fonts, dpr = 1): HTMLCanvasElem
       ctx.stroke();
     }
     const tx = pad + 20;
-    text(ctx, card.subject, tx, py + 20, {
-      font: mono(fonts, 12),
-      color: MUTED,
+    text(ctx, card.subject, tx, py + 14, {
+      font: mono(fonts, 19, 500),
+      color: LABEL,
       baseline: "top",
-      spacing: 1.5,
+      spacing: 0.7,
       upper: true,
     });
     frontLines(ctx, fonts, card, tx, py + 44, FRONT_SIZE);
@@ -539,8 +547,6 @@ export interface CalendarLayout {
   gapY: number;
   cols: number;
   rows: number;
-  /** The snapshot week shown in the first column. */
-  weekOffset: number;
 }
 /** Filled in by drawCardBack for cards that print a calendar, keyed "<card>:<range>". */
 export const calendarLayouts = new Map<string, CalendarLayout>();
@@ -621,29 +627,29 @@ export function drawCardBack(
   // Header: mark and name, collector number and rarity.
   drawMark(ctx, x0, 38, 52, fonts.sans);
   text(ctx, pack.name, x0 + 68, 64, {
-    font: mono(fonts, 11, 500),
+    font: mono(fonts, 13, 500),
     color: INK,
     baseline: "middle",
-    spacing: 1.5,
+    spacing: 1.2,
     upper: true,
   });
-  text(ctx, collectorString(card), x1, 50, {
-    font: mono(fonts, 11, 500),
+  text(ctx, collectorString(card), x1, 48, {
+    font: mono(fonts, 13, 500),
     color: INK,
     align: "right",
     baseline: "top",
-    spacing: 1.5,
+    spacing: 1.2,
   });
   const rw = text(ctx, rarityLabel[card.rarity], x1, 67, {
-    font: mono(fonts, 11),
-    color: MUTED,
+    font: mono(fonts, 13, 500),
+    color: LABEL,
     align: "right",
     baseline: "top",
-    spacing: 1.5,
+    spacing: 1.2,
     upper: true,
   });
   text(ctx, rarityMark[card.rarity], x1 - rw - 8, 67, {
-    font: mono(fonts, 10),
+    font: mono(fonts, 12),
     color: INK,
     align: "right",
     baseline: "top",
@@ -687,8 +693,8 @@ export function drawCardBack(
       const lx = x0 + week * step;
       if (lx - lastLabelX < 34) continue;
       text(ctx, label, lx, y, {
-        font: mono(fonts, 9.5),
-        color: MUTED,
+        font: mono(fonts, 11),
+        color: LABEL,
         baseline: "top",
         spacing: 1,
         upper: true,
@@ -706,7 +712,6 @@ export function drawCardBack(
       gapY: gap / DH,
       cols: count,
       rows: 7,
-      weekOffset: offset,
     });
     for (let cx = 0; cx < count; cx++) {
       const week = github.weeks[offset + cx] ?? [];
@@ -719,8 +724,8 @@ export function drawCardBack(
     }
     y += 7 * step + 8;
     text(ctx, `${github.total} contributions in the last year`, x0, y, {
-      font: mono(fonts, 10),
-      color: MUTED,
+      font: mono(fonts, 11),
+      color: LABEL,
       baseline: "top",
       spacing: 1.2,
       upper: true,
@@ -729,8 +734,8 @@ export function drawCardBack(
     const sw = 9;
     let lx = x1;
     const moreW = text(ctx, "more", lx, y, {
-      font: mono(fonts, 9.5),
-      color: MUTED,
+      font: mono(fonts, 11),
+      color: LABEL,
       align: "right",
       baseline: "top",
       spacing: 1,
@@ -746,8 +751,8 @@ export function drawCardBack(
       lx -= 2;
     }
     text(ctx, "less", lx - 4, y, {
-      font: mono(fonts, 9.5),
-      color: MUTED,
+      font: mono(fonts, 11),
+      color: LABEL,
       align: "right",
       baseline: "top",
       spacing: 1,
@@ -755,7 +760,7 @@ export function drawCardBack(
     });
     y += 15;
     text(ctx, rangeLabel(github, range), x0, y, {
-      font: mono(fonts, 10),
+      font: mono(fonts, 11),
       color: INK,
       baseline: "top",
       spacing: 1.2,
@@ -784,7 +789,6 @@ interface Pixel {
   x: number;
   y: number;
   s: number;
-  tone: number;
 }
 function pouchPixels(): Pixel[] {
   const out: Pixel[] = [];
@@ -799,10 +803,10 @@ function pouchPixels(): Pixel[] {
       const x = c * 28;
       const t = Math.min(1, Math.max(0, (y - 170 + 18 * Math.sin(x / 70)) / 440));
       const density = t * t * (3 - 2 * t);
-      const tone = Math.min(4, Math.floor(rnd() * 5 * (1 - density * 0.4)));
-      if (rnd() < density * 0.9) out.push({ x, y, s: 28, tone });
+      rnd(); // A draw the approved field was seeded with; skipping it would move every cell.
+      if (rnd() < density * 0.9) out.push({ x, y, s: 28 });
       else if (rnd() < density * 0.8)
-        out.push({ x: x + (rnd() < 0.5 ? 0 : 14), y: y + (rnd() < 0.5 ? 0 : 14), s: 14, tone });
+        out.push({ x: x + (rnd() < 0.5 ? 0 : 14), y: y + (rnd() < 0.5 ? 0 : 14), s: 14 });
     }
   return out;
 }
@@ -960,6 +964,11 @@ export interface PouchPrint {
  * catches it; the mark is champagne foil, stamped and embossed; a
  * holographic seal sits on the window's corner. Nothing is painted light.
  */
+/** The night's light on what he holds up to the window (the shader's tint in pouch.tsx, in sRGB). */
+const MOONLIT = "rgb(214, 220, 255)";
+/** The cards' paper edges in that light. */
+const MOONLIT_PAPER = "#dde2ef";
+
 export function drawPouch(
   fonts: Fonts,
   dpr = 1,
@@ -1090,7 +1099,7 @@ export function drawPouch(
         c.rotate(p.rot);
       };
       if (pouchCover.edges)
-        paint(print ? { ...BODY, color: "#f7f8f3" } : BODY, (c, color) => {
+        paint(print ? { ...BODY, color: MOONLIT_PAPER } : BODY, (c, color) => {
           at(c);
           c.fillStyle = color;
           c.beginPath();
@@ -1116,6 +1125,18 @@ export function drawPouch(
             p.w,
             p.h,
           );
+          // In his moonlit hand on the riso print: a little colour out and the
+          // night's blue in, as the shader does to the loops (they read as
+          // daylight stickers on a night picture).
+          if (print) {
+            c.globalCompositeOperation = "saturation";
+            c.fillStyle = "rgba(128,128,128,0.15)";
+            c.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+            c.globalCompositeOperation = "multiply";
+            c.fillStyle = MOONLIT;
+            c.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+            c.globalCompositeOperation = "source-over";
+          }
         } else {
           c.fillStyle = color;
           c.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
