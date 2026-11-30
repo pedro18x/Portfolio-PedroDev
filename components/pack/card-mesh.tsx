@@ -9,6 +9,8 @@ import { cubicBezier } from "@/lib/pack/entrance";
 import type { Rig } from "@/lib/pack/rig";
 import { artWindow, layoutOf } from "@/lib/pack/textures";
 import { CARD } from "@/lib/pack/tunables";
+import { PairTiles } from "./pair-tiles";
+import type { PairsGame } from "./scene";
 import type { CardTextures } from "./textures-hook";
 
 /** The UI curve (`--ease-strong`), for the calendar print's crossfade. */
@@ -44,6 +46,8 @@ interface CardMeshProps {
    * stepping in now lays over the one stepping out from the first frame.
    */
   onTop: boolean;
+  /** The Interests reverse's game; null on every other card. */
+  game: PairsGame | null;
 }
 
 /**
@@ -189,6 +193,7 @@ export function CardMesh({
   onPointerCancel,
   onPointerLeave,
   onTop,
+  game,
 }: CardMeshProps) {
   const poseGroup = useRef<THREE.Group>(null);
   const tiltGroup = useRef<THREE.Group>(null);
@@ -512,6 +517,15 @@ export function CardMesh({
               >
                 <planeGeometry args={[1, 1]} />
               </mesh>
+            )}
+            {game && textures && (
+              <PairTiles
+                rig={rig}
+                index={index}
+                game={game}
+                atlas={textures.pairs}
+                reducedMotion={reducedMotion}
+              />
             )}
           </mesh>
           <mesh geometry={geometry.edge} material={mats.edge} castShadow receiveShadow />

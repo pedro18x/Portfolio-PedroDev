@@ -3,15 +3,17 @@
 import { useThree } from "@react-three/fiber";
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
-import { artSrc, cards } from "@/lib/cards";
+import { artSrc, cards, reverseScene } from "@/lib/cards";
 import { requestFirstImages } from "@/lib/pack/first-images";
 import { textureDpr } from "@/lib/pack/layout";
 import type { GithubSnapshot } from "@/lib/pack/github-card";
 import {
   drawArtMask,
+  drawBackScene,
   drawCardBack,
   drawCardFront,
   drawFinishMasks,
+  drawPairsAtlas,
   drawPouch,
   loadFonts,
   pouchAlpha,
@@ -44,6 +46,8 @@ export interface CardTextures {
   /** The On GitHub reverse with the earlier half year; null on every other card. */
   backsEarlier: (THREE.CanvasTexture | null)[];
   blanks: THREE.CanvasTexture[];
+  /** The Interests game's tiles: every picture and the shared back. */
+  pairs: THREE.CanvasTexture;
   masks: {
     metal: THREE.CanvasTexture;
     rough: THREE.CanvasTexture;
@@ -170,6 +174,11 @@ export function usePackTextures(
       // 420 x 525) and sharpens in place when the full one lands.
       await untilCardsMayDraw();
       const fullPosters = cards.map((c) => image(artSrc(c.artAsset).poster));
+      const small = dpr <= 1.5 ? "-m" : "";
+      const scenes = cards.map((c) => {
+        const src = reverseScene(c);
+        return src ? image(`${src}${small}.webp`) : Promise.resolve(null);
+      });
       await idle();
       if (!alive) return;
       const fronts: THREE.CanvasTexture[] = [];
@@ -194,18 +203,35 @@ export function usePackTextures(
       blanks.push(blank);
       await idle();
       if (!alive) return bail();
+      // A reverse prints its text and its action at once; its scene lands in
+      // the same canvas when it has loaded, so a slow connection waits for
+      // the words alone.
+      const reverse = async (c: (typeof cards)[number], range: 0 | 1 = 0) => {
+        const loading = scenes[cards.indexOf(c)];
+        const ready = await Promise.race([
+          loading,
+          new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 40)),
+        ]);
+        const face = drawCardBack(c, fonts, dpr, false, github, range);
+        drawBackScene(face, c, fonts, ready ?? null);
+        const t = made(wrap(face));
+        if (ready === undefined)
+          loading.then((img) => {
+            if (!alive || !img) return;
+            drawBackScene(face, c, fonts, img);
+            t.needsUpdate = true;
+            invalidate();
+          });
+        return t;
+      };
       for (const c of cards) {
         fronts.push(made(wrap(drawCardFront(c, fonts, dpr))));
         await idle();
         if (!alive) return bail();
-        backs.push(made(wrap(drawCardBack(c, fonts, dpr, false, github))));
+        backs.push(await reverse(c));
         await idle();
         if (!alive) return bail();
-        backsEarlier.push(
-          c.id === "github" && github
-            ? made(wrap(drawCardBack(c, fonts, dpr, false, github, 1)))
-            : null,
-        );
+        backsEarlier.push(c.id === "github" && github ? await reverse(c, 1) : null);
         if (c !== cards[0]) blanks.push(blank);
         artMasks.push(wrap(drawArtMask(c), false));
         const m = drawFinishMasks(c);
@@ -222,6 +248,12 @@ export function usePackTextures(
         await idle();
         if (!alive) return bail();
       }
+      const pairs = made(wrap(drawPairsAtlas([...first.covers, front.map], fonts)));
+      await idle();
+      if (!alive) {
+        pairs.dispose();
+        return bail();
+      }
       // The scene samples each video once per screen refresh. A loop plays
       // evenly when every frame is held for two refreshes; at one refresh a
       // frame, a video whose clock sits near the screen's skips and doubles
@@ -230,7 +262,10 @@ export function usePackTextures(
       // Preview switch: ?loops=30 or ?loops=60 forces one cut, to compare them.
       const forced = new URLSearchParams(window.location.search).get("loops");
       const quick = (await period) < 10 && !window.matchMedia("(pointer: coarse)").matches;
-      if (!alive) return bail();
+      if (!alive) {
+        pairs.dispose();
+        return bail();
+      }
       const fast = forced === "60" || (forced !== "30" && quick);
       const videos = cards.map((c) => {
         const el = document.createElement("video");
@@ -298,6 +333,7 @@ export function usePackTextures(
         backs,
         backsEarlier,
         blanks,
+        pairs,
         masks,
       };
       if (process.env.NODE_ENV !== "production") {
@@ -324,6 +360,7 @@ export function usePackTextures(
           t.dispose(),
         );
         cardsMade.backsEarlier.forEach((t) => t?.dispose());
+        cardsMade.pairs.dispose();
       }
     };
   }, [gl, invalidate, github]);

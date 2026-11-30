@@ -3,9 +3,18 @@
  * reverses (full and blank), the pouch, and the tear strip. Browser-only.
  * All text comes from lib/cards.ts; nothing here invents copy.
  */
-import { cards, collectorString, pack, rarityLabel, rarityMark, type Card } from "../cards";
+import {
+  cards,
+  collectorString,
+  pack,
+  rarityLabel,
+  rarityMark,
+  type Card,
+  type ReverseRow,
+} from "../cards";
 import { CARD, PACK } from "./tunables";
 import { drawMark } from "./mark";
+import { PAIR_KINDS } from "./pairs";
 import {
   CALENDAR_INK,
   monthLabels,
@@ -581,11 +590,74 @@ function wrapLines(ctx: CanvasRenderingContext2D, str: string, maxWidth: number)
   return wrap(ctx, str, maxWidth);
 }
 
+/** Where a reverse's printed action lies, as fractions of the card (x right, y down from the top-left). */
+export const actionPlates = new Map<string, { x: number; y: number; w: number; h: number }>();
+
+/** A row that is a link: where it lies, as fractions of the card, and where it goes. */
+export interface RowLink {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  href: string;
+}
+/** Filled in by drawCardBack, by card. */
+export const rowLinks = new Map<string, RowLink[]>();
+
+/** The row link under a texture UV (v up), with a little slack around it; null off every one. */
+export function rowLinkAt(cardId: string, u: number, v: number, slack = 0.012): RowLink | null {
+  const y = 1 - v;
+  return (
+    rowLinks
+      .get(cardId)
+      ?.find(
+        (r) => u > r.x - slack && u < r.x + r.w + slack && y > r.y - slack && y < r.y + r.h + slack,
+      ) ?? null
+  );
+}
+
+/** How far each scene runs past the card's foot, in design px. */
+const SCENE_BLEED: Partial<Record<Card["id"], number>> = { learning: 14, github: 22 };
+
 /**
- * Card reverse, the design's printed card back: double frame, mark header,
- * heading, two paragraphs (the On GitHub card adds its calendar), and a
- * footer with the single action. `blank` keeps only paper and frames: the
- * clean sheet that flies into the camera when a card unfolds into a page.
+ * The scene on a reverse's lower half: the front's own art reprinted in one
+ * ink, with his hoodie's yellow, breaking up into paper at the top; then the
+ * action's paper plate over it. Drawn when the print has loaded, into a
+ * reverse that may already be on a card: the canvas keeps the scale and the
+ * rounded clip drawCardBack gave it.
+ */
+export function drawBackScene(
+  c: HTMLCanvasElement,
+  card: Card,
+  fonts: Fonts,
+  scene: HTMLImageElement | null,
+): void {
+  const ctx = c.getContext("2d");
+  if (!ctx) return;
+  if (scene) {
+    const h = (DW * scene.naturalHeight) / scene.naturalWidth;
+    const y = DH - h + (SCENE_BLEED[card.id] ?? 0);
+    ctx.drawImage(scene, 0, y, DW, h);
+  }
+  if (!card.primaryAction) return;
+  const font = sans(fonts, 17, 500);
+  ctx.font = font;
+  const w = ctx.measureText(card.primaryAction.label).width + 30;
+  const x = 28;
+  const y = DH - 28 - 40;
+  ctx.fillStyle = PAPER;
+  rrect(ctx, x, y, w, 40, 8);
+  ctx.fill();
+  text(ctx, card.primaryAction.label, x + 15, y + 21, { font, color: INK, baseline: "middle" });
+  actionPlates.set(card.id, { x: x / DW, y: y / DH, w: w / DW, h: 40 / DH });
+}
+
+/**
+ * Card reverse: the mark and the number, a heading, a few plain sentences or
+ * rows (the On GitHub card adds its calendar, Interests leaves its lower part
+ * to the game), and a scene below (drawBackScene). No frames or rules: they
+ * carried nothing (2026-11-30). `blank` keeps only the paper: the clean sheet
+ * that flies into the camera when a card unfolds into a page.
  */
 export function drawCardBack(
   card: Card,
@@ -603,20 +675,6 @@ export function drawCardBack(
   ctx.clip();
   ctx.fillStyle = PAPER;
   ctx.fillRect(0, 0, DW, DH);
-  // Fine paper lines inside the frame, then the double frame.
-  ctx.save();
-  rrect(ctx, 14, 14, DW - 28, DH - 28, 14);
-  ctx.clip();
-  ctx.fillStyle = "rgba(39,42,41,0.02)";
-  for (let y = 14; y < DH - 14; y += 3) ctx.fillRect(14, y, DW - 28, 1);
-  ctx.restore();
-  ctx.lineWidth = 1;
-  ctx.strokeStyle = "#cfd5cd";
-  rrect(ctx, 14.5, 14.5, DW - 29, DH - 29, 14);
-  ctx.stroke();
-  ctx.strokeStyle = "#e3e7e0";
-  rrect(ctx, 19.5, 19.5, DW - 39, DH - 39, 10);
-  ctx.stroke();
   // The card's own edge: a hairline the white stage cannot swallow; firmer on the reverse.
   edgeLine(ctx, 0.24, 2);
   if (blank) return c;
@@ -654,133 +712,292 @@ export function drawCardBack(
     align: "right",
     baseline: "top",
   });
-  ctx.strokeStyle = "#cfd5cd";
-  ctx.beginPath();
-  ctx.moveTo(x0, 110.5);
-  ctx.lineTo(x1, 110.5);
-  ctx.stroke();
-  // Heading and body.
-  let y = 136;
-  ctx.font = sans(fonts, 28, 500);
-  for (const line of wrapLines(ctx, card.reverseHeading, inner)) {
+  // Heading and body. The body is large for a reverse: a phone shows this
+  // card at about two thirds of a css px a unit.
+  let y = 126;
+  for (const line of wrapLines(withFont(ctx, sans(fonts, 30, 500)), card.reverseHeading, inner)) {
     text(ctx, line, x0, y + 1, {
-      font: sans(fonts, 28, 500),
+      font: sans(fonts, 30, 500),
       color: INK,
       baseline: "top",
       spacing: -0.4,
     });
-    y += 33;
+    y += 36;
   }
-  y += 14;
-  ctx.font = sans(fonts, 15.5);
+  y += 12;
   for (const [pi, para] of card.reverseBody.entries()) {
     if (pi > 0) y += 10;
-    for (const line of wrapLines(ctx, para, inner)) {
-      text(ctx, line, x0, y + 4, { font: sans(fonts, 15.5), color: INK, baseline: "top" });
-      y += 23.25;
+    for (const line of wrapLines(withFont(ctx, sans(fonts, 18)), para, inner)) {
+      text(ctx, line, x0, y + 4, { font: sans(fonts, 18), color: INK, baseline: "top" });
+      y += 26;
     }
   }
-  // GitHub card: half a year of contributions at a readable cell size, with
-  // month names above, the legend and the range printed beside the total.
-  if (card.id === "github" && github) {
-    const { offset, count } = rangeWeeks(github, range);
-    y += 14;
-    const gap = 2;
-    const cell = (inner - gap * (count - 1)) / count;
-    const step = cell + gap;
-    let lastLabelX = -Infinity;
-    for (const { week, label } of monthLabels(github, range)) {
-      const lx = x0 + week * step;
-      if (lx - lastLabelX < 34) continue;
-      text(ctx, label, lx, y, {
-        font: mono(fonts, 11),
-        color: LABEL,
-        baseline: "top",
-        spacing: 1,
-        upper: true,
-      });
-      lastLabelX = lx;
-    }
-    y += 16;
-    // Remember where the cells are (card UV space) so the live card can hit-test them.
-    calendarLayouts.set(`${card.id}:${range}`, {
-      x: x0 / DW,
-      y: y / DH,
-      cell: cell / DW,
-      cellY: cell / DH,
-      gap: gap / DW,
-      gapY: gap / DH,
-      cols: count,
-      rows: 7,
-    });
-    for (let cx = 0; cx < count; cx++) {
-      const week = github.weeks[offset + cx] ?? [];
-      week.forEach((level, ry) => {
-        ctx.fillStyle = CALENDAR_INK[Math.max(0, Math.min(4, level))];
-        ctx.beginPath();
-        ctx.roundRect(x0 + cx * step, y + ry * step, cell, cell, cell * 0.22);
-        ctx.fill();
-      });
-    }
-    y += 7 * step + 8;
-    text(ctx, `${github.total} contributions in the last year`, x0, y, {
-      font: mono(fonts, 11),
-      color: LABEL,
+  if (card.id === "github" && github) y = drawCalendar(ctx, fonts, card, github, range, x0, x1, y);
+  if (card.reverseRows) drawRows(ctx, fonts, card.id, card.reverseRows, x0, x1, y);
+  return c;
+}
+
+/** Sets the font for measuring, and hands the context on. */
+function withFont(ctx: CanvasRenderingContext2D, font: string): CanvasRenderingContext2D {
+  ctx.font = font;
+  return ctx;
+}
+
+/** Facts as rows: the name, its date or tag on the right, a line below. A link's name is underlined and arrowed. */
+function drawRows(
+  ctx: CanvasRenderingContext2D,
+  fonts: Fonts,
+  cardId: string,
+  rows: readonly ReverseRow[],
+  x0: number,
+  x1: number,
+  top: number,
+): void {
+  let y = top;
+  const links: RowLink[] = [];
+  for (const row of rows) {
+    const rowTop = y;
+    let w = text(ctx, row.title, x0, y + 2, {
+      font: sans(fonts, 18, 500),
+      color: INK,
       baseline: "top",
-      spacing: 1.2,
-      upper: true,
     });
-    // Legend, right-aligned: less ▢▢▢▢▢ more.
-    const sw = 9;
-    let lx = x1;
-    const moreW = text(ctx, "more", lx, y, {
-      font: mono(fonts, 11),
+    text(ctx, row.note, x1, y + 6, {
+      font: mono(fonts, 12),
       color: LABEL,
       align: "right",
       baseline: "top",
       spacing: 1,
       upper: true,
     });
-    lx -= moreW + 6;
-    for (let l = 4; l >= 0; l--) {
-      lx -= sw;
-      ctx.fillStyle = CALENDAR_INK[l];
+    if (row.href) {
+      ctx.fillStyle = "rgba(39,42,41,0.45)";
+      ctx.fillRect(x0, y + 23, w, 1);
+      w +=
+        5 +
+        text(ctx, "↗", x0 + w + 5, y + 4, {
+          font: sans(fonts, 14),
+          color: LABEL,
+          baseline: "top",
+        });
+      y += 2;
+    }
+    y += 25;
+    for (const line of row.text
+      ? wrapLines(withFont(ctx, sans(fonts, 16)), row.text, x1 - x0)
+      : []) {
+      w = Math.max(
+        w,
+        text(ctx, line, x0, y + 2, { font: sans(fonts, 16), color: LABEL, baseline: "top" }),
+      );
+      y += 22;
+    }
+    if (row.href)
+      links.push({ x: x0 / DW, y: rowTop / DH, w: w / DW, h: (y - rowTop) / DH, href: row.href });
+    y += row.text ? 15 : 8;
+  }
+  rowLinks.set(cardId, links);
+}
+
+/**
+ * Half a year of contributions at a readable cell size, with month names
+ * above, the total, the legend and the range below. Returns where the next
+ * line may start.
+ */
+function drawCalendar(
+  ctx: CanvasRenderingContext2D,
+  fonts: Fonts,
+  card: Card,
+  github: GithubSnapshot,
+  range: 0 | 1,
+  x0: number,
+  x1: number,
+  top: number,
+): number {
+  let y = top;
+  const inner = x1 - x0;
+  const { offset, count } = rangeWeeks(github, range);
+  const gap = 2;
+  const cell = (inner - gap * (count - 1)) / count;
+  const step = cell + gap;
+  let lastLabelX = -Infinity;
+  for (const { week, label } of monthLabels(github, range)) {
+    const lx = x0 + week * step;
+    if (lx - lastLabelX < 34) continue;
+    text(ctx, label, lx, y, {
+      font: mono(fonts, 11),
+      color: LABEL,
+      baseline: "top",
+      spacing: 1,
+      upper: true,
+    });
+    lastLabelX = lx;
+  }
+  y += 16;
+  // Remember where the cells are (card UV space) so the live card can hit-test them.
+  calendarLayouts.set(`${card.id}:${range}`, {
+    x: x0 / DW,
+    y: y / DH,
+    cell: cell / DW,
+    cellY: cell / DH,
+    gap: gap / DW,
+    gapY: gap / DH,
+    cols: count,
+    rows: 7,
+  });
+  for (let cx = 0; cx < count; cx++) {
+    const week = github.weeks[offset + cx] ?? [];
+    week.forEach((level, ry) => {
+      ctx.fillStyle = CALENDAR_INK[Math.max(0, Math.min(4, level))];
       ctx.beginPath();
-      ctx.roundRect(lx, y + 1, sw, sw, 2);
+      ctx.roundRect(x0 + cx * step, y + ry * step, cell, cell, cell * 0.22);
       ctx.fill();
-      lx -= 2;
+    });
+  }
+  y += 7 * step + 8;
+  text(ctx, `${github.total} contributions in the last year`, x0, y, {
+    font: mono(fonts, 11),
+    color: LABEL,
+    baseline: "top",
+    spacing: 1.2,
+    upper: true,
+  });
+  // Legend, right-aligned: less ▢▢▢▢▢ more.
+  const sw = 9;
+  let lx = x1;
+  const moreW = text(ctx, "more", lx, y, {
+    font: mono(fonts, 11),
+    color: LABEL,
+    align: "right",
+    baseline: "top",
+    spacing: 1,
+    upper: true,
+  });
+  lx -= moreW + 6;
+  for (let l = 4; l >= 0; l--) {
+    lx -= sw;
+    ctx.fillStyle = CALENDAR_INK[l];
+    ctx.beginPath();
+    ctx.roundRect(lx, y + 1, sw, sw, 2);
+    ctx.fill();
+    lx -= 2;
+  }
+  text(ctx, "less", lx - 4, y, {
+    font: mono(fonts, 11),
+    color: LABEL,
+    align: "right",
+    baseline: "top",
+    spacing: 1,
+    upper: true,
+  });
+  y += 15;
+  text(ctx, rangeLabel(github, range), x0, y, {
+    font: mono(fonts, 11),
+    color: INK,
+    baseline: "top",
+    spacing: 1.2,
+    upper: true,
+  });
+  return y + 30;
+}
+
+/* ------------------------------------------------------------- the pairs game */
+
+/** The tiles' satin grey (their backs are metal, see pair-tiles.tsx), and the mark pressed into it. */
+const TILE_METAL = "#c9cbce";
+const TILE_MARK = "#7d8187";
+const TILE_MARK_FILL = "#dcdee0";
+/** The edge of a pair that has been found. */
+const TILE_FOUND = "#b4b7bb";
+
+/** One cell of the tiles' atlas, in px: a card's proportions. */
+export const PAIR_CELL = { w: 252, h: 352, cols: 4, rows: 4 };
+/** The tiles' shared back is the atlas's last drawn cell; a found pair's pictures have their own. */
+export const PAIR_BACK = PAIR_KINDS * 2;
+/** Each picture's crop, as fractions of its source: the part that reads at 60 px. */
+const PAIR_CROPS = [
+  { x: 0.21, y: 0.25, w: 0.54 },
+  { x: 0.41, y: 0.12, w: 0.54 },
+  { x: 0.075, y: 0.3, w: 0.54 },
+  { x: 0.475, y: 0.18, w: 0.5 },
+  { x: 0.425, y: 0.18, w: 0.5 },
+  { x: 0.1, y: 0.15, w: 0.8 },
+];
+
+/**
+ * The tiles' pictures: the five cards' art and the pack's front, once on
+ * white stock, once on grey for a pair that has been found, and the shared
+ * back in satin grey with the mark pressed into it.
+ */
+export function drawPairsAtlas(
+  sources: readonly (HTMLImageElement | HTMLCanvasElement | null)[],
+  fonts: Fonts,
+): HTMLCanvasElement {
+  const { w, h, cols, rows } = PAIR_CELL;
+  const [c, ctx] = canvas(w * cols, h * rows);
+  const cell = (k: number, draw: () => void) => {
+    ctx.save();
+    ctx.translate((k % cols) * w, Math.floor(k / cols) * h);
+    ctx.beginPath();
+    ctx.rect(0, 0, w, h);
+    ctx.clip();
+    draw();
+    ctx.restore();
+  };
+  sources.forEach((img, kind) => {
+    for (const found of [false, true]) {
+      cell(kind + (found ? PAIR_KINDS : 0), () => {
+        ctx.fillStyle = found ? TILE_FOUND : "#ffffff";
+        ctx.fillRect(0, 0, w, h);
+        const pad = 11;
+        rrect(ctx, pad, pad, w - pad * 2, h - pad * 2, 12);
+        ctx.clip();
+        ctx.fillStyle = TILE_METAL;
+        ctx.fillRect(0, 0, w, h);
+        if (!img) return;
+        const crop = PAIR_CROPS[kind];
+        const iw = img instanceof HTMLImageElement ? img.naturalWidth : img.width;
+        const ih = img instanceof HTMLImageElement ? img.naturalHeight : img.height;
+        const sw = iw * crop.w;
+        const sh = (sw * (h - pad * 2)) / (w - pad * 2);
+        ctx.drawImage(
+          img,
+          iw * crop.x,
+          Math.min(ih * crop.y, ih - sh),
+          sw,
+          sh,
+          pad,
+          pad,
+          w - pad * 2,
+          h - pad * 2,
+        );
+      });
     }
-    text(ctx, "less", lx - 4, y, {
-      font: mono(fonts, 11),
-      color: LABEL,
-      align: "right",
-      baseline: "top",
-      spacing: 1,
-      upper: true,
-    });
-    y += 15;
-    text(ctx, rangeLabel(github, range), x0, y, {
-      font: mono(fonts, 11),
-      color: INK,
-      baseline: "top",
-      spacing: 1.2,
-      upper: true,
-    });
-    y += 14;
-  }
-  // Footer: the one action, when the card has one. Nothing else is printed
-  // under the text (Pedro, 2026-10-17: "remove noisy text ... keep only
-  // whats necessary"; the spec table, the domain and the edition line went).
-  const fy = DH - 14 - 20 - 22; // centre of the 44 px footer row
-  if (card.primaryAction) {
-    const aw = text(ctx, card.primaryAction.label, x0, fy, {
-      font: sans(fonts, 16, 500),
-      color: INK,
-      baseline: "middle",
-    });
-    ctx.fillStyle = INK;
-    ctx.fillRect(x0, fy + 10, aw, 1);
-  }
+  });
+  cell(PAIR_BACK, () => {
+    // Neutral silver with a lit edge and a shaded one: a plate, not a box.
+    ctx.fillStyle = diagonalGradient(ctx, 0, 0, w, h, [
+      [0, "#dfe0e2"],
+      [0.32, "#c9cbce"],
+      [0.5, "#e6e7e9"],
+      [0.72, "#c6c8cb"],
+      [1, "#d8dadc"],
+    ]);
+    ctx.fillRect(0, 0, w, h);
+    const bevel = ctx.createLinearGradient(0, 0, w, h);
+    bevel.addColorStop(0, "rgba(255,255,255,0.95)");
+    bevel.addColorStop(0.45, "rgba(255,255,255,0)");
+    bevel.addColorStop(0.55, "rgba(70,72,78,0)");
+    bevel.addColorStop(1, "rgba(70,72,78,0.4)");
+    ctx.strokeStyle = bevel;
+    ctx.lineWidth = 5;
+    rrect(ctx, 2.5, 2.5, w - 5, h - 5, 17);
+    ctx.stroke();
+    // The mark pressed in: a light edge below it, then the mark itself.
+    const x = w / 2 - 60;
+    drawMark(ctx, x, h / 2 - 50, 120, fonts.sans, "#f4f5f6", TILE_MARK_FILL);
+    drawMark(ctx, x, h / 2 - 52, 120, fonts.sans, TILE_MARK, TILE_MARK_FILL);
+  });
   return c;
 }
 
@@ -1195,7 +1412,7 @@ export function drawPouch(
     rect(HAIR, L, 662, R - L, 1);
     label("● ◆ ★ ✦ ❖", L, 692, TYPE, "left", 12);
     label("Five cards", L + 124, 692, MUTED);
-    label("João Pessoa, Brazil", R, 692, MUTED, "right", 12);
+    label("Brazil", R, 692, MUTED, "right", 12);
 
     // The holographic seal, stuck over a panel's corner.
     seal(pouchCover.seal.x, pouchCover.seal.y, 30);
@@ -1241,7 +1458,7 @@ export function drawPouch(
       words(TYPE, line, rx, CRIMP + 108 + i * 25, { font: sans(fonts, 17), baseline: "top" }),
     );
     label("pedroernesto.me", rx, PH - CRIMP - 70, TYPE, "left", 11.5);
-    label("Made in João Pessoa", rx, PH - CRIMP - 50, MUTED, "left", 11.5);
+    label("Made in Brazil", rx, PH - CRIMP - 50, MUTED, "left", 11.5);
   }
 
   /** Holographic seal with the mark; its film thickness rings outwards. */

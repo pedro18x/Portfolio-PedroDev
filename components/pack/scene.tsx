@@ -40,7 +40,14 @@ import { applyPose, tearY, type Rig, type Tilt, type Vec3 } from "@/lib/pack/rig
 import { ensureSpin, packFacing, spinBy } from "@/lib/pack/spin";
 import type { PackEvent, PackState } from "@/lib/pack/state";
 import type { GithubSnapshot } from "@/lib/pack/github-card";
-import { calendarCellAt, calendarCellCentre, calendarLayouts } from "@/lib/pack/textures";
+import { tileAt, type Pairs } from "@/lib/pack/pairs";
+import {
+  actionPlates,
+  calendarCellAt,
+  calendarCellCentre,
+  calendarLayouts,
+  rowLinkAt,
+} from "@/lib/pack/textures";
 import {
   CAMERA,
   CARD,
@@ -67,6 +74,15 @@ export interface CalendarCell {
   source: "pointer" | "keyboard";
 }
 
+/** The pairs game as the scene shows it. */
+export interface PairsGame {
+  pairs: Pairs;
+  /** The tile the keyboard is on; null under a pointer. */
+  focus: number | null;
+  /** A key made the last turn: it runs at the keys' pace. */
+  keyed: boolean;
+}
+
 export interface SceneProps {
   state: PackState;
   github: GithubSnapshot | null;
@@ -80,6 +96,10 @@ export interface SceneProps {
   /** Which half year the On GitHub reverse prints (owned by the HTML layer). */
   calendarRange: 0 | 1;
   onCalendar: (cell: CalendarCell | null, source: "pointer" | "keyboard") => void;
+  /** The Interests reverse's game (owned by the HTML layer); null until it is dealt. */
+  game: PairsGame | null;
+  /** A tap on one of the game's tiles. */
+  onTile: (tile: number) => void;
   /** The tooltip element the scene keeps anchored to the day's cell. */
   tooltipRef: RefObject<HTMLDivElement>;
   /** Which hand card owns hover right now (null when none), for the HTML layer and tests. */
@@ -168,6 +188,7 @@ function HandProxies({
 }
 
 const GITHUB_INDEX = cards.findIndex((c) => c.id === "github");
+const INTERESTS_INDEX = cards.findIndex((c) => c.id === "interests");
 const cellWorld = new THREE.Vector3();
 
 /**
@@ -645,6 +666,8 @@ function SceneContent({
   calendar,
   calendarRange,
   onCalendar,
+  game,
+  onTile,
   tooltipRef,
   onHover,
   willArrive,
@@ -655,6 +678,8 @@ function SceneContent({
 }: Omit<SceneProps, "onFailed"> & { generation: number }) {
   const calendarRangeRef = useRef(calendarRange);
   calendarRangeRef.current = calendarRange;
+  const gameRef = useRef(game);
+  gameRef.current = game;
   ensureSpin(rig);
   const size = useThree((s) => s.size);
   // The GPU budget follows the device, not the window's width (lowPowerDevice).
@@ -829,8 +854,8 @@ function SceneContent({
   };
 
   /* ---------- The printed action on the reverse is a real link ---------- */
-  // Footer row of the reverse in texture UV (see drawCardBack): a generous
-  // band across the action label, never the domain on the right.
+  // The action's paper plate in texture UV (see drawBackScene), with a little
+  // slack around it.
   const overReverseAction = (i: number, e: ThreeEvent<PointerEvent>): boolean => {
     const s = stateRef.current;
     if (s.phase !== "inspecting" || s.index !== i || s.side !== "back" || !e.uv) return false;
@@ -841,7 +866,15 @@ function SceneContent({
     // small phone, against 23 for the exact band): a near miss used to turn
     // the card over instead of opening its page.
     if (e.pointerType === "touch") return u > 0.02 && u < 0.7 && v > 0 && v < 0.2;
-    return u > 0.05 && u < 0.62 && v > 0.035 && v < 0.125;
+    const p = actionPlates.get(cards[i].id);
+    const slack = 0.015;
+    return (
+      !!p &&
+      u > p.x - slack &&
+      u < p.x + p.w + slack &&
+      1 - v > p.y - slack &&
+      1 - v < p.y + p.h + slack
+    );
   };
   const activateAction = useCallback(
     (i: number) => {
@@ -852,6 +885,13 @@ function SceneContent({
     },
     [dispatch],
   );
+  /** Where a row of the reverse leads, under the pointer; a finger gets more slack. */
+  const rowHref = (i: number, e: ThreeEvent<PointerEvent>): string | null => {
+    const s = stateRef.current;
+    if (s.phase !== "inspecting" || s.index !== i || s.side !== "back" || !e.uv) return null;
+    const slack = e.pointerType === "touch" ? 0.02 : 0.012;
+    return rowLinkAt(cards[i].id, e.uv.x, e.uv.y, slack)?.href ?? null;
+  };
   const setCursor = useCallback(
     (c: string) => {
       if (gl.domElement.style.cursor !== c) gl.domElement.style.cursor = c;
@@ -866,6 +906,13 @@ function SceneContent({
     if (s.phase !== "inspecting" || s.index !== i || s.side !== "back") return null;
     const layout = calendarLayouts.get(`github:${calendarRangeRef.current}`);
     return layout ? calendarCellAt(layout, e.uv.x, e.uv.y) : null;
+  };
+  /** The game's tile under a point of the Interests reverse: -1 in a gap, null off the grid. */
+  const tileUnder = (i: number, e: ThreeEvent<PointerEvent>): number | null => {
+    const s = stateRef.current;
+    if (i !== INTERESTS_INDEX || !gameRef.current || !e.uv) return null;
+    if (s.phase !== "inspecting" || s.index !== i || s.side !== "back") return null;
+    return tileAt(e.uv.x, e.uv.y);
   };
   const lastPointerCell = useRef<string | null>(null);
   const pointCalendar = useCallback(
@@ -1616,12 +1663,15 @@ function SceneContent({
       // Over the calendar the card holds still so the day under the pointer
       // cannot drift; elsewhere it tilts toward the pointer.
       const day = calendarAt(i, e);
-      if (day) {
+      const tile = tileUnder(i, e);
+      if (day || tile !== null) {
         rig.cardTilt[i].tx = 0;
         rig.cardTilt[i].ty = 0;
       } else setTiltFromUv(i, e);
       pointCalendar(day);
-      setCursor(day || overReverseAction(i, e) ? "pointer" : "grab");
+      const press =
+        day || (tile !== null && tile >= 0) || overReverseAction(i, e) || rowHref(i, e) !== null;
+      setCursor(press ? "pointer" : "grab");
       invalidate();
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1662,14 +1712,23 @@ function SceneContent({
         // day is shown only dismisses it; the printed action follows its link;
         // anywhere else turns the card.
         const day = calendarAt(i, e);
+        const tile = tileUnder(i, e);
         if (day) pointCalendar(day);
-        else if (e.pointerType === "touch" && lastPointerCell.current) pointCalendar(null);
+        // A tap on the game is the game's, its gaps too; a drag from it still
+        // turns the card.
+        else if (tile !== null) {
+          if (tile >= 0) onTile(tile);
+        } else if (e.pointerType === "touch" && lastPointerCell.current) pointCalendar(null);
         else if (overReverseAction(i, e)) activateAction(i);
-        else dispatch({ type: "FLIP" });
+        else {
+          const href = rowHref(i, e);
+          if (href) window.open(href, "_blank", "noopener,noreferrer");
+          else dispatch({ type: "FLIP" });
+        }
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [dispatch, rig, suppressor, settleCard, activateAction, setCursor, pointCalendar],
+    [dispatch, rig, suppressor, settleCard, activateAction, setCursor, pointCalendar, onTile],
   );
 
   const onCardCancel = useCallback(
@@ -1766,6 +1825,7 @@ function SceneContent({
             onPointerUp={onCardUp}
             onPointerCancel={onCardCancel}
             onPointerLeave={onCardLeave}
+            game={i === INTERESTS_INDEX ? game : null}
             onTop={
               (state.phase === "inspecting" || state.phase === "unfolded") && state.index === i
             }

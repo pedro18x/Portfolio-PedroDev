@@ -13,15 +13,7 @@ export const site = {
   githubUser: "pedro18x",
   linkedin: "https://linkedin.com/in/pedroernestovogado",
   description:
-    "Full stack software engineer from João Pessoa, Brazil. I like figuring out why complex systems break, and building them so they don't.",
-};
-
-export const bio = {
-  /** Frase curta que ancora o rail, sob o nome */
-  thesis: "I like figuring out why complex systems break, and building them so they don't.",
-  prefix: "I'm from João Pessoa, Brazil, finishing my CS degree at UNIPÊ and working at ",
-  linkText: "Maestro",
-  suffix: ".",
+    "I'm Pedro, a software engineer from Brazil. My work, my GitHub, and how to write to me.",
 };
 
 export interface TimelineEntry {
@@ -33,8 +25,6 @@ export interface TimelineEntry {
   /** Linha visível com a entrada recolhida (entradas expansíveis) */
   summary?: string;
   bullets?: string[];
-  /** Products worked on in this role, linked under the entry. */
-  links?: { label: string; url: string }[];
 }
 
 export const workEntries: TimelineEntry[] = [
@@ -43,34 +33,17 @@ export const workEntries: TimelineEntry[] = [
     title: "Software Engineer",
     org: "Maestro (mobile.dev)",
     orgUrl: "https://maestro.dev",
-    summary: "Full stack work on UI testing tools.",
-    bullets: [
-      "Rebuilt the Maestro MCP server, the piece that lets AI agents write, run, and debug UI tests.",
-      "Building tooling that evaluates how coding agents like Claude Code and Codex hold up against the live platform.",
-      "The rest is everyday product work: Maestro Studio, the open-source CLI, Playwright test flows, Android and iOS device automation.",
-    ],
-    links: [
-      { label: "Maestro CLI", url: "https://github.com/mobile-dev-inc/maestro" },
-      { label: "Maestro MCP Server", url: "https://docs.maestro.dev/getting-started/maestro-mcp" },
-      { label: "Maestro Studio", url: "https://github.com/mobile-dev-inc/maestro-studio" },
-    ],
+    summary: "Building Maestro :) End-to-end UI testing for mobile and web.",
   },
   {
     period: "Aug 2025 – Mar 2026",
     title: "Software Engineer (Internship)",
     org: "ServiceNet Tecnologia",
-    summary: "Full stack work on two data-heavy platforms.",
+    summary: "Full stack, on an ERP and an affiliate platform.",
     bullets: [
-      "Split my time between an ERP system and an affiliate transaction platform.",
-      "Worked on the Vue.js frontends and built the TypeScript and Node.js modules for transaction and commission processing.",
-      "Spent a lot of that time on PostgreSQL performance and keeping data intact, with S3 for storage and everything running in Docker.",
+      "Vue.js on the front, TypeScript and Node.js behind it. My modules handled transactions and commissions.",
+      "A lot of PostgreSQL: making queries faster and keeping the data right.",
     ],
-  },
-  {
-    period: "Feb – Jun 2023",
-    title: "Software Engineer",
-    org: "Software Factory (UBTech Office, UNIPÊ)",
-    description: "First team experience: building apps and REST APIs with Django REST Framework.",
   },
 ];
 
@@ -79,17 +52,23 @@ export const educationEntries: TimelineEntry[] = [
     period: "2023 – 2026",
     title: "B.S. Computer Science",
     org: "UNIPÊ",
-    description: "Final year; I graduate in December 2026.",
+    description:
+      "My thesis finds contradictions inside court rulings. It was approved with highest honors.",
   },
 ];
 
-export const volunteerEntries: TimelineEntry[] = [
+export const collegeEntries: TimelineEntry[] = [
   {
     period: "Aug – Dec 2023",
     title: "Computing Tutor",
     org: "Solidarity Computing School",
-    description:
-      "Taught intro computing to kids: lesson plans, hands-on activities, and keeping track of how everyone was doing.",
+    description: "I taught kids their first computing classes.",
+  },
+  {
+    period: "Feb – Jun 2023",
+    title: "Software Engineer",
+    org: "Software Factory (UBTech Office, UNIPÊ)",
+    description: "REST APIs in Django, on my first team.",
   },
 ];
 
@@ -105,14 +84,13 @@ export const projects: ProjectItem[] = [
     name: "earthToPixels",
     url: "https://earthtopixels.com",
     description:
-      "Aerial map tiles turned into isometric, SimCity-style pixel art, one city at a time. A side project with friends; João Pessoa is the first city.",
+      "Aerial maps turned into SimCity-style pixel art, with friends. João Pessoa is the first city.",
     tags: ["Side project", "Pixel art"],
   },
   {
     name: "pedroernesto.me",
     url: "https://github.com/pedro18x/Portfolio-PedroDev",
-    description:
-      "This site: a pack of five cards in a 3D scene, built with Next.js, React Three Fiber, and GSAP. The source is on GitHub.",
+    description: "This site.",
     tags: ["Next.js", "Three.js", "GSAP"],
   },
 ];

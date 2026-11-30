@@ -88,7 +88,7 @@ test.describe("cards", () => {
     await page.getByRole("button", { name: /Full work history/ }).focus();
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(/\/work$/);
-    await expect(page.getByRole("heading", { name: "My career so far." })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Work.", exact: true })).toBeVisible();
     await page.goBack();
     await expect(page).toHaveURL(/\/\?card=work$/);
     await expect(page.locator('main[data-phase="inspecting"]')).toBeVisible();
@@ -104,7 +104,7 @@ test.describe("cards", () => {
     await expect(page.getByRole("heading", { name: "Write to me." })).toBeVisible();
     await expect(page.getByLabel(/name/i)).toBeVisible();
     await page.goto("/work");
-    await expect(page.getByRole("heading", { name: "My career so far." })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Work.", exact: true })).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(page).toHaveURL(/\/$|\/\?card=work$/);
   });
@@ -150,7 +150,7 @@ test.describe("cards", () => {
     await expect(page.getByRole("button", { name: "Turn back" })).toBeVisible();
     await page.getByRole("button", { name: /Full work history/ }).focus();
     await page.keyboard.press("Enter");
-    await expect(page.getByRole("heading", { name: "My career so far." })).toBeFocused();
+    await expect(page.getByRole("heading", { name: "Work.", exact: true })).toBeFocused();
     // Past the guard that ignores a double click's second press as the page comes in.
     await page.waitForTimeout(500);
     await page.getByRole("link", { name: /Write to me/ }).click();
@@ -161,5 +161,38 @@ test.describe("cards", () => {
     await page.goBack();
     await expect(page).toHaveURL(/\/\?card=pedro$/);
     await expect(page.locator('main[data-phase="inspecting"]')).toBeVisible();
+  });
+
+  test("a row that is a link opens its page and leaves the card as it was", async ({ page }) => {
+    // Nothing outside the site is loaded: only where the new tab points matters.
+    await page.context().route(/maestro\.dev|github\.com/, (route) => route.abort());
+    for (const [card, name, host] of [
+      ["work", "Maestro", "maestro.dev"],
+      ["github", "mobile-dev-inc/Maestro", "github.com/mobile-dev-inc/Maestro"],
+    ]) {
+      await page.goto(`/?card=${card}`);
+      await expect(page.getByRole("button", { name: "Turn back" })).toBeVisible();
+      await page.waitForTimeout(800);
+      // The keyboard's copy of the row.
+      const copy = page.locator("a.pack-inspect-action", { hasText: name }).last();
+      await expect(copy).toHaveAttribute("href", new RegExp(`^https://${host}`));
+      // The printed one: the only row on the reverse's left that points.
+      const x = page.viewportSize()!.width / 2 - 150;
+      const pointsAt: number[] = [];
+      for (let y = 180; y < 560; y += 6) {
+        await page.mouse.move(x, y);
+        await page.waitForTimeout(12);
+        const cursor = await page.locator("canvas").evaluate((c) => c.style.cursor);
+        if (cursor === "pointer") pointsAt.push(y);
+      }
+      // On the GitHub card the calendar above points too: take the last run.
+      const y = pointsAt[pointsAt.length - 3];
+      const [tab] = await Promise.all([
+        page.context().waitForEvent("page"),
+        page.mouse.click(x, y),
+      ]);
+      await tab.close();
+      await expect(page.getByRole("button", { name: "Turn back" })).toBeVisible();
+    }
   });
 });

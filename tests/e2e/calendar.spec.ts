@@ -10,8 +10,9 @@ test.describe("contribution calendar", () => {
     const grid = page.getByRole("grid", { name: /contribution calendar/i });
     test.skip((await grid.count()) === 0, "no GitHub snapshot in this build");
     await page.getByRole("button", { name: "Turn back" }).focus();
-    // Tab order: Turn back → Open GitHub → Put back → Next card → the grid's active day
-    for (let i = 0; i < 6; i++) {
+    // Tab order: Turn back → Open GitHub → Maestro's repository → Earlier →
+    // Put back → Next card → the grid's active day
+    for (let i = 0; i < 7; i++) {
       await page.keyboard.press("Tab");
       const role = await page.evaluate(() => document.activeElement?.getAttribute("role"));
       if (role === "gridcell") break;

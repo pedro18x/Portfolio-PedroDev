@@ -6,7 +6,7 @@ import {
   educationEntries,
   projects,
   site,
-  volunteerEntries,
+  collegeEntries,
   workEntries,
   type TimelineEntry,
 } from "@/lib/content";
@@ -108,19 +108,6 @@ function Entry({ entry }: { entry: TimelineEntry }) {
               <li key={b}>{b}</li>
             ))}
           </ul>
-        )}
-        {entry.links && (
-          <p className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-[15px] leading-[1.55]">
-            {entry.links.map((link) => (
-              <a key={link.url} href={link.url} target="_blank" rel="noopener noreferrer">
-                {link.label}
-                <span aria-hidden="true" className="ml-1 text-[0.85em] text-[#6a6e69]">
-                  ↗
-                </span>
-                <span className="sr-only"> (opens in a new tab)</span>
-              </a>
-            ))}
-          </p>
         )}
       </div>
     </article>
@@ -293,7 +280,7 @@ export function UnfoldedPage({
                 ))}
               </Section>
               <Section label="Education">
-                {[...educationEntries, ...volunteerEntries].map((e) => (
+                {[...educationEntries, ...collegeEntries].map((e) => (
                   <Entry key={`${e.org}-${e.period}`} entry={e} />
                 ))}
               </Section>

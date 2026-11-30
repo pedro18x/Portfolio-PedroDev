@@ -1,11 +1,11 @@
 /**
  * The five cards. Single source of truth for everything printed on a card
  * (canvas textures) and everything read on a card (the HTML reading surface).
- * Copy rules: the words are the live site's (lib/content.ts, pedroernesto.me),
- * plain and factual: no taglines, no invented hobbies, no metrics, no em
- * dashes. Rarity is a finish, never a measure of importance.
+ * Copy rules: plain and factual, the way he writes (his LinkedIn, his GitHub
+ * README): short sentences, no lists of three, no taglines, no invented
+ * hobbies, no metrics, no em dashes; his employer gets a line. Rarity is a finish, never a measure of importance.
  */
-import { bio, site } from "./content";
+import { site } from "./content";
 
 export type Rarity = "common" | "uncommon" | "rare" | "ultra" | "special";
 
@@ -15,6 +15,14 @@ export type CardId = "pedro" | "learning" | "interests" | "github" | "work";
 export type PrimaryAction =
   | { kind: "unfold"; label: string; route: "/work" | "/contact" }
   | { kind: "external"; label: string; href: string };
+
+export interface ReverseRow {
+  title: string;
+  note: string;
+  text?: string;
+  /** Opens in a new tab when the row is pressed. */
+  href?: string;
+}
 
 export interface Card {
   id: CardId;
@@ -28,8 +36,10 @@ export interface Card {
   /** One or two short lines on the front. Line breaks are literal. */
   frontSummary: string;
   reverseHeading: string;
-  /** Up to about eleven printed lines in total, one paragraph per entry. */
+  /** The reverse's paragraphs, few and short: its scene takes the card's lower half. */
   reverseBody: string[];
+  /** Facts printed as rows under the paragraphs: a name, a date or tag beside it, a line below. */
+  reverseRows?: ReverseRow[];
   /** What the unfolded page says under its heading; the reverse body when absent. */
   pageIntro?: string[];
   primaryAction?: PrimaryAction;
@@ -91,9 +101,11 @@ export const cards: Card[] = [
     subject: "About me",
     rarity: "common",
     collectorNumber: 1,
-    frontSummary: "Software engineer.\nJoão Pessoa, Brazil.",
-    reverseHeading: "Software engineer.",
-    reverseBody: [bio.thesis, `${bio.prefix}${bio.linkText}${bio.suffix}`],
+    frontSummary: "Software engineer\nfrom Brazil.",
+    reverseHeading: "Hi, I'm Pedro.",
+    reverseBody: [
+      "I'm a software engineer from Brazil, working at Maestro. I\u00A0have a bachelor's in Computer Science from UNIPÊ.",
+    ],
     primaryAction: { kind: "unfold", label: "Write to me", route: "/contact" },
     artAsset: "desk",
     finishMask: "none",
@@ -105,12 +117,25 @@ export const cards: Card[] = [
     subject: "B.S. Computer Science",
     rarity: "uncommon",
     collectorNumber: 2,
-    frontSummary: "Final year at UNIPÊ.\nClass of 2026.",
-    reverseHeading: "Computer Science at UNIPÊ.",
-    reverseBody: [
-      "I started in 2023 and graduate in December 2026.",
-      "Feb to Jun 2023: Software Factory (UBTech Office, UNIPÊ), my first team experience.",
-      "Aug to Dec 2023: computing tutor at the Solidarity Computing School. Taught intro computing to kids: lesson plans, hands-on activities, and keeping track of how everyone was doing.",
+    frontSummary: "Graduated from UNIPÊ.\nClass of 2026.",
+    reverseHeading: "Education.",
+    reverseBody: [],
+    reverseRows: [
+      {
+        title: "Computer Science",
+        note: "2023 to 2026",
+        text: "Bachelor's at UNIPÊ. Thesis with highest honors.",
+      },
+      {
+        title: "Computing tutor",
+        note: "Aug to Dec 2023",
+        text: "First computing classes for kids.",
+      },
+      {
+        title: "Software Factory, UNIPÊ",
+        note: "Feb to Jun 2023",
+        text: "REST APIs, on my first team.",
+      },
     ],
     artAsset: "lecture",
     finishMask: "border",
@@ -123,10 +148,7 @@ export const cards: Card[] = [
     collectorNumber: 3,
     frontSummary: "Hiking, the beach,\ngames, trading cards.",
     reverseHeading: "Outside work.",
-    reverseBody: [
-      "I like hiking, a day at the beach, games, and trading cards.",
-      "The trading cards are where this pack's format comes from.",
-    ],
+    reverseBody: ["Hiking, the beach, games, trading cards."],
     artAsset: "trail",
     finishMask: "art-window",
   },
@@ -137,11 +159,15 @@ export const cards: Card[] = [
     rarity: "ultra",
     collectorNumber: 4,
     frontSummary: "Contribution activity,\nlast 26 weeks.",
-    reverseHeading: "Activity, week by week.",
-    // No-break spaces keep "This site's source" on one line, so the second
-    // sentence never splits the possessive from its noun.
-    reverseBody: [
-      "My GitHub contributions, half a year at a time. This\u00A0site's\u00A0source is there too.",
+    reverseHeading: "On GitHub.",
+    reverseBody: [],
+    reverseRows: [
+      {
+        title: "mobile-dev-inc/Maestro",
+        note: "open source",
+        text: "Painless E2E automation for mobile and web.",
+        href: "https://github.com/mobile-dev-inc/Maestro",
+      },
     ],
     primaryAction: { kind: "external", label: "Open GitHub", href: site.github },
     artAsset: "greenhouse",
@@ -154,21 +180,38 @@ export const cards: Card[] = [
     rarity: "special",
     collectorNumber: 5,
     frontSummary: "Full stack engineering.\nWeb apps and developer tools.",
-    reverseHeading: "My career so far.",
-    reverseBody: [
-      "I started at UNIPÊ's Software Factory in 2023, building apps and REST APIs with Django REST Framework.",
-      "At ServiceNet, I worked on an ERP and an affiliate transaction platform.",
-      "At Maestro, I rebuilt the MCP server that lets AI agents write, run, and debug UI tests. I'm building tooling to evaluate coding agents like Claude Code and Codex against the live platform, alongside work on Studio and the open-source CLI.",
+    reverseHeading: "Work.",
+    reverseBody: [],
+    reverseRows: [
+      {
+        title: "Maestro",
+        note: "Mar 2026 to now",
+        text: "Software engineer. Building Maestro :)",
+        href: "https://maestro.dev",
+      },
+      {
+        title: "ServiceNet",
+        note: "Aug 2025 to Mar 2026",
+        text: "Full stack intern, on an ERP and an affiliate platform.",
+      },
     ],
-    pageIntro: [
-      "I started at UNIPÊ's Software Factory, interned at ServiceNet, and now work at Maestro. On the side, I build earthToPixels with friends: pixel-art maps of real cities.",
-    ],
+    pageIntro: ["Where I've worked and what I studied, newest first."],
     primaryAction: { kind: "unfold", label: "Full work history", route: "/work" },
     artAsset: "stack",
     finishMask: "full-art",
     detailRoute: "/work",
   },
 ];
+
+/** The reverse as plain sentences, for the list and for screen readers. */
+export const reverseText = (card: Card): string[] => [
+  ...card.reverseBody,
+  ...(card.reverseRows ?? []).map((r) => `${r.title}, ${r.note}.${r.text ? ` ${r.text}` : ""}`),
+];
+
+/** The one-ink scene printed on a card's lower reverse; Interests has its game there. */
+export const reverseScene = (card: Card): string | null =>
+  card.id === "interests" ? null : `/backs/${card.id}`;
 
 /** "01 / 05" */
 export const collectorString = (card: Card): string =>

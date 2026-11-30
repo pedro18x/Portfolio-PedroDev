@@ -8,7 +8,7 @@ test("long pages keep the stage viewport-sized and return to the same card", asy
   // The keyboard's copy of the action printed on the reverse (shown when focused).
   await page.getByRole("button", { name: /Full work history/ }).focus();
   await page.keyboard.press("Enter");
-  const heading = page.getByRole("heading", { name: "My career so far." });
+  const heading = page.getByRole("heading", { name: "Work.", exact: true });
   await expect(heading).toBeFocused();
   await expect.poll(async () => (await canvas.boundingBox())?.height).toBe(before!.height);
   await page.getByRole("link", { name: "Projects", exact: true }).click();

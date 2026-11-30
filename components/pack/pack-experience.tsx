@@ -12,7 +12,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { artSrc, cards, pack, rarityLabel } from "@/lib/cards";
+import { artSrc, cards, pack, rarityLabel, reverseText } from "@/lib/cards";
 import {
   countLabel,
   dayOf,
@@ -22,6 +22,17 @@ import {
   type GithubSnapshot,
 } from "@/lib/pack/github-card";
 import type { CalendarCell } from "./scene";
+import {
+  closeAll,
+  closeTiles,
+  dealPairs,
+  faceUp,
+  PAIR_COLS,
+  pairsDone,
+  pairsLine,
+  turnTile,
+  type Pairs,
+} from "@/lib/pack/pairs";
 import { createRig } from "@/lib/pack/rig";
 import { HOME_ROUTE, isDetailRoute, pageTitle, type DetailRoute } from "@/lib/pack/routes";
 import {
@@ -64,6 +75,12 @@ import { SceneBoundary } from "./scene-boundary";
  * browser; everything a search engine or a no-WebGL visitor needs is real
  * HTML here.
  */
+/** The pairs' pictures by name, in the deck's order (lib/pack/pairs.ts). */
+const PAIR_NAMES = ["About", "Education", "Interests", "On GitHub", "Work", "the pack"];
+/** How long two tiles that differ stay up, and how long every tile takes to close before a new deal. */
+const PAIR_LOOK_MS = 900;
+const PAIR_CLOSE_MS = 340;
+
 type SceneComponent = typeof import("./scene").Scene;
 let sceneModule: Promise<SceneComponent> | null = null;
 /**
@@ -345,6 +362,61 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
     setCalendar(null);
     setCalendarRange(range);
   };
+  /** Find the pairs, on the Interests reverse; dealt on the client, kept while the visit lasts. */
+  const [pairs, setPairs] = useState<Pairs | null>(null);
+  const pairsNow = useRef<Pairs | null>(null);
+  const [tileFocus, setTileFocus] = useState<number | null>(null);
+  const [tileKeyed, setTileKeyed] = useState(false);
+  const pairsTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const shuffling = useRef(false);
+  const showPairs = useCallback((next: Pairs) => {
+    pairsNow.current = next;
+    setPairs(next);
+  }, []);
+  useEffect(() => {
+    showPairs(dealPairs());
+    return () => clearTimeout(pairsTimer.current);
+  }, [showPairs]);
+  /** A tile turns with the cards' own cue; a pair that matches lands on the hand's. */
+  const pressTile = useCallback(
+    (tile: number, keyed: boolean) => {
+      const was = pairsNow.current;
+      if (!was || shuffling.current) return;
+      const next = turnTile(was, tile);
+      if (next === was) return;
+      clearTimeout(pairsTimer.current);
+      setTileKeyed(keyed);
+      showPairs(next);
+      const matched = next.won.some((w, i) => w && !was.won[i]);
+      playSound(matched ? "select" : "swipe", { volume: SOUND.quiet });
+      // Two that differ are left up long enough to be looked at.
+      if (next.open.length === 2)
+        pairsTimer.current = setTimeout(() => {
+          if (pairsNow.current) showPairs(closeTiles(pairsNow.current));
+        }, PAIR_LOOK_MS);
+    },
+    [showPairs],
+  );
+  const onTile = useCallback((tile: number) => pressTile(tile, false), [pressTile]);
+  /** Every tile goes face down, then the new deal lies where the old one did. */
+  const shufflePairs = () => {
+    if (!pairsNow.current || shuffling.current) return;
+    clearTimeout(pairsTimer.current);
+    shuffling.current = true;
+    showPairs(closeAll(pairsNow.current));
+    playSound("swipe", { volume: SOUND.quiet });
+    pairsTimer.current = setTimeout(
+      () => {
+        shuffling.current = false;
+        showPairs(dealPairs());
+      },
+      reducedMotion ? 0 : PAIR_CLOSE_MS,
+    );
+  };
+  const game = useMemo(
+    () => (pairs ? { pairs, focus: tileFocus, keyed: tileKeyed } : null),
+    [pairs, tileFocus, tileKeyed],
+  );
   const onCalendar = useCallback((cell: CalendarCell | null, source: "pointer" | "keyboard") => {
     setCalendar((cur) => {
       // A pointer leaving never dismisses a day chosen from the keyboard.
@@ -1107,6 +1179,29 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
     state.side === "back" &&
     cards[state.index].id === "github" &&
     !!github;
+  const gameShown =
+    state.phase === "inspecting" &&
+    state.side === "back" &&
+    cards[state.index].id === "interests" &&
+    !!pairs;
+  const tileGrid = useRef<HTMLDivElement>(null);
+  const onTileKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.ctrlKey || e.altKey || e.metaKey || tileFocus === null) return;
+    const col = tileFocus % PAIR_COLS;
+    const step: Record<string, number> = {
+      ArrowRight: col < PAIR_COLS - 1 ? 1 : 0,
+      ArrowLeft: col > 0 ? -1 : 0,
+      ArrowDown: PAIR_COLS,
+      ArrowUp: -PAIR_COLS,
+    };
+    if (!(e.key in step)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const next = tileFocus + step[e.key];
+    tileGrid.current
+      ?.querySelector<HTMLButtonElement>(`[data-tile="${next}"]`)
+      ?.focus({ preventScroll: true });
+  };
   const span = github ? rangeWeeks(github, calendarRange) : { offset: 0, count: 0 };
   const cols = span.count;
   // The grid's day names (7 × 26) change only with the snapshot and the half
@@ -1176,6 +1271,10 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
     state.phase === "inspecting" || state.phase === "unfolded" ? cards[state.index] : null;
   const action =
     state.phase === "inspecting" && state.side === "back" ? current?.primaryAction : null;
+  const rowActions =
+    state.phase === "inspecting" && state.side === "back"
+      ? (current?.reverseRows?.filter((row) => row.href) ?? [])
+      : [];
   // The invitation: functional, quiet, once the composition is ready.
   const invitedNow =
     state.phase === "sealed" ||
@@ -1655,6 +1754,8 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
                 calendar={calendar}
                 calendarRange={calendarRange}
                 onCalendar={onCalendar}
+                game={game}
+                onTile={onTile}
                 tooltipRef={tooltip}
                 onHover={onHover}
                 willArrive={arrivePlan}
@@ -1919,6 +2020,20 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
                   <span className="sr-only"> (opens in a new tab)</span>
                 </a>
               )}
+              {/* The rows that are links, for keyboards and screen readers. */}
+              {rowActions.map((row) => (
+                <a
+                  key={row.href}
+                  className="pack-inspect-action pack-pill plain sr-only focus-visible:not-sr-only"
+                  href={row.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {row.title}
+                  <span aria-hidden="true">{"\u00a0↗"}</span>
+                  <span className="sr-only"> (opens in a new tab)</span>
+                </a>
+              ))}
               {/* The calendar's range: half a year at a time; the dates are
                   printed on the card. One pill pages to the other half and
                   changes its label in place, as Turn card does. */}
@@ -1944,6 +2059,19 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
                   </button>
                 </div>
               )}
+              {gameShown && pairs && (
+                <div
+                  data-row="range"
+                  className="pack-calendar-range pack-fade-in-place pointer-events-auto flex items-center gap-3 text-[13px] text-[#6a6e69]"
+                >
+                  <span role="status" className="[font-variant-numeric:tabular-nums]">
+                    {pairsLine(pairs)}
+                  </span>
+                  <button type="button" className="pack-pill" onClick={shufflePairs}>
+                    {pairsDone(pairs) ? "Play again" : "Shuffle"}
+                  </button>
+                </div>
+              )}
             </div>
             <button type="button" className="pack-pill pack-fade-in-place" onClick={putBack}>
               Put back
@@ -1961,6 +2089,33 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
             >
               →
             </button>
+          </div>
+        )}
+
+        {/* The pairs game for keyboards and screen readers: one tab stop, arrows
+            move, Enter turns the tile, which is marked on the card. */}
+        {gameShown && pairs && (
+          <div
+            ref={tileGrid}
+            role="group"
+            aria-label="Find the pairs. Twelve cards, face down. Arrow keys move, Enter turns one over."
+            className="sr-only pointer-events-auto"
+            onKeyDown={onTileKey}
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget)) setTileFocus(null);
+            }}
+          >
+            {pairs.deck.map((kind, i) => (
+              <button
+                type="button"
+                key={i}
+                data-tile={i}
+                tabIndex={(tileFocus ?? 0) === i ? 0 : -1}
+                aria-label={`Card ${i + 1}, ${faceUp(pairs, i) ? PAIR_NAMES[kind] : "face down"}${pairs.won[i] ? ", found" : ""}`}
+                onFocus={() => setTileFocus(i)}
+                onClick={() => pressTile(i, true)}
+              />
+            ))}
           </div>
         )}
 
@@ -2054,7 +2209,7 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
         {state.phase === "hand" && "Five cards ready. Pick a card up, turn it over, read it."}
         {state.phase === "inspecting" &&
           current &&
-          `${current.title}, ${rarityLabel[current.rarity]}. ${state.side === "front" ? `${current.frontSummary.replace(/\n/g, " ")} Turn it over to read the rest.` : `${current.reverseHeading} ${current.reverseBody.join(" ")}`}`}
+          `${current.title}, ${rarityLabel[current.rarity]}. ${state.side === "front" ? `${current.frontSummary.replace(/\n/g, " ")} Turn it over to read the rest.` : `${current.reverseHeading} ${reverseText(current).join(" ")}`}`}
         {state.phase === "opening" && "Pack opened."}
         {state.phase === "sealed" && resealed && "Pack sealed."}
         {state.phase === "unfolded" &&
@@ -2134,10 +2289,12 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
                 >
                   {card.title}
                 </h2>
-                {/* The reverse's own heading, which its paragraphs follow on. */}
-                <p className="mt-1 text-[17px] font-medium leading-[1.4] tracking-[-0.01em]">
-                  {card.reverseHeading}
-                </p>
+                {/* The reverse's own heading, unless it only says the title again. */}
+                {card.reverseHeading !== `${card.title}.` && (
+                  <p className="mt-1 text-[17px] font-medium leading-[1.4] tracking-[-0.01em]">
+                    {card.reverseHeading}
+                  </p>
+                )}
                 {/* The card's own paragraphs, beside a small print of its art on wide screens. */}
                 <div className="mt-4 flex flex-col gap-4 sm:flex-row sm:items-start sm:gap-6">
                   {listDrawn && (
@@ -2157,6 +2314,24 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
                   <div className="flex min-w-0 flex-col gap-3 text-[16px] leading-[1.6]">
                     {card.reverseBody.map((paragraph) => (
                       <p key={paragraph}>{paragraph}</p>
+                    ))}
+                    {card.reverseRows?.map((row) => (
+                      <p key={row.title}>
+                        {row.href ? (
+                          <a
+                            href={row.href}
+                            tabIndex={listShown || webgl === "unknown" ? undefined : -1}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            {row.title}
+                            <span className="sr-only"> (opens in a new tab)</span>
+                          </a>
+                        ) : (
+                          row.title
+                        )}
+                        , {row.note}.{row.text && ` ${row.text}`}
+                      </p>
                     ))}
                   </div>
                 </div>

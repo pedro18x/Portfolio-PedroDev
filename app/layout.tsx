@@ -40,7 +40,7 @@ const person = {
   jobTitle: site.role,
   url: site.url,
   sameAs: [site.github, site.linkedin],
-  address: { "@type": "PostalAddress", addressLocality: "João Pessoa", addressCountry: "BR" },
+  address: { "@type": "PostalAddress", addressCountry: "BR" },
 };
 
 /**
