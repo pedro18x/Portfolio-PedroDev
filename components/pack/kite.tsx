@@ -38,15 +38,19 @@ interface Ribbon {
   position: THREE.BufferAttribute;
 }
 
-/** A strip with two vertices to each node, rewritten every frame. */
+/** Points drawn between two of the flight's nodes, so a bend is a curve. */
+const FINE = 4;
+
+/** A strip with two vertices to each point, rewritten every frame. */
 function ribbon(nodes: number): Ribbon {
+  const points = (nodes - 1) * FINE + 1;
   const geometry = new THREE.BufferGeometry();
-  const position = new THREE.BufferAttribute(new Float32Array(nodes * 6), 3);
+  const position = new THREE.BufferAttribute(new Float32Array(points * 6), 3);
   position.setUsage(THREE.DynamicDrawUsage);
-  const normal = new Float32Array(nodes * 6);
+  const normal = new Float32Array(points * 6);
   for (let i = 2; i < normal.length; i += 3) normal[i] = 1;
   const index: number[] = [];
-  for (let i = 0; i < nodes - 1; i++) {
+  for (let i = 0; i < points - 1; i++) {
     const a = i * 2;
     index.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
   }
@@ -56,7 +60,13 @@ function ribbon(nodes: number): Ribbon {
   return { geometry, position };
 }
 
-/** Lays a ribbon along points (design units), rising from one height to another. */
+/** Catmull-Rom: a value and its slope between b and c. */
+const curve = (a: number, b: number, c: number, d: number, f: number): number =>
+  b + 0.5 * f * (c - a + f * (2 * a - 5 * b + 4 * c - d + f * (3 * (b - c) + d - a)));
+const slope = (a: number, b: number, c: number, d: number, f: number): number =>
+  0.5 * (c - a + f * (2 * (2 * a - 5 * b + 4 * c - d) + f * 3 * (3 * (b - c) + d - a)));
+
+/** Lays a ribbon along nodes (design units) on a smooth curve, rising from one height to another. */
 function layRibbon(
   r: Ribbon,
   nodes: readonly { x: number; y: number }[],
@@ -66,20 +76,26 @@ function layRibbon(
   taper = 1,
 ): void {
   const last = nodes.length - 1;
-  for (let i = 0; i <= last; i++) {
+  const points = last * FINE;
+  for (let p = 0; p <= points; p++) {
+    const i = Math.min(last - 1, Math.floor(p / FINE));
+    const f = p / FINE - i;
     const a = nodes[Math.max(0, i - 1)];
-    const b = nodes[Math.min(last, i + 1)];
-    const dx = b.x - a.x;
-    const dy = b.y - a.y;
-    const d = Math.hypot(dx, dy) || 1;
-    const f = i / last;
-    const half = (width / 2) * (1 + (taper - 1) * f);
-    const ox = (-dy / d) * half;
-    const oy = (dx / d) * half;
-    const z = z0 + (z1 - z0) * f;
-    const n = nodes[i];
-    r.position.setXYZ(i * 2, px(n.x + ox), py(n.y + oy), z);
-    r.position.setXYZ(i * 2 + 1, px(n.x - ox), py(n.y - oy), z);
+    const b = nodes[i];
+    const c = nodes[i + 1];
+    const d = nodes[Math.min(last, i + 2)];
+    const x = curve(a.x, b.x, c.x, d.x, f);
+    const y = curve(a.y, b.y, c.y, d.y, f);
+    const dx = slope(a.x, b.x, c.x, d.x, f);
+    const dy = slope(a.y, b.y, c.y, d.y, f);
+    const l = Math.hypot(dx, dy) || 1;
+    const along = p / points;
+    const half = (width / 2) * (1 + (taper - 1) * along);
+    const ox = (-dy / l) * half;
+    const oy = (dx / l) * half;
+    const z = z0 + (z1 - z0) * along;
+    r.position.setXYZ(p * 2, px(x + ox), py(y + oy), z);
+    r.position.setXYZ(p * 2 + 1, px(x - ox), py(y - oy), z);
   }
   r.position.needsUpdate = true;
 }
@@ -149,7 +165,7 @@ function fillSail(s: Sail, full: number, slip: number, t: number): void {
     const out = s.flat[k * 3 + 2];
     const wing = Math.abs(x);
     const panel = Math.sin(Math.PI * Math.abs(out)) * (wing / (Math.abs(out) || 1)) * 0.13 * full;
-    const flap = Math.sin(t * 13 - y * 0.09 + (x > 0 ? 0 : 1.7)) * out * out * 0.7 * full;
+    const flap = Math.sin(t * 7.5 - y * 0.09 + (x > 0 ? 0 : 1.7)) * out * out * 0.7 * full;
     const z = -wing * (fold + Math.sign(x) * lean) - panel + flap;
     s.position.setXYZ(k, x * U, -y * U, z * U);
   }
@@ -352,7 +368,7 @@ export function Kite({ rig, index, sail, reducedMotion, covered }: KiteProps) {
       // It banks into a slip, and pitches back as it fills.
       cloth.current.rotation.set(
         -0.1 - 0.16 * k.full,
-        Math.max(-0.6, Math.min(0.6, -k.slip * 0.0017)),
+        Math.max(-0.5, Math.min(0.5, -k.slip * 0.0017)),
         0,
       );
     }
@@ -360,7 +376,7 @@ export function Kite({ rig, index, sail, reducedMotion, covered }: KiteProps) {
       // The key light is up and to the right.
       shadow.current.position.set(px(k.x - 10), py(k.y + 15), 0.006);
       shadow.current.rotation.z = -k.a;
-      shadow.current.scale.x = Math.cos(Math.max(-0.6, Math.min(0.6, k.slip * 0.0017)));
+      shadow.current.scale.x = Math.cos(Math.max(-0.5, Math.min(0.5, k.slip * 0.0017)));
     }
     BOWS.forEach((at, i) => {
       const g = bows.current[i];
@@ -372,7 +388,7 @@ export function Kite({ rig, index, sail, reducedMotion, covered }: KiteProps) {
       g.position.set(px(n.x), py(n.y), lift - 0.016 + (Z.tail - lift) * f);
       // Across the tail, and turning on it as it ripples.
       g.rotation.z = -Math.atan2(b.y - a.y, b.x - a.x) + Math.PI / 2;
-      const turn = Math.sin(k.t * 3.1 - i * 1.4) * 0.5;
+      const turn = Math.sin(k.t * 1.9 - i * 1.4) * 0.5;
       g.scale.set(Math.cos(turn) * (1 - 0.06 * i), 1 - 0.06 * i, 1);
     });
   });

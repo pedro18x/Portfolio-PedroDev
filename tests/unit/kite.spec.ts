@@ -49,8 +49,8 @@ test.describe("the kite", () => {
       [200, 600],
     ]) {
       const k = createKite();
-      fly(k, lead(x, y), 0.7);
-      expect(away(k, { x, y }), `led to ${x}, ${y}`).toBeLessThan(60);
+      fly(k, lead(x, y), 1.4);
+      expect(away(k, { x, y }), `led to ${x}, ${y}`).toBeLessThan(40);
       fly(k, lead(x, y), 1.8);
       expect(away(k, { x, y }), `held at ${x}, ${y}`).toBeLessThan(26);
       fly(k, free, 5);
@@ -101,24 +101,54 @@ test.describe("the kite", () => {
     expect(away(b, c)).toBeLessThan(6);
   });
 
-  test("a loop goes once round and comes back to where it began", () => {
+  test("a loop goes once round, with no speed of its own going in or coming out", () => {
     const k = createKite();
-    const from = { x: k.x, y: k.y };
-    let turned = 0;
-    let bearing = Math.atan2(k.vy, k.vx);
     expect(loopKite(k)).toBe(true);
-    bearing = Math.atan2(k.vy, k.vx);
     expect(loopKite(k)).toBe(false);
-    while (k.loop) {
+    let far = 0;
+    let round = 0;
+    const ends: number[] = [];
+    for (let f = 0; k.loop && f < 600; f++) {
+      const { x, y } = k.ride;
       stepKite(k, free, 1 / 120);
-      const now = Math.atan2(k.vy, k.vx);
-      let d = now - bearing;
-      d -= Math.PI * 2 * Math.round(d / (Math.PI * 2));
-      turned += d;
-      bearing = now;
+      if (!k.loop) break;
+      far = Math.max(far, Math.hypot(k.ride.x, k.ride.y));
+      round = Math.max(round, Math.abs(k.ride.a));
+      if (f < 6 || Math.abs(k.ride.a) > 6.25) ends.push(Math.hypot(k.ride.x - x, k.ride.y - y));
     }
-    expect(Math.abs(turned)).toBeGreaterThan(Math.PI * 1.9);
-    expect(away(k, from)).toBeLessThan(60);
+    expect(round).toBeGreaterThan(Math.PI * 1.98);
+    expect(far).toBeGreaterThan(50);
+    expect(Math.max(...ends)).toBeLessThan(0.4);
+    expect(k.ride).toEqual({ x: 0, y: 0, a: 0 });
+  });
+
+  test("it is calm: nothing about it starts, turns or stops with a jolt", () => {
+    const flights: [string, (t: number) => KiteInput, boolean][] = [
+      ["led across", (t) => (t < 0.2 ? free : lead(110, 320)), false],
+      ["led down", (t) => (t < 0.2 ? free : lead(410, 570)), false],
+      ["let go", (t) => (t < 1.6 ? lead(110, 320) : free), false],
+      ["shaken", (t) => lead(Math.sin(t * 7) > 0 ? 390 : 210, 400), false],
+      ["thrown up", () => free, true],
+    ];
+    for (const [name, input, thrown] of flights) {
+      const k = createKite();
+      if (thrown) launchKite(k);
+      let was = { x: k.x, y: k.y, a: k.a };
+      let v: { x: number; y: number } | null = null;
+      let [speed, push, turn] = [0, 0, 0];
+      for (let f = 0; f < 240; f++) {
+        stepKite(k, input(f / 60), 1 / 60);
+        const now = { x: (k.x - was.x) * 60, y: (k.y - was.y) * 60 };
+        speed = Math.max(speed, Math.hypot(now.x, now.y));
+        turn = Math.max(turn, Math.abs(k.a - was.a) * 60);
+        if (v) push = Math.max(push, Math.hypot(now.x - v.x, now.y - v.y) * 60);
+        v = now;
+        was = { x: k.x, y: k.y, a: k.a };
+      }
+      expect(speed, `${name}: speed`).toBeLessThan(500);
+      expect(push, `${name}: the hardest it is pushed`).toBeLessThan(1700);
+      expect(turn, `${name}: how fast it turns`).toBeLessThan(2);
+    }
   });
 
   test("thrown up from the hands, it climbs to home", () => {
