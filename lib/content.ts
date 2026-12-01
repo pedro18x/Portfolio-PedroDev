@@ -16,6 +16,8 @@ export const site = {
     "I'm Pedro, a software engineer from Brazil. My work, my GitHub, and how to write to me.",
 };
 
+const THESIS_URL = "https://github.com/pedro18x/contradicoes-judiciais/tree/main";
+
 export interface TimelineEntry {
   period: string;
   title: string;
@@ -25,6 +27,8 @@ export interface TimelineEntry {
   /** Linha visível com a entrada recolhida (entradas expansíveis) */
   summary?: string;
   bullets?: string[];
+  /** Words of the description that lead somewhere. */
+  link?: { words: string; url: string };
 }
 
 export const workEntries: TimelineEntry[] = [
@@ -54,6 +58,7 @@ export const educationEntries: TimelineEntry[] = [
     org: "UNIPÊ",
     description:
       "My thesis finds contradictions inside court rulings. It was approved with highest honors.",
+    link: { words: "My thesis", url: THESIS_URL },
   },
 ];
 
@@ -86,6 +91,12 @@ export const projects: ProjectItem[] = [
     description:
       "Aerial maps turned into SimCity-style pixel art, with friends. João Pessoa is the first city.",
     tags: ["Side project", "Pixel art"],
+  },
+  {
+    name: "Contradictions in court rulings",
+    url: THESIS_URL,
+    description: "My thesis. The code and the results are there.",
+    tags: ["Thesis", "Python", "NLP"],
   },
   {
     name: "pedroernesto.me",

@@ -40,7 +40,7 @@ import { applyPose, tearY, type Rig, type Tilt, type Vec3 } from "@/lib/pack/rig
 import { ensureSpin, packFacing, spinBy } from "@/lib/pack/spin";
 import type { PackEvent, PackState } from "@/lib/pack/state";
 import type { GithubSnapshot } from "@/lib/pack/github-card";
-import { tileAt, type Pairs } from "@/lib/pack/pairs";
+import { loopKite, onSail, skyAt } from "@/lib/pack/kite";
 import {
   actionPlates,
   calendarCellAt,
@@ -67,20 +67,14 @@ import { Choreographer } from "./choreographer";
 import { Pouch } from "./pouch";
 import { usePackTextures } from "./textures-hook";
 
+/** How long a kite called over by a finger stays there. */
+const KITE_HOLD_MS = 4000;
+
 /** A day on the printed calendar and who chose it. */
 export interface CalendarCell {
   week: number;
   day: number;
   source: "pointer" | "keyboard";
-}
-
-/** The pairs game as the scene shows it. */
-export interface PairsGame {
-  pairs: Pairs;
-  /** The tile the keyboard is on; null under a pointer. */
-  focus: number | null;
-  /** A key made the last turn: it runs at the keys' pace. */
-  keyed: boolean;
 }
 
 export interface SceneProps {
@@ -96,10 +90,8 @@ export interface SceneProps {
   /** Which half year the On GitHub reverse prints (owned by the HTML layer). */
   calendarRange: 0 | 1;
   onCalendar: (cell: CalendarCell | null, source: "pointer" | "keyboard") => void;
-  /** The Interests reverse's game (owned by the HTML layer); null until it is dealt. */
-  game: PairsGame | null;
-  /** A tap on one of the game's tiles. */
-  onTile: (tile: number) => void;
+  /** The kite on the Interests reverse went into a loop. */
+  onLoop: () => void;
   /** The tooltip element the scene keeps anchored to the day's cell. */
   tooltipRef: RefObject<HTMLDivElement>;
   /** Which hand card owns hover right now (null when none), for the HTML layer and tests. */
@@ -666,8 +658,7 @@ function SceneContent({
   calendar,
   calendarRange,
   onCalendar,
-  game,
-  onTile,
+  onLoop,
   tooltipRef,
   onHover,
   willArrive,
@@ -678,8 +669,6 @@ function SceneContent({
 }: Omit<SceneProps, "onFailed"> & { generation: number }) {
   const calendarRangeRef = useRef(calendarRange);
   calendarRangeRef.current = calendarRange;
-  const gameRef = useRef(game);
-  gameRef.current = game;
   ensureSpin(rig);
   const size = useThree((s) => s.size);
   // The GPU budget follows the device, not the window's width (lowPowerDevice).
@@ -907,12 +896,14 @@ function SceneContent({
     const layout = calendarLayouts.get(`github:${calendarRangeRef.current}`);
     return layout ? calendarCellAt(layout, e.uv.x, e.uv.y) : null;
   };
-  /** The game's tile under a point of the Interests reverse: -1 in a gap, null off the grid. */
-  const tileUnder = (i: number, e: ThreeEvent<PointerEvent>): number | null => {
+  const kiteTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(kiteTimer.current), []);
+  /** The kite's sky under a point of the Interests reverse; null over its text and with reduced motion. */
+  const skyUnder = (i: number, e: ThreeEvent<PointerEvent>) => {
     const s = stateRef.current;
-    if (i !== INTERESTS_INDEX || !gameRef.current || !e.uv) return null;
+    if (i !== INTERESTS_INDEX || reducedMotion || !rig.kite.flight || !e.uv) return null;
     if (s.phase !== "inspecting" || s.index !== i || s.side !== "back") return null;
-    return tileAt(e.uv.x, e.uv.y);
+    return skyAt(e.uv.x, e.uv.y);
   };
   const lastPointerCell = useRef<string | null>(null);
   const pointCalendar = useCallback(
@@ -1486,6 +1477,7 @@ function SceneContent({
       rig.cardTilt[i].tx = 0;
       rig.cardTilt[i].ty = 0;
       if (!cardGesture.current) setCursor("");
+      rig.kite.lead = null;
       if (i === GITHUB_INDEX) pointCalendar(null);
       invalidate();
     },
@@ -1638,6 +1630,7 @@ function SceneContent({
         }
         const fd = flipDrag.current;
         if (s.phase === "inspecting" && fd && cg.g.dragging) {
+          rig.kite.lead = null;
           const { dx, dy } = gestureDelta(cg.g);
           // The card follows the hand on both axes: sideways turns it over,
           // up and down tips it; the same travel makes a half turn either way.
@@ -1663,14 +1656,14 @@ function SceneContent({
       // Over the calendar the card holds still so the day under the pointer
       // cannot drift; elsewhere it tilts toward the pointer.
       const day = calendarAt(i, e);
-      const tile = tileUnder(i, e);
-      if (day || tile !== null) {
+      if (day) {
         rig.cardTilt[i].tx = 0;
         rig.cardTilt[i].ty = 0;
       } else setTiltFromUv(i, e);
+      const sky = skyUnder(i, e);
+      rig.kite.lead = sky;
       pointCalendar(day);
-      const press =
-        day || (tile !== null && tile >= 0) || overReverseAction(i, e) || rowHref(i, e) !== null;
+      const press = day || sky || overReverseAction(i, e) || rowHref(i, e) !== null;
       setCursor(press ? "pointer" : "grab");
       invalidate();
     },
@@ -1712,12 +1705,19 @@ function SceneContent({
         // day is shown only dismisses it; the printed action follows its link;
         // anywhere else turns the card.
         const day = calendarAt(i, e);
-        const tile = tileUnder(i, e);
+        const sky = skyUnder(i, e);
+        const flight = rig.kite.flight;
         if (day) pointCalendar(day);
-        // A tap on the game is the game's, its gaps too; a drag from it still
-        // turns the card.
-        else if (tile !== null) {
-          if (tile >= 0) onTile(tile);
+        // A tap in the kite's sky is the kite's (a drag from it still turns
+        // the card): under a mouse it loops; a finger first calls it over.
+        else if (sky && flight) {
+          if (e.pointerType === "touch" && !onSail(flight, sky)) {
+            rig.kite.lead = sky;
+            // A finger has no pointer to leave with: it is let go after a while.
+            clearTimeout(kiteTimer.current);
+            kiteTimer.current = setTimeout(() => (rig.kite.lead = null), KITE_HOLD_MS);
+          } else if (loopKite(flight)) onLoop();
+          invalidate();
         } else if (e.pointerType === "touch" && lastPointerCell.current) pointCalendar(null);
         else if (overReverseAction(i, e)) activateAction(i);
         else {
@@ -1728,7 +1728,7 @@ function SceneContent({
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [dispatch, rig, suppressor, settleCard, activateAction, setCursor, pointCalendar, onTile],
+    [dispatch, rig, suppressor, settleCard, activateAction, setCursor, pointCalendar, onLoop],
   );
 
   const onCardCancel = useCallback(
@@ -1818,6 +1818,7 @@ function SceneContent({
             textures={textures.cards}
             backRange={card.id === "github" ? calendarRange : 0}
             reducedMotion={reducedMotion}
+            covered={covered}
             env={card.rarity === "special" ? studios.special : null}
             geometry={geometry}
             onPointerDown={onCardDown}
@@ -1825,7 +1826,6 @@ function SceneContent({
             onPointerUp={onCardUp}
             onPointerCancel={onCardCancel}
             onPointerLeave={onCardLeave}
-            game={i === INTERESTS_INDEX ? game : null}
             onTop={
               (state.phase === "inspecting" || state.phase === "unfolded") && state.index === i
             }

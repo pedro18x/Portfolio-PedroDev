@@ -1,0 +1,478 @@
+/**
+ * The kite on the Interests reverse. Its flight, and nothing drawn: wind with
+ * gusts that travel across the card, a line that goes slack and pulls tight, a
+ * sail that slips along its spine and resists across it, a tail that drags.
+ * Everything is in the reverse's design units (504 by 704, y down) and
+ * seconds, at a fixed step, so it flies the same on every screen and is unit
+ * tested.
+ */
+
+export const CARD_W = 504;
+export const CARD_H = 704;
+/** The hands holding the line, as printed. */
+export const HAND = { x: 134, y: 470 };
+/** Where the kite stands when nobody leads it. */
+export const HOME = { x: 350, y: 296 };
+/** The middle of the sail may be led anywhere in here. */
+const SKY = { x0: 78, x1: 440, y0: 262, y1: 606 };
+/** A press or a pointer below this line is the kite's; above it is the text. */
+const SKY_TOP = 218;
+
+/** The sail's height along the spine, its width, and where its middle sits from the nose. */
+export const SAIL = { w: 64, h: 92, cross: 0.36 };
+const NOSE = SAIL.h * 0.4;
+const FOOT = SAIL.h - NOSE;
+/** From the middle down the spine to where the line is tied. */
+const BRIDLE = 5;
+
+export const LINE_NODES = 18;
+export const TAIL_NODES = 13;
+const LINK = 10.5;
+
+const STEP = 1 / 120;
+const GRAVITY = 190;
+/** What the wind and the sail's lift pull on the line with at home, units per second squared. */
+const PULL = 640;
+/** The sail's drag a second, across the spine and along it. */
+const DRAG = { across: 4.6, along: 2.1 };
+/** The line: it runs through the hands ever slower before it is tight, then takes up softly; it is paid out a little faster than it is reeled in. */
+const LINE = { stiff: 110, soft: 34, damp: 9, brake: 7, before: 70, out: 420, in: 240, spare: 5 };
+/**
+ * Leading: the point it flies to follows the pointer on a spring of its own
+ * (`chase`, radians a second, critically damped), so nothing ever pulls at
+ * full strength at once; then how firmly the kite follows that point.
+ */
+const LEAD = { chase: 4.4, k: 21, c: 6.2, max: 2200 };
+/** A loop: how long it takes, how wide it is, and how close to the text it may climb. */
+const LOOP = { seconds: 1.9, radius: 46, least: 24, top: 232 };
+/** The nose: it leans into the way it flies, never past this unless it loops. */
+const NOSE_TURN = { k: 20, c: 7.4, most: 1.15 };
+const HOME_REACH = Math.hypot(HOME.x - HAND.x, HOME.y - HAND.y);
+/** The line at home: a little short, since it stands pulled tight. */
+const LINE_HOME = HOME_REACH - 16;
+
+interface Point {
+  x: number;
+  y: number;
+}
+interface Node extends Point {
+  /** Where it was one step ago. */
+  px: number;
+  py: number;
+}
+
+export interface Kite extends Point {
+  vx: number;
+  vy: number;
+  /** The nose's bearing: 0 up, clockwise, radians; and its rate. */
+  a: number;
+  w: number;
+  /** Line paid out. */
+  length: number;
+  line: Node[];
+  tail: Node[];
+  /** How full the sail is, about 0.3 to 1.3, and its rate. */
+  full: number;
+  fullV: number;
+  /** Speed across its own spine, positive to its right. */
+  slip: number;
+  /** A loop under way: its age, its radius, which way it turns and the bearing it set out on. */
+  loop: { age: number; radius: number; dir: 1 | -1; from: number } | null;
+  /** What the loop adds to the flight: it rides on top, so the kite can be led through it. */
+  ride: { x: number; y: number; a: number };
+  /** Where it is flying to, and its pace there; and how far somebody leads it, 0 to 1. */
+  goal: { x: number; y: number; vx: number; vy: number };
+  led: number;
+  t: number;
+  acc: number;
+}
+
+export interface KiteInput {
+  /** Where it is led to; null lets it go home. */
+  lead: Point | null;
+  /** The card's own turning about the vertical, radians a second: the kite feels it as wind. */
+  sway: number;
+}
+
+/** How far past an edge, softened where it begins. */
+const edge = (over: number): number => (over > 0 ? (over * over) / (over + 10) : 0);
+const clamp = (v: number, a: number, b: number): number => Math.min(b, Math.max(a, v));
+const node = (x: number, y: number): Node => ({ x, y, px: x, py: y });
+
+/** The wind at a point: a steady breeze, stronger aloft, with gusts that cross the card. */
+export function windAt(x: number, y: number, t: number, out: Point): Point {
+  const aloft = 0.72 + 0.4 * clamp((640 - y) / 400, 0, 1);
+  const gust = Math.max(0, Math.sin(t * 0.43 - x * 0.0022 + 2.2)) ** 10 * 74;
+  out.x =
+    (92 +
+      gust +
+      25 * Math.sin(t * 0.71 - x * 0.005) +
+      13 * Math.sin(t * 1.63 - x * 0.011 + 1.3) +
+      5 * Math.sin(t * 3.7 - x * 0.021 + y * 0.013)) *
+    aloft;
+  out.y =
+    (-6 -
+      gust * 0.22 +
+      15 * Math.sin(t * 0.89 + y * 0.008 + 0.7) +
+      8 * Math.sin(t * 2.1 - x * 0.013)) *
+    aloft;
+  return out;
+}
+
+/** The sail's drag in an apparent wind, for a nose bearing `a`. */
+function sailDrag(ax: number, ay: number, a: number, out: Point): Point {
+  const nx = Math.sin(a);
+  const ny = -Math.cos(a);
+  const along = ax * nx + ay * ny;
+  const across = ax * -ny + ay * nx;
+  out.x = DRAG.along * along * nx + DRAG.across * across * -ny;
+  out.y = DRAG.along * along * ny + DRAG.across * across * nx;
+  return out;
+}
+
+const homeDir = { x: (HOME.x - HAND.x) / HOME_REACH, y: (HOME.y - HAND.y) / HOME_REACH };
+const HOME_BEARING = 0.26;
+/** The steady force that, with the mean wind's drag, pulls straight along the line at home. */
+const TRIM = (() => {
+  const d = sailDrag(92 * 1.066, -6 * 1.066, HOME_BEARING, { x: 0, y: 0 });
+  return { x: homeDir.x * PULL - d.x, y: homeDir.y * PULL - d.y };
+})();
+
+const bridleX = (k: Kite): number => k.x - Math.sin(k.a) * BRIDLE;
+const bridleY = (k: Kite): number => k.y + Math.cos(k.a) * BRIDLE;
+const footX = (k: Kite): number => k.x - Math.sin(k.a) * FOOT;
+const footY = (k: Kite): number => k.y + Math.cos(k.a) * FOOT;
+
+function place(k: Kite, x: number, y: number, a: number): void {
+  k.x = x;
+  k.y = y;
+  k.a = a;
+  k.vx = k.vy = k.w = 0;
+  const bx = bridleX(k);
+  const by = bridleY(k);
+  k.line.forEach((n, i) => {
+    const f = i / (LINE_NODES - 1);
+    n.x = n.px = HAND.x + (bx - HAND.x) * f;
+    n.y = n.py = HAND.y + (by - HAND.y) * f + Math.sin(f * Math.PI) * 10;
+  });
+  k.tail.forEach((n, i) => {
+    n.x = n.px = footX(k) - i * LINK * 0.35;
+    n.y = n.py = footY(k) + i * LINK * 0.93;
+  });
+}
+
+/** A kite already standing at home, its line and tail settled: what a still page shows. */
+export function createKite(): Kite {
+  const k: Kite = {
+    x: 0,
+    y: 0,
+    vx: 0,
+    vy: 0,
+    a: 0,
+    w: 0,
+    length: LINE_HOME,
+    line: Array.from({ length: LINE_NODES }, () => node(0, 0)),
+    tail: Array.from({ length: TAIL_NODES }, () => node(0, 0)),
+    full: 0.7,
+    fullV: 0,
+    slip: 0,
+    loop: null,
+    ride: { x: 0, y: 0, a: 0 },
+    goal: { x: HOME.x, y: HOME.y, vx: 0, vy: 0 },
+    led: 0,
+    t: 0,
+    acc: 0,
+  };
+  place(k, HOME.x, HOME.y, HOME_BEARING);
+  const still: KiteInput = { lead: null, sway: 0 };
+  for (let i = 0; i < 360; i++) step(k, still);
+  return k;
+}
+
+/** Thrown up from the hands: the card has just been turned to it. */
+export function launchKite(k: Kite): void {
+  place(k, HAND.x + 50, HAND.y - 62, 0.2);
+  k.length = 80;
+  k.vx = 70;
+  k.vy = -80;
+  k.loop = null;
+  Object.assign(k.ride, { x: 0, y: 0, a: 0 });
+  k.led = 0;
+  Object.assign(k.goal, { x: HOME.x, y: HOME.y, vx: 0, vy: 0 });
+  k.full = 0.4;
+  k.acc = 0;
+}
+
+/** Flies one loop, up from where its nose points. False if it is in one. */
+export function loopKite(k: Kite): boolean {
+  if (k.loop) return false;
+  // Round toward the card's middle, so the loop has room.
+  const dir = Math.cos(k.a) * (CARD_W / 2 - k.x) + Math.sin(k.a) * (430 - k.y) >= 0 ? 1 : -1;
+  const radius = clamp(k.y - LOOP.top, LOOP.least, LOOP.radius);
+  k.loop = { age: 0, radius, dir, from: k.a };
+  return true;
+}
+
+/** The loop's circle: it sets off and comes back with no speed of its own. */
+function rideLoop(k: Kite): void {
+  const r = k.ride;
+  const L = k.loop;
+  if (!L) return;
+  L.age += STEP;
+  const f = Math.min(1, L.age / LOOP.seconds);
+  const phi = Math.PI * 2 * f * f * f * (10 + f * (6 * f - 15));
+  const ahead = Math.sin(phi) * L.radius;
+  const aside = (1 - Math.cos(phi)) * L.radius * L.dir;
+  r.x = Math.sin(L.from) * ahead + Math.cos(L.from) * aside;
+  r.y = -Math.cos(L.from) * ahead + Math.sin(L.from) * aside;
+  r.a = phi * L.dir;
+  if (f < 1) return;
+  k.loop = null;
+  r.x = r.y = r.a = 0;
+}
+
+/** The point of the sky under a reverse uv (u right, v up); null above it, where the text is. */
+export function skyAt(u: number, v: number): Point | null {
+  const y = (1 - v) * CARD_H;
+  if (y < SKY_TOP) return null;
+  return { x: u * CARD_W, y };
+}
+
+/** Whether a point is on the sail, with a finger's slack. */
+export const onSail = (k: Kite, p: Point): boolean => Math.hypot(p.x - k.x, p.y - k.y) < 62;
+
+const wind: Point = { x: 0, y: 0 };
+const drag: Point = { x: 0, y: 0 };
+
+function step(k: Kite, input: KiteInput): void {
+  const dt = STEP;
+  k.t += dt;
+  // The flight itself is under whatever loop rides on it.
+  k.x -= k.ride.x;
+  k.y -= k.ride.y;
+  k.a -= k.ride.a;
+  const { lead } = input;
+  // The goal follows the pointer on its own spring; how far the kite is led
+  // comes and goes just as gently, so taking it and letting go have no seam.
+  const g = k.goal;
+  const wantX = lead ? clamp(lead.x, SKY.x0, SKY.x1) : g.x;
+  const wantY = lead ? clamp(lead.y, SKY.y0, SKY.y1) : g.y;
+  if (lead && k.led < 0.02) Object.assign(g, { x: k.x, y: k.y, vx: k.vx, vy: k.vy });
+  const w = LEAD.chase;
+  g.vx += ((wantX - g.x) * w * w - g.vx * 2 * w) * dt;
+  g.vy += ((wantY - g.y) * w * w - g.vy * 2 * w) * dt;
+  g.x += g.vx * dt;
+  g.y += g.vy * dt;
+  k.led += ((lead ? 1 : 0) - k.led) * Math.min(1, (lead ? 5 : 2.2) * dt);
+
+  // The line: paid out as the kite is led away, reeled in as it comes back.
+  const wantLine =
+    LINE_HOME + (Math.max(58, Math.hypot(g.x - HAND.x, g.y - HAND.y)) - LINE_HOME) * k.led;
+  k.length += clamp((wantLine - k.length) * 6, -LINE.in, LINE.out) * dt;
+
+  windAt(k.x, k.y, k.t, wind);
+  wind.x -= input.sway * 55;
+  const ax = wind.x - k.vx;
+  const ay = wind.y - k.vy;
+  sailDrag(ax, ay, k.a, drag);
+  let fx = drag.x + TRIM.x;
+  let fy = drag.y + TRIM.y;
+
+  const toX = k.x - HAND.x;
+  const toY = k.y - HAND.y;
+  const reach = Math.hypot(toX, toY) || 1;
+  const ux = toX / reach;
+  const uy = toY / reach;
+
+  // Steering: against what the breeze does sideways of the line, and toward the goal.
+  const side = (fx * -uy + fy * ux) * 0.85 * k.led;
+  fx += uy * side;
+  fy -= ux * side;
+  let lx = (g.x - k.x) * LEAD.k + (g.vx - k.vx) * LEAD.c;
+  let ly = (g.y - k.y) * LEAD.k + (g.vy - k.vy) * LEAD.c;
+  const pulls = Math.hypot(lx, ly);
+  if (pulls > LEAD.max) {
+    lx *= LEAD.max / pulls;
+    ly *= LEAD.max / pulls;
+  }
+  // Nobody leads: the hands still work the line a little, back toward home.
+  fx += lx * k.led + (HOME.x - k.x) * 2.2 * (1 - k.led);
+  fy += ly * k.led + (HOME.y - k.y) * 2.2 * (1 - k.led);
+  // The line: slack, it does nothing at all; nearly run out, the hands brake
+  // it; tight, it pulls toward them.
+  const over = reach - k.length;
+  const out = Math.max(0, k.vx * ux + k.vy * uy);
+  const near = clamp(1 + over / LINE.before, 0, 1);
+  let tension = LINE.brake * near * near * out;
+  if (over > 0) tension += ((LINE.stiff * over + LINE.damp * out) * over) / (over + LINE.soft);
+  fx -= ux * tension;
+  fy -= uy * tension;
+  // Toward the card's edges the air turns it back, harder the further it goes.
+  fx += (edge(SKY.x0 - 6 - k.x) - edge(k.x - SKY.x1 - 6)) * 16;
+  fy += (edge(SKY.y0 + 6 - k.y) - edge(k.y - SKY.y1 - 6)) * 16;
+
+  k.vx += fx * dt;
+  k.vy += fy * dt;
+  k.x += k.vx * dt;
+  k.y += k.vy * dt;
+
+  // The nose: away from the hands and up, leaning into the way it flies.
+  const speed = Math.hypot(k.vx, k.vy);
+  const into = Math.min(1, speed / 330) / (speed || 1);
+  const lean = clamp(
+    Math.atan2(ux * 0.55 + k.vx * into, -(uy * 0.55 - 0.9 + Math.min(0.5, k.vy * into))),
+    -NOSE_TURN.most,
+    NOSE_TURN.most,
+  );
+  // The tail holds its foot: it turns the sail toward where it streams.
+  const t2 = k.tail[2];
+  const shown = k.a + k.ride.a;
+  const trail =
+    ((t2.x - footX(k) - k.ride.x) * Math.cos(shown) +
+      (t2.y - footY(k) - k.ride.y) * Math.sin(shown)) /
+    (LINK * 2);
+  const tug = k.loop ? 0 : trail * 3;
+  k.w += ((lean - k.a) * NOSE_TURN.k - k.w * NOSE_TURN.c - tug + ax * 0.005 * Math.cos(k.a)) * dt;
+  k.a += k.w * dt;
+
+  // The sail fills with what blows on it, and flutters as it does.
+  const fill = clamp(0.5 + (Math.hypot(ax, ay) - 60) / 380, 0.3, 1.25);
+  k.fullV += ((fill - k.full) * 70 - k.fullV * 8) * dt;
+  k.full += k.fullV * dt;
+  const slip = k.vx * Math.cos(k.a) + k.vy * Math.sin(k.a);
+  k.slip += (slip - k.slip) * Math.min(1, 5 * dt);
+
+  rideLoop(k);
+  k.x += k.ride.x;
+  k.y += k.ride.y;
+  k.a += k.ride.a;
+
+  // The line hangs between the hands and the bridle.
+  const line = k.line;
+  const last = LINE_NODES - 1;
+  const bx = bridleX(k);
+  const by = bridleY(k);
+  const span = Math.hypot(bx - HAND.x, by - HAND.y) || 1;
+  const cx = (bx - HAND.x) / span;
+  const cy = (by - HAND.y) / span;
+  calm(line, 14);
+  for (let i = 1; i < last; i++) {
+    const n = line[i];
+    windAt(n.x, n.y, k.t, wind);
+    const vx = n.x - n.px;
+    const vy = n.y - n.py;
+    n.px = n.x;
+    n.py = n.y;
+    // Its weight and the wind bow it across; along it they would only bunch it at one end.
+    const across = wind.x * 1.5 * -cy + GRAVITY * cx;
+    n.x += vx + (across * -cy - (vx / dt) * 4.2) * dt * dt;
+    n.y += vy + (across * cx - (vy / dt) * 4.2) * dt * dt;
+  }
+  line[0].x = HAND.x;
+  line[0].y = HAND.y;
+  line[last].x = bx;
+  line[last].y = by;
+  const seg = (Math.max(k.length, span) + LINE.spare) / last;
+  // A thread has no kinks: each node leans a little toward the middle of its neighbours.
+  for (let i = 1; i < last; i++) {
+    const n = line[i];
+    n.x += ((line[i - 1].x + line[i + 1].x) / 2 - n.x) * 0.03;
+    n.y += ((line[i - 1].y + line[i + 1].y) / 2 - n.y) * 0.03;
+  }
+  for (let r = 0; r < 14; r++) {
+    for (let j = 0; j < last; j++) {
+      // Both ways along it, so neither end is favoured.
+      const i = r & 1 ? last - 1 - j : j;
+      tie(line, i, i + 1, seg, "most", last);
+    }
+  }
+
+  // The tail: light, in the same wind, heavier where it holds a bow.
+  const tail = k.tail;
+  calm(tail, 11);
+  for (let i = 1; i < TAIL_NODES; i++) {
+    const n = tail[i];
+    windAt(n.x, n.y, k.t, wind);
+    const c = isBow(i) ? 5 : 3.8;
+    // Eddies off the sail run down it: it ripples even in a steady breeze.
+    const eddy = Math.sin(k.t * 4.6 - i * 0.78) * (8 + 5 * i) * k.full;
+    const vx = n.x - n.px;
+    const vy = n.y - n.py;
+    n.px = n.x;
+    n.py = n.y;
+    n.x += vx + (eddy * 0.8 + (wind.x * 0.4 - input.sway * 60 - vx / dt) * c) * dt * dt;
+    n.y += vy + (eddy * 0.6 + GRAVITY + (wind.y * 0.4 - vy / dt) * c) * dt * dt;
+  }
+  for (let i = 1; i < TAIL_NODES - 1; i++) {
+    const n = tail[i];
+    n.x += ((tail[i - 1].x + tail[i + 1].x) / 2 - n.x) * 0.05;
+    n.y += ((tail[i - 1].y + tail[i + 1].y) / 2 - n.y) * 0.05;
+  }
+  tail[0].x = tail[0].px = footX(k);
+  tail[0].y = tail[0].py = footY(k);
+  for (let r = 0; r < 12; r++)
+    for (let i = 1; i < TAIL_NODES; i++) {
+      // It stays over the card.
+      tail[i].x = clamp(tail[i].x, 12, CARD_W - 12);
+      tail[i].y = Math.min(tail[i].y, CARD_H - 14);
+      tie(tail, i - 1, i, LINK, "exactly", -1);
+      // It bends like a ribbon: it never folds.
+      if (i > 1) tie(tail, i - 2, i, LINK * 1.9, "least", -1);
+      if (i > 3) tie(tail, i - 4, i, LINK * 3.1, "least", -1);
+    }
+}
+
+/** Evens out neighbours' speeds: thread and ribbon lose a wobble along themselves. */
+function calm(nodes: Node[], rate: number): void {
+  const f = rate * STEP;
+  for (let i = 1; i < nodes.length - 1; i++) {
+    const a = nodes[i - 1];
+    const n = nodes[i];
+    const b = nodes[i + 1];
+    const vx = n.x - n.px;
+    const vy = n.y - n.py;
+    n.px = n.x - (vx + ((a.x - a.px + b.x - b.px) / 2 - vx) * f);
+    n.py = n.y - (vy + ((a.y - a.py + b.y - b.py) / 2 - vy) * f);
+  }
+}
+
+/**
+ * Holds two nodes a length apart: exactly, at least (it bends, it does not
+ * fold) or at most (a thread pulls and never pushes). The first node never
+ * moves, nor does `end`; their partner takes the whole correction.
+ */
+function tie(
+  nodes: Node[],
+  i: number,
+  j: number,
+  length: number,
+  how: "exactly" | "least" | "most",
+  end: number,
+): void {
+  const a = nodes[i];
+  const b = nodes[j];
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const d = Math.hypot(dx, dy) || 1;
+  if ((how === "least" && d >= length) || (how === "most" && d <= length)) return;
+  const e = (d - length) / d;
+  const fa = i === 0 ? 0 : j === end ? 1 : 0.5;
+  const fb = j === end ? 0 : i === 0 ? 1 : 0.5;
+  a.x += dx * e * fa;
+  a.y += dy * e * fa;
+  b.x -= dx * e * fb;
+  b.y -= dy * e * fb;
+}
+
+/** The tail's nodes that carry a bow. */
+export const BOWS = [3, 6, 9, 12] as const;
+const isBow = (i: number): boolean => i % 3 === 0;
+
+/** Advances by real time, in fixed steps; a long gap (a hidden tab) is not made up. */
+export function stepKite(k: Kite, input: KiteInput, seconds: number): void {
+  k.acc += clamp(seconds, 0, 0.05);
+  while (k.acc >= STEP) {
+    step(k, input);
+    k.acc -= STEP;
+  }
+}

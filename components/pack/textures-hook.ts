@@ -13,7 +13,6 @@ import {
   drawCardBack,
   drawCardFront,
   drawFinishMasks,
-  drawPairsAtlas,
   drawPouch,
   loadFonts,
   pouchAlpha,
@@ -46,8 +45,8 @@ export interface CardTextures {
   /** The On GitHub reverse with the earlier half year; null on every other card. */
   backsEarlier: (THREE.CanvasTexture | null)[];
   blanks: THREE.CanvasTexture[];
-  /** The Interests game's tiles: every picture and the shared back. */
-  pairs: THREE.CanvasTexture;
+  /** The Interests reverse's kite, its sail; null if it never loads. */
+  kite: THREE.Texture | null;
   masks: {
     metal: THREE.CanvasTexture;
     rough: THREE.CanvasTexture;
@@ -175,10 +174,8 @@ export function usePackTextures(
       await untilCardsMayDraw();
       const fullPosters = cards.map((c) => image(artSrc(c.artAsset).poster));
       const small = dpr <= 1.5 ? "-m" : "";
-      const scenes = cards.map((c) => {
-        const src = reverseScene(c);
-        return src ? image(`${src}${small}.webp`) : Promise.resolve(null);
-      });
+      const scenes = cards.map((c) => image(`${reverseScene(c)}${small}.webp`));
+      const kiteSail = image("/backs/kite.webp");
       await idle();
       if (!alive) return;
       const fronts: THREE.CanvasTexture[] = [];
@@ -248,11 +245,14 @@ export function usePackTextures(
         await idle();
         if (!alive) return bail();
       }
-      const pairs = made(wrap(drawPairsAtlas([...first.covers, front.map], fonts)));
-      await idle();
-      if (!alive) {
-        pairs.dispose();
-        return bail();
+      const sail = await kiteSail;
+      if (!alive) return bail();
+      const kite = sail ? new THREE.Texture(sail) : null;
+      if (kite) {
+        kite.colorSpace = THREE.SRGBColorSpace;
+        kite.anisotropy = Math.min(8, aniso);
+        kite.needsUpdate = true;
+        gl.initTexture(kite);
       }
       // The scene samples each video once per screen refresh. A loop plays
       // evenly when every frame is held for two refreshes; at one refresh a
@@ -263,7 +263,7 @@ export function usePackTextures(
       const forced = new URLSearchParams(window.location.search).get("loops");
       const quick = (await period) < 10 && !window.matchMedia("(pointer: coarse)").matches;
       if (!alive) {
-        pairs.dispose();
+        kite?.dispose();
         return bail();
       }
       const fast = forced === "60" || (forced !== "30" && quick);
@@ -333,7 +333,7 @@ export function usePackTextures(
         backs,
         backsEarlier,
         blanks,
-        pairs,
+        kite,
         masks,
       };
       if (process.env.NODE_ENV !== "production") {
@@ -360,7 +360,7 @@ export function usePackTextures(
           t.dispose(),
         );
         cardsMade.backsEarlier.forEach((t) => t?.dispose());
-        cardsMade.pairs.dispose();
+        cardsMade.kite?.dispose();
       }
     };
   }, [gl, invalidate, github]);

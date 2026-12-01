@@ -1,0 +1,461 @@
+"use client";
+
+import { useFrame, useThree } from "@react-three/fiber";
+import { useEffect, useMemo, useRef } from "react";
+import * as THREE from "three";
+import {
+  BOWS,
+  CARD_H,
+  CARD_W,
+  createKite,
+  LINE_NODES,
+  launchKite,
+  SAIL,
+  stepKite,
+  TAIL_NODES,
+} from "@/lib/pack/kite";
+import type { Rig } from "@/lib/pack/rig";
+import { CARD } from "@/lib/pack/tunables";
+
+/** World cm to one design unit of the reverse. */
+const U = CARD.width / CARD_W;
+/** The reverse's own two inks and its paper, as printed (see public/backs). */
+const INK = "#522454";
+const YELLOW = "#ffe200";
+const PAPER = "#f7f8f3";
+/** Off the reverse, in cm: the sail, where the line leaves the hands and meets the bridle, and the tail's end. */
+const Z = { sail: 0.34, hands: 0.012, bridle: 0.08, tail: 0.1 };
+/** Line and ribbon widths in design units; the line's paper edge keeps it readable over the print. */
+const WIDTH = { line: 1.5, edge: 4.6, tail: 1.9 };
+
+const px = (x: number): number => (x / CARD_W - 0.5) * CARD.width;
+const py = (y: number): number => (0.5 - y / CARD_H) * CARD.height;
+
+/* ------------------------------------------------------------------ ribbons */
+
+interface Ribbon {
+  geometry: THREE.BufferGeometry;
+  position: THREE.BufferAttribute;
+}
+
+/** Points drawn between two of the flight's nodes, so a bend is a curve. */
+const FINE = 4;
+
+/** A strip with two vertices to each point, rewritten every frame. */
+function ribbon(nodes: number): Ribbon {
+  const points = (nodes - 1) * FINE + 1;
+  const geometry = new THREE.BufferGeometry();
+  const position = new THREE.BufferAttribute(new Float32Array(points * 6), 3);
+  position.setUsage(THREE.DynamicDrawUsage);
+  const normal = new Float32Array(points * 6);
+  for (let i = 2; i < normal.length; i += 3) normal[i] = 1;
+  const index: number[] = [];
+  for (let i = 0; i < points - 1; i++) {
+    const a = i * 2;
+    index.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+  }
+  geometry.setAttribute("position", position);
+  geometry.setAttribute("normal", new THREE.BufferAttribute(normal, 3));
+  geometry.setIndex(index);
+  return { geometry, position };
+}
+
+/** Catmull-Rom: a value and its slope between b and c. */
+const curve = (a: number, b: number, c: number, d: number, f: number): number =>
+  b + 0.5 * f * (c - a + f * (2 * a - 5 * b + 4 * c - d + f * (3 * (b - c) + d - a)));
+const slope = (a: number, b: number, c: number, d: number, f: number): number =>
+  0.5 * (c - a + f * (2 * (2 * a - 5 * b + 4 * c - d) + f * 3 * (3 * (b - c) + d - a)));
+
+/** Lays a ribbon along nodes (design units) on a smooth curve, rising from one height to another. */
+function layRibbon(
+  r: Ribbon,
+  nodes: readonly { x: number; y: number }[],
+  width: number,
+  z0: number,
+  z1: number,
+  taper = 1,
+): void {
+  const last = nodes.length - 1;
+  const points = last * FINE;
+  for (let p = 0; p <= points; p++) {
+    const i = Math.min(last - 1, Math.floor(p / FINE));
+    const f = p / FINE - i;
+    const a = nodes[Math.max(0, i - 1)];
+    const b = nodes[i];
+    const c = nodes[i + 1];
+    const d = nodes[Math.min(last, i + 2)];
+    const x = curve(a.x, b.x, c.x, d.x, f);
+    const y = curve(a.y, b.y, c.y, d.y, f);
+    const dx = slope(a.x, b.x, c.x, d.x, f);
+    const dy = slope(a.y, b.y, c.y, d.y, f);
+    const l = Math.hypot(dx, dy) || 1;
+    const along = p / points;
+    const half = (width / 2) * (1 + (taper - 1) * along);
+    const ox = (-dy / l) * half;
+    const oy = (dx / l) * half;
+    const z = z0 + (z1 - z0) * along;
+    r.position.setXYZ(p * 2, px(x + ox), py(y + oy), z);
+    r.position.setXYZ(p * 2 + 1, px(x - ox), py(y - oy), z);
+  }
+  r.position.needsUpdate = true;
+}
+
+/* --------------------------------------------------------------------- sail */
+
+const ROWS = 14;
+const COLS = 10;
+/** The sail's picture has this much room round it, design units; the cloth reaches a little into it. */
+const ROOM = 6;
+const REACH = 1.05;
+
+interface Sail {
+  geometry: THREE.BufferGeometry;
+  position: THREE.BufferAttribute;
+  /** Flat, each vertex: across and down the sail (design units from its middle), and how far out, -1 to 1. */
+  flat: Float32Array;
+}
+
+function makeSail(): Sail {
+  const geometry = new THREE.BufferGeometry();
+  const n = (ROWS + 1) * (COLS + 1);
+  const position = new THREE.BufferAttribute(new Float32Array(n * 3), 3);
+  position.setUsage(THREE.DynamicDrawUsage);
+  const flat = new Float32Array(n * 3);
+  const uv = new Float32Array(n * 2);
+  const nose = -SAIL.h * 0.4;
+  const crossY = nose + SAIL.h * SAIL.cross;
+  let k = 0;
+  for (let r = 0; r <= ROWS; r++) {
+    const v = r / ROWS;
+    const half = (SAIL.w / 2) * (v < SAIL.cross ? v / SAIL.cross : (1 - v) / (1 - SAIL.cross));
+    for (let c = 0; c <= COLS; c++, k++) {
+      const out = (c / COLS) * 2 - 1;
+      const x = out * half * REACH;
+      const y = crossY + (nose + v * SAIL.h - crossY) * REACH;
+      flat.set([x, y, out], k * 3);
+      uv.set(
+        [
+          (x + SAIL.w / 2 + ROOM) / (SAIL.w + ROOM * 2),
+          1 - (y - nose + ROOM) / (SAIL.h + ROOM * 2),
+        ],
+        k * 2,
+      );
+    }
+  }
+  const index: number[] = [];
+  for (let r = 0; r < ROWS; r++)
+    for (let c = 0; c < COLS; c++) {
+      const a = r * (COLS + 1) + c;
+      const b = a + COLS + 1;
+      index.push(a, b, a + 1, a + 1, b, b + 1);
+    }
+  geometry.setAttribute("position", position);
+  geometry.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+  geometry.setIndex(index);
+  return { geometry, position, flat };
+}
+
+/** The cloth: its wings fold back off the spine and its panels fill, as the wind has it. */
+function fillSail(s: Sail, full: number, slip: number, t: number): void {
+  const fold = 0.12 + 0.3 * full;
+  const lean = Math.max(-0.16, Math.min(0.16, slip * 0.0007));
+  for (let k = 0; k < s.flat.length / 3; k++) {
+    const x = s.flat[k * 3];
+    const y = s.flat[k * 3 + 1];
+    const out = s.flat[k * 3 + 2];
+    const wing = Math.abs(x);
+    const panel = Math.sin(Math.PI * Math.abs(out)) * (wing / (Math.abs(out) || 1)) * 0.13 * full;
+    const flap = Math.sin(t * 7.5 - y * 0.09 + (x > 0 ? 0 : 1.7)) * out * out * 0.7 * full;
+    const z = -wing * (fold + Math.sign(x) * lean) - panel + flap;
+    s.position.setXYZ(k, x * U, -y * U, z * U);
+  }
+  s.position.needsUpdate = true;
+  s.geometry.computeVertexNormals();
+}
+
+/** A bow: two triangles meeting at a knot, or the cloth inside their outline. */
+function bowGeometry(inside: boolean): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry();
+  const w = 9.5 * U;
+  const h = 4.8 * U;
+  // Inside, each corner moves toward its triangle's middle.
+  const k = inside ? 0.46 : 1;
+  const mid = (w * 2) / 3;
+  const x0 = mid * (1 - k);
+  const x1 = mid + (w - mid) * k;
+  const y = h * k;
+  const p = [x0, 0, 0, x1, y, 0, x1, -y, 0, -x0, 0, 0, -x1, -y, 0, -x1, y, 0];
+  g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(p), 3));
+  g.setAttribute(
+    "normal",
+    new THREE.BufferAttribute(
+      new Float32Array(18).map((_, i) => (i % 3 === 2 ? 1 : 0)),
+      3,
+    ),
+  );
+  g.setIndex([0, 2, 1, 3, 5, 4]);
+  return g;
+}
+
+/** The sail's soft shadow, white on black (an alpha map reads its green). */
+function shadowMap(): THREE.CanvasTexture {
+  const c = document.createElement("canvas");
+  c.width = 128;
+  c.height = 160;
+  const ctx = c.getContext("2d")!;
+  ctx.fillStyle = "#000000";
+  ctx.fillRect(0, 0, 128, 160);
+  ctx.shadowColor = "#ffffff";
+  ctx.shadowBlur = 18;
+  ctx.shadowOffsetX = 400;
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath();
+  ctx.moveTo(64 - 400, 34);
+  ctx.lineTo(96 - 400, 67);
+  ctx.lineTo(64 - 400, 126);
+  ctx.lineTo(32 - 400, 67);
+  ctx.closePath();
+  ctx.fill();
+  return new THREE.CanvasTexture(c);
+}
+
+interface KiteProps {
+  rig: Rig;
+  /** The card whose reverse it flies over. */
+  index: number;
+  /** The sail, printed in the reverse's own inks. */
+  sail: THREE.Texture;
+  reducedMotion: boolean;
+  /** The text list hides the stage: the kite stops waking the renderer. */
+  covered: boolean;
+}
+
+/**
+ * The kite over the Interests reverse. lib/pack/kite.ts flies it; this draws
+ * it, a little off the paper: a sail that fills and folds, its line from the
+ * printed hands, its tail of bows. Thrown up as the card turns to it. With
+ * reduced motion it stands still. Looked at, never raycast: presses reach the
+ * reverse, and the scene reads the sky from its uv (skyAt).
+ */
+export function Kite({ rig, index, sail, reducedMotion, covered }: KiteProps) {
+  const invalidate = useThree((s) => s.invalidate);
+  const root = useRef<THREE.Group>(null);
+  const body = useRef<THREE.Group>(null);
+  const cloth = useRef<THREE.Group>(null);
+  const shadow = useRef<THREE.Mesh>(null);
+  const bows = useRef<(THREE.Group | null)[]>([]);
+  /** Drawn once while still inside the sealed pack, so the first turn to this reverse builds nothing. */
+  const drawn = useRef(false);
+  const flight = useMemo(() => createKite(), []);
+  /** Whether the reverse showed on the last frame, and the card's bearing then. */
+  const shown = useRef({ up: false, bearing: 0, sway: 0, since: 0 });
+
+  // Uncovered, it flies on.
+  useEffect(() => {
+    if (!covered) invalidate();
+  }, [covered, invalidate]);
+  useEffect(() => {
+    rig.kite.flight = flight;
+    return () => {
+      rig.kite.flight = null;
+    };
+  }, [rig, flight]);
+
+  const geo = useMemo(
+    () => ({
+      sail: makeSail(),
+      line: ribbon(LINE_NODES),
+      edge: ribbon(LINE_NODES),
+      tail: ribbon(TAIL_NODES),
+      bow: bowGeometry(false),
+      bowFill: bowGeometry(true),
+      shadow: new THREE.PlaneGeometry(128 * U, 160 * U),
+    }),
+    [],
+  );
+  useEffect(
+    () => () => {
+      for (const g of [geo.sail, geo.line, geo.edge, geo.tail]) g.geometry.dispose();
+      for (const g of [geo.bow, geo.bowFill, geo.shadow]) g.dispose();
+    },
+    [geo],
+  );
+  const mats = useMemo(() => {
+    const print = (color: string) =>
+      new THREE.MeshPhysicalMaterial({
+        color,
+        roughness: 0.9,
+        envMapIntensity: 0.08,
+        side: THREE.DoubleSide,
+      });
+    const cloth = print("#ffffff");
+    cloth.map = sail;
+    cloth.transparent = true;
+    cloth.alphaTest = 0.02;
+    return {
+      cloth,
+      ink: print(INK),
+      yellow: print(YELLOW),
+      paper: print(PAPER),
+      shade: new THREE.MeshBasicMaterial({
+        color: "#241222",
+        alphaMap: shadowMap(),
+        transparent: true,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    };
+  }, [sail]);
+  useEffect(
+    () => () => {
+      mats.shade.alphaMap?.dispose();
+      Object.values(mats).forEach((m) => m.dispose());
+    },
+    [mats],
+  );
+
+  useFrame((_, dt) => {
+    // Only the reverse shows it, and it fades with its card.
+    const up = Math.cos(rig.flip[index].v * Math.PI) * Math.cos(rig.grab[index].v) < 0.05;
+    const first = rig.cardsInPack && !drawn.current;
+    if (root.current) root.current.visible = up || first;
+    const was = shown.current;
+    const bearing = rig.flip[index].v * Math.PI + rig.cardTilt[index].y;
+    if (!up) {
+      was.up = false;
+      rig.kite.lead = null;
+      if (!first) return;
+    } else if (!was.up) {
+      was.up = true;
+      was.since = 0;
+      was.sway = 0;
+      was.bearing = bearing;
+      if (!reducedMotion) launchKite(flight);
+    }
+    if (!reducedMotion && up && !covered) {
+      was.since += dt;
+      // The card's own turning reaches the kite as wind, once it is well up.
+      const rate = dt > 0 ? (bearing - was.bearing) / dt : 0;
+      was.sway += (Math.max(-3.4, Math.min(3.4, rate)) - was.sway) * Math.min(1, dt * 10);
+      was.bearing = bearing;
+      stepKite(
+        flight,
+        { lead: rig.kite.lead, sway: was.sway * Math.min(1, Math.max(0, was.since - 0.5) / 0.5) },
+        dt,
+      );
+      invalidate();
+    }
+
+    const o = rig.opacity[index].v;
+    for (const m of [mats.cloth, mats.ink, mats.yellow, mats.paper]) {
+      if (m.opacity === o) continue;
+      m.opacity = o;
+      m.transparent = o < 1 || m === mats.cloth;
+      m.depthWrite = o >= 0.999;
+    }
+    mats.shade.opacity = o * 0.2;
+
+    const k = flight;
+    const lift = Z.sail + 0.05 * k.full;
+    // The line runs under the sail, below its folded wings, to the bridle.
+    layRibbon(geo.edge, k.line, WIDTH.edge, Z.hands, Z.bridle, 0.4);
+    layRibbon(geo.line, k.line, WIDTH.line, Z.hands + 0.004, Z.bridle + 0.006);
+    layRibbon(geo.tail, k.tail, WIDTH.tail, lift - 0.02, Z.tail, 0.7);
+    fillSail(geo.sail, k.full, k.slip, k.t);
+    if (body.current && cloth.current) {
+      body.current.position.set(px(k.x), py(k.y), lift);
+      body.current.rotation.z = -k.a;
+      // It banks into a slip, and pitches back as it fills.
+      cloth.current.rotation.set(
+        -0.1 - 0.16 * k.full,
+        Math.max(-0.5, Math.min(0.5, -k.slip * 0.0017)),
+        0,
+      );
+    }
+    if (shadow.current) {
+      // The key light is up and to the right.
+      shadow.current.position.set(px(k.x - 10), py(k.y + 15), 0.006);
+      shadow.current.rotation.z = -k.a;
+      shadow.current.scale.x = Math.cos(Math.max(-0.5, Math.min(0.5, k.slip * 0.0017)));
+    }
+    BOWS.forEach((at, i) => {
+      const g = bows.current[i];
+      if (!g) return;
+      const n = k.tail[at];
+      const a = k.tail[at - 1];
+      const b = k.tail[Math.min(TAIL_NODES - 1, at + 1)];
+      const f = at / (TAIL_NODES - 1);
+      g.position.set(px(n.x), py(n.y), lift - 0.016 + (Z.tail - lift) * f);
+      // Across the tail, and turning on it as it ripples.
+      g.rotation.z = -Math.atan2(b.y - a.y, b.x - a.x) + Math.PI / 2;
+      const turn = Math.sin(k.t * 1.9 - i * 1.4) * 0.5;
+      g.scale.set(Math.cos(turn) * (1 - 0.06 * i), 1 - 0.06 * i, 1);
+    });
+  });
+
+  const quiet = () => null;
+  return (
+    <group ref={root}>
+      <mesh
+        ref={shadow}
+        geometry={geo.shadow}
+        material={mats.shade}
+        renderOrder={1}
+        raycast={quiet}
+      />
+      <mesh
+        geometry={geo.edge.geometry}
+        material={mats.paper}
+        frustumCulled={false}
+        raycast={quiet}
+        receiveShadow
+      />
+      <mesh
+        geometry={geo.line.geometry}
+        material={mats.ink}
+        frustumCulled={false}
+        raycast={quiet}
+        receiveShadow
+      />
+      <mesh
+        geometry={geo.tail.geometry}
+        material={mats.ink}
+        frustumCulled={false}
+        raycast={quiet}
+        receiveShadow
+      />
+      {BOWS.map((at, i) => (
+        <group
+          key={at}
+          ref={(g) => {
+            bows.current[i] = g;
+          }}
+        >
+          <mesh geometry={geo.bow} material={mats.ink} raycast={quiet} />
+          {i % 2 === 1 && (
+            <mesh
+              geometry={geo.bowFill}
+              material={mats.yellow}
+              position={[0, 0, 0.004]}
+              raycast={quiet}
+            />
+          )}
+        </group>
+      ))}
+      <group ref={body}>
+        <group ref={cloth}>
+          <mesh
+            geometry={geo.sail.geometry}
+            material={mats.cloth}
+            frustumCulled={false}
+            renderOrder={2}
+            raycast={quiet}
+            onAfterRender={() => {
+              drawn.current = true;
+            }}
+          />
+        </group>
+      </group>
+    </group>
+  );
+}

@@ -6,6 +6,7 @@
  * for the values it derives from the hand (tear progress, the smoothed hand).
  */
 import type * as THREE from "three";
+import type { Kite } from "./kite";
 import { pose, type Pose } from "./layout";
 import { PACK, TEAR } from "./tunables";
 
@@ -116,6 +117,8 @@ export interface Rig {
   /** Turn about the card's horizontal axis in radians while grabbed; settles to 0 (or a full turn). */
   grab: { v: number }[];
   cardTilt: Tilt[];
+  /** The Interests reverse's kite: where the pointer leads it, and its flight once it is drawn (lib/pack/kite.ts). */
+  kite: { lead: { x: number; y: number } | null; flight: Kite | null };
   /** Hover lift per card (world units), desktop hand only. */
   lift: { v: number }[];
   /** 0..1 opacity per card (receded cards sit at .55). */
@@ -176,6 +179,7 @@ export function createRig(count: number): Rig {
     flip: Array.from({ length: count }, () => ({ v: 0 })),
     grab: Array.from({ length: count }, () => ({ v: 0 })),
     cardTilt: Array.from({ length: count }, () => tilt()),
+    kite: { lead: null, flight: null },
     lift: Array.from({ length: count }, () => ({ v: 0 })),
     opacity: Array.from({ length: count }, () => ({ v: 1 })),
     cardsInPack: true,

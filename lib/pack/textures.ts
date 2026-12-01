@@ -14,7 +14,6 @@ import {
 } from "../cards";
 import { CARD, PACK } from "./tunables";
 import { drawMark } from "./mark";
-import { PAIR_KINDS } from "./pairs";
 import {
   CALENDAR_INK,
   monthLabels,
@@ -654,10 +653,10 @@ export function drawBackScene(
 
 /**
  * Card reverse: the mark and the number, a heading, a few plain sentences or
- * rows (the On GitHub card adds its calendar, Interests leaves its lower part
- * to the game), and a scene below (drawBackScene). No frames or rules: they
- * carried nothing (2026-11-30). `blank` keeps only the paper: the clean sheet
- * that flies into the camera when a card unfolds into a page.
+ * rows (the On GitHub card adds its calendar), and a scene below
+ * (drawBackScene). No frames or rules: they carried nothing (2026-11-30).
+ * `blank` keeps only the paper: the clean sheet that flies into the camera
+ * when a card unfolds into a page.
  */
 export function drawCardBack(
   card: Card,
@@ -899,106 +898,6 @@ function drawCalendar(
     upper: true,
   });
   return y + 30;
-}
-
-/* ------------------------------------------------------------- the pairs game */
-
-/** The tiles' satin grey (their backs are metal, see pair-tiles.tsx), and the mark pressed into it. */
-const TILE_METAL = "#c9cbce";
-const TILE_MARK = "#7d8187";
-const TILE_MARK_FILL = "#dcdee0";
-/** The edge of a pair that has been found. */
-const TILE_FOUND = "#b4b7bb";
-
-/** One cell of the tiles' atlas, in px: a card's proportions. */
-export const PAIR_CELL = { w: 252, h: 352, cols: 4, rows: 4 };
-/** The tiles' shared back is the atlas's last drawn cell; a found pair's pictures have their own. */
-export const PAIR_BACK = PAIR_KINDS * 2;
-/** Each picture's crop, as fractions of its source: the part that reads at 60 px. */
-const PAIR_CROPS = [
-  { x: 0.21, y: 0.25, w: 0.54 },
-  { x: 0.41, y: 0.12, w: 0.54 },
-  { x: 0.075, y: 0.3, w: 0.54 },
-  { x: 0.475, y: 0.18, w: 0.5 },
-  { x: 0.425, y: 0.18, w: 0.5 },
-  { x: 0.1, y: 0.15, w: 0.8 },
-];
-
-/**
- * The tiles' pictures: the five cards' art and the pack's front, once on
- * white stock, once on grey for a pair that has been found, and the shared
- * back in satin grey with the mark pressed into it.
- */
-export function drawPairsAtlas(
-  sources: readonly (HTMLImageElement | HTMLCanvasElement | null)[],
-  fonts: Fonts,
-): HTMLCanvasElement {
-  const { w, h, cols, rows } = PAIR_CELL;
-  const [c, ctx] = canvas(w * cols, h * rows);
-  const cell = (k: number, draw: () => void) => {
-    ctx.save();
-    ctx.translate((k % cols) * w, Math.floor(k / cols) * h);
-    ctx.beginPath();
-    ctx.rect(0, 0, w, h);
-    ctx.clip();
-    draw();
-    ctx.restore();
-  };
-  sources.forEach((img, kind) => {
-    for (const found of [false, true]) {
-      cell(kind + (found ? PAIR_KINDS : 0), () => {
-        ctx.fillStyle = found ? TILE_FOUND : "#ffffff";
-        ctx.fillRect(0, 0, w, h);
-        const pad = 11;
-        rrect(ctx, pad, pad, w - pad * 2, h - pad * 2, 12);
-        ctx.clip();
-        ctx.fillStyle = TILE_METAL;
-        ctx.fillRect(0, 0, w, h);
-        if (!img) return;
-        const crop = PAIR_CROPS[kind];
-        const iw = img instanceof HTMLImageElement ? img.naturalWidth : img.width;
-        const ih = img instanceof HTMLImageElement ? img.naturalHeight : img.height;
-        const sw = iw * crop.w;
-        const sh = (sw * (h - pad * 2)) / (w - pad * 2);
-        ctx.drawImage(
-          img,
-          iw * crop.x,
-          Math.min(ih * crop.y, ih - sh),
-          sw,
-          sh,
-          pad,
-          pad,
-          w - pad * 2,
-          h - pad * 2,
-        );
-      });
-    }
-  });
-  cell(PAIR_BACK, () => {
-    // Neutral silver with a lit edge and a shaded one: a plate, not a box.
-    ctx.fillStyle = diagonalGradient(ctx, 0, 0, w, h, [
-      [0, "#dfe0e2"],
-      [0.32, "#c9cbce"],
-      [0.5, "#e6e7e9"],
-      [0.72, "#c6c8cb"],
-      [1, "#d8dadc"],
-    ]);
-    ctx.fillRect(0, 0, w, h);
-    const bevel = ctx.createLinearGradient(0, 0, w, h);
-    bevel.addColorStop(0, "rgba(255,255,255,0.95)");
-    bevel.addColorStop(0.45, "rgba(255,255,255,0)");
-    bevel.addColorStop(0.55, "rgba(70,72,78,0)");
-    bevel.addColorStop(1, "rgba(70,72,78,0.4)");
-    ctx.strokeStyle = bevel;
-    ctx.lineWidth = 5;
-    rrect(ctx, 2.5, 2.5, w - 5, h - 5, 17);
-    ctx.stroke();
-    // The mark pressed in: a light edge below it, then the mark itself.
-    const x = w / 2 - 60;
-    drawMark(ctx, x, h / 2 - 50, 120, fonts.sans, "#f4f5f6", TILE_MARK_FILL);
-    drawMark(ctx, x, h / 2 - 52, 120, fonts.sans, TILE_MARK, TILE_MARK_FILL);
-  });
-  return c;
 }
 
 /** Seeded pixel field for the pouch (design: seed 7, LCG, 28 px grid, 20 × 25 cells). */

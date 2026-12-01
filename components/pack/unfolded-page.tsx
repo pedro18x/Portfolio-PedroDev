@@ -62,6 +62,22 @@ function Meta({ children }: { children: React.ReactNode }) {
   );
 }
 
+/** A sentence with some of its words as a link. */
+function Linked({ text, link }: { text: string; link: TimelineEntry["link"] }) {
+  const at = link ? text.indexOf(link.words) : -1;
+  if (!link || at < 0) return <>{text}</>;
+  return (
+    <>
+      {text.slice(0, at)}
+      <a href={link.url} target="_blank" rel="noopener noreferrer" className="text-[#272a29]">
+        {link.words}
+        <span className="sr-only"> (opens in a new tab)</span>
+      </a>
+      {text.slice(at + link.words.length)}
+    </>
+  );
+}
+
 const ENTRY_GRID = "grid gap-2 sm:grid-cols-[10.5rem_minmax(0,1fr)] sm:gap-6";
 
 function Entry({ entry }: { entry: TimelineEntry }) {
@@ -99,7 +115,7 @@ function Entry({ entry }: { entry: TimelineEntry }) {
         </p>
         {(entry.summary || entry.description) && (
           <p className="mt-1.5 text-[16px] leading-[1.55] text-[#4d524c]">
-            {entry.summary ?? entry.description}
+            <Linked text={entry.summary ?? entry.description ?? ""} link={entry.link} />
           </p>
         )}
         {entry.bullets && (

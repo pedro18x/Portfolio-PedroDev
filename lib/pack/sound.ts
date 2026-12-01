@@ -437,20 +437,6 @@ export function scorePutBack(tl: Scorable, duration: number): void {
   tl.call(landing(MIX.land, MIX.landClick), undefined, duration * 0.58);
 }
 
-/** Every pair found: the fan's riffle, rising, one for each. */
-export function playWin(count: number): void {
-  for (let i = 0; i < count; i++)
-    setTimeout(
-      () =>
-        playHit(MIX.win, {
-          playbackRate: 0.94 + 0.05 * i,
-          retrigger: "overlap",
-          cooldownMs: 0,
-        }),
-      i * 55,
-    );
-}
-
 /** Development only: the lab's "In sequence", with the real timeline's gaps. */
 export function previewOpening(): void {
   resetSeam();

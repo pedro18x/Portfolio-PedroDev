@@ -83,7 +83,7 @@ test.describe("the sound mix", () => {
     expect(MIX.browse.lufs).toBeLessThan(MIX.step.lufs);
     expect(MIX.pageSwap.lufs).toBeLessThan(MIX.expand.lufs);
     expect(MIX.error.lufs).toBeLessThan(MIX.sent.lufs);
-    expect(MIX.miss.lufs).toBeLessThan(MIX.tile.lufs);
+    expect(MIX.loop.lufs).toBeLessThan(MIX.turn.lufs);
   });
 
   test("the riffle rises as the cards land and falls as they gather", () => {
