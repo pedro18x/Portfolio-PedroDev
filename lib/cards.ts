@@ -104,7 +104,8 @@ export const cards: Card[] = [
     frontSummary: "Software engineer\nfrom Brazil.",
     reverseHeading: "Hi, I'm Pedro.",
     reverseBody: [
-      "I'm a software engineer from Brazil, working at Maestro. I\u00A0have a bachelor's in Computer Science from UNIPÊ.",
+      "I'm a software engineer from Brazil, working at Maestro. I\u00A0go wherever the problem is.",
+      "No holographic version of me exists. Yet.",
     ],
     primaryAction: { kind: "unfold", label: "Write to me", route: "/contact" },
     artAsset: "desk",
