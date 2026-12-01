@@ -7,9 +7,10 @@ import type { Card } from "@/lib/cards";
 import { precompile } from "@/lib/pack/compile";
 import { cubicBezier } from "@/lib/pack/entrance";
 import type { Rig } from "@/lib/pack/rig";
+import { standIn } from "@/lib/pack/stand-in";
 import { artWindow, layoutOf } from "@/lib/pack/textures";
 import { CARD } from "@/lib/pack/tunables";
-import { Kite } from "./kite";
+import { Kite, kitePrint, kiteShade } from "./kite";
 import type { CardTextures } from "./textures-hook";
 
 /** The UI curve (`--ease-strong`), for the calendar print's crossfade. */
@@ -72,7 +73,17 @@ function sharpenMap(m: THREE.Material): void {
   };
 }
 
+/**
+ * A film too thin to see, on the fronts that have none: with it, and with a
+ * stand-in in every slot, the five fronts are one shader program where each
+ * rarity used to be its own. A first visit builds every program from
+ * nothing, and these are the heavy ones (about a quarter of a second each
+ * on this machine, several times that on a phone).
+ */
+const NO_FILM = 1e-4;
+
 function frontMaterial(card: Card): THREE.MeshPhysicalMaterial {
+  const { print, mask } = standIn();
   const m = new THREE.MeshPhysicalMaterial({
     color: "#e9ebe3",
     roughness: 1, // roughness comes from the mask
@@ -80,6 +91,15 @@ function frontMaterial(card: Card): THREE.MeshPhysicalMaterial {
     envMapIntensity: 0.5,
     transparent: true,
     alphaTest: 0.02,
+    map: print,
+    metalnessMap: mask,
+    roughnessMap: mask,
+    // Every front has every slot; the masks a card does not draw stay white
+    // (a flat bump, a whole clearcoat) and change nothing.
+    bumpMap: mask,
+    clearcoatMap: mask,
+    iridescenceMap: mask,
+    iridescence: NO_FILM,
   });
   switch (card.rarity) {
     case "uncommon":
@@ -127,7 +147,14 @@ function frontMaterial(card: Card): THREE.MeshPhysicalMaterial {
  * cards get a thin foil laminate on top of it (see foilMaterial).
  */
 function artMaterial(): THREE.MeshBasicMaterial {
-  return new THREE.MeshBasicMaterial({ color: "#d9ded6", toneMapped: false, transparent: true });
+  const { print, mask } = standIn();
+  return new THREE.MeshBasicMaterial({
+    color: "#d9ded6",
+    toneMapped: false,
+    transparent: true,
+    map: print,
+    alphaMap: mask,
+  });
 }
 
 /**
@@ -153,6 +180,11 @@ function foilMaterial(card: Card): THREE.MeshPhysicalMaterial | null {
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     toneMapped: false,
+    alphaMap: standIn().mask,
+    iridescenceThicknessMap: standIn().mask,
+    // Only the Special Rare is embossed; the others keep the flat stand-in,
+    // so the three films are one program.
+    bumpMap: standIn().mask,
   });
   return m;
 }
@@ -242,6 +274,7 @@ export function CardMesh({
           roughness: 0.9,
           metalness: 0,
           envMapIntensity: 0.08,
+          map: standIn().print,
         });
         sharpenMap(m);
         return m;
@@ -253,6 +286,33 @@ export function CardMesh({
     [card],
   );
   useEffect(() => () => Object.values(mats).forEach((m) => m?.dispose()), [mats]);
+  // The art changes hands from its poster to its loop, and a material that
+  // samples a video is another program (it decodes the frame's colours
+  // itself). One hidden twin holds that program from the first background
+  // link on, so the first loop to start finds it ready.
+  const loopTwin = useMemo(() => {
+    if (index !== 0) return null;
+    const loop = new THREE.VideoTexture(document.createElement("video"));
+    loop.colorSpace = THREE.SRGBColorSpace;
+    return Object.assign(mats.art.clone(), { map: loop });
+  }, [mats, index]);
+  useEffect(
+    () => () => {
+      loopTwin?.map?.dispose();
+      loopTwin?.dispose();
+    },
+    [loopTwin],
+  );
+  // The kite is made when its sail has loaded, seconds in: its two programs
+  // are held from the first link on the same way.
+  const kiteTwins = useMemo(
+    () =>
+      card.id === "interests"
+        ? [kitePrint("#ffffff", standIn().print), kiteShade(standIn().mask)]
+        : null,
+    [card.id],
+  );
+  useEffect(() => () => kiteTwins?.forEach((m) => m.dispose()), [kiteTwins]);
   // Clean paper laid over the printed reverse: it fades in as the card flies
   // into the page and out once the page has gone, so the print never cuts.
   const veilMat = useMemo(
@@ -311,7 +371,7 @@ export function CardMesh({
     }
     mats.front.metalnessMap = masks.metal;
     mats.front.roughnessMap = masks.rough;
-    if (mats.front.iridescence > 0) mats.front.iridescenceMap = masks.irid;
+    if (mats.front.iridescence > NO_FILM) mats.front.iridescenceMap = masks.irid;
     if (masks.bump) mats.front.bumpMap = masks.bump;
     if (masks.clearcoat) mats.front.clearcoatMap = masks.clearcoat;
     mats.front.needsUpdate = true;
@@ -469,6 +529,10 @@ export function CardMesh({
             castShadow
             receiveShadow
           />
+          {loopTwin && <mesh geometry={geometry.face} material={loopTwin} visible={false} />}
+          {kiteTwins?.map((m, k) => (
+            <mesh key={k} geometry={geometry.face} material={m} visible={false} />
+          ))}
           {mats.foil && (
             <mesh
               geometry={geometry.face}

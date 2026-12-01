@@ -17,7 +17,7 @@ import {
 import * as THREE from "three";
 import { cards } from "@/lib/cards";
 import { cardEdgeGeometry, cardFaceGeometry } from "@/lib/pack/card-geometry";
-import { precompile } from "@/lib/pack/compile";
+import { linksSettled, precompile, precompileWithFades, whenDrawn } from "@/lib/pack/compile";
 import {
   beginGesture,
   ClickSuppressor,
@@ -30,11 +30,14 @@ import { buildStudioEnvironment } from "@/lib/pack/environment";
 import { handOwner } from "@/lib/pack/hand-owner";
 import {
   handPose,
+  handStepPx,
   isMobile,
   liftAlong,
   lowPowerDevice,
   packPose,
+  pose,
   worldPerPx,
+  type Pose,
 } from "@/lib/pack/layout";
 import { applyPose, tearY, type Rig, type Tilt, type Vec3 } from "@/lib/pack/rig";
 import { ensureSpin, packFacing, spinBy } from "@/lib/pack/spin";
@@ -179,6 +182,8 @@ function HandProxies({
   );
 }
 
+/** Milliseconds between one loop's first start and the next on a phone. */
+const VIDEO_STAGGER_MS = 220;
 const GITHUB_INDEX = cards.findIndex((c) => c.id === "github");
 const INTERESTS_INDEX = cards.findIndex((c) => c.id === "interests");
 const cellWorld = new THREE.Vector3();
@@ -276,15 +281,26 @@ function useStudios(
     const special = buildStudioEnvironment(generator, "special");
     generator.dispose();
     if (pmrem.current === generator) pmrem.current = null;
-    scene.environment = cards;
     setRest({ cards, special });
     invalidate();
     return () => {
-      scene.environment = null;
+      setRest(null);
       cards.dispose();
       special.dispose();
     };
-  }, [later, scene, invalidate, gl, generation]);
+  }, [later, invalidate, gl, generation]);
+  // The scene is never without a studio: the pouch's stands in for the
+  // cards' until theirs is made. Whether a material reflects a studio at all
+  // is part of its shader program, so with none at first every card was
+  // linked again when theirs arrived, during the entrance. All three are the
+  // same size and kind: handing over changes a texture, not a program.
+  useEffect(() => {
+    scene.environment = rest?.cards ?? pouch;
+    invalidate();
+    return () => {
+      scene.environment = null;
+    };
+  }, [scene, rest, pouch, invalidate]);
   return { pouch, cards: rest?.cards ?? null, special: rest?.special ?? null };
 }
 
@@ -697,29 +713,58 @@ function SceneContent({
     scene.visible = false;
     if (cardsGroup.current) cardsGroup.current.visible = false;
   }, [scene]);
+  // The pack's programs are linked in the background and the scene drawn
+  // once they are: drawn straight away, its first frame waited on the driver
+  // for each of them (1.2 s of a busy main thread at a quarter of this
+  // machine's speed, while the page was still loading everything else).
   useEffect(() => {
     if (!textures.pouch || !studios.pouch || announced.current) return;
+    let alive = true;
+    // Visible while the programs are requested: the lights are read from it.
     scene.visible = true;
-    for (const child of scene.children)
-      if (child !== cardsGroup.current) gl.compile(child, camera, scene);
-    armed.current = true;
-    invalidate();
+    scene.children
+      .filter((child) => child !== cardsGroup.current)
+      .forEach((child) => precompile(gl, child, camera, scene).catch(() => {}));
+    // The cards with them, fades included: behind the opening still, where
+    // the driver's work costs no frame. Requested later they were built
+    // during the entrance (a frame of 0.2 s on this machine as the pack
+    // turned), or during the opening if that came first.
+    const g = cardsGroup.current;
+    if (g) precompileWithFades(gl, g, camera, scene).catch(() => {});
+    scene.visible = false;
+    // Everything asked for so far, the pouch's fading twins among them.
+    linksSettled().then(() => {
+      if (!alive || announced.current) return;
+      scene.visible = true;
+      // The cards are drawn in this first frame too, unseen inside the
+      // pack: a linked program still pays for its first draw (the driver
+      // builds its pipeline then, 0.3 s for the cards here), and this frame
+      // is the one the still covers.
+      if (g) g.visible = true;
+      armed.current = true;
+      invalidate();
+    });
+    return () => {
+      alive = false;
+    };
   }, [textures.pouch, studios.pouch, gl, scene, camera, invalidate]);
   useFrame(() => {
     if (!armed.current || announced.current) return;
     announced.current = true;
     armed.current = false;
-    // After this frame is presented.
+    // After this frame is issued, and once the GPU has drawn it.
     requestAnimationFrame(() => {
-      onReady();
-      setAfterReady(true);
+      whenDrawn(gl, () => {
+        onReady();
+        setAfterReady(true);
+      });
     });
   });
   useEffect(() => {
     const g = cardsGroup.current;
     if (!studios.special || !g) return;
     let alive = true;
-    precompile(gl, g, camera, scene).then(() => {
+    precompileWithFades(gl, g, camera, scene).then(() => {
       if (!alive) return;
       g.visible = true;
       invalidate();
@@ -752,7 +797,7 @@ function SceneContent({
     };
     let frame = requestAnimationFrame(() => {
       frame = requestAnimationFrame(() => {
-        precompile(gl, g, camera, scene).then(() => {
+        precompileWithFades(gl, g, camera, scene).then(() => {
           if (!alive) return;
           g.children.forEach((c) => (c.visible = false));
           g.visible = true;
@@ -780,6 +825,8 @@ function SceneContent({
     [geometry],
   );
 
+  /** The loops that have started once (a phone starts them one after another). */
+  const videosBegun = useRef(new Set<number>());
   // One owner for playback, including live preference and visibility changes.
   // Pausing keeps the approved artwork's current frame, or its loaded poster.
   // Every loop also runs while the sealed pack shows it on its cover.
@@ -791,17 +838,36 @@ function SceneContent({
         state.phase === "opening" || state.phase === "hand" || state.phase === "inspecting";
       const packShown =
         state.phase === "arriving" || state.phase === "sealed" || state.phase === "tearing";
-      textures.cards!.videos.forEach((t) => {
-        const v = t.image as HTMLVideoElement;
+      starting.forEach(clearTimeout);
+      starting.length = 0;
+      // A phone starts its loops one after another, the middle card first
+      // (the front of the cover's fan, the focus of the hand): five decoders
+      // starting in one frame stalled it as the pack landed. A loop that has
+      // run once starts again at once.
+      let waiting = 0;
+      const order = [2, 1, 3, 0, 4].filter((i) => i < textures.cards!.videos.length);
+      order.forEach((i) => {
+        const v = textures.cards!.videos[i].image as HTMLVideoElement;
         if (hidden || !(shown || packShown)) v.pause();
-        else v.play().catch(() => {});
+        else if (!lowPower || videosBegun.current.has(i)) v.play().catch(() => {});
+        else
+          starting.push(
+            setTimeout(() => {
+              videosBegun.current.add(i);
+              v.play().catch(() => {});
+            }, waiting++ * VIDEO_STAGGER_MS),
+          );
       });
       if (!hidden) invalidate();
     };
+    const starting: ReturnType<typeof setTimeout>[] = [];
     onVisibility();
     document.addEventListener("visibilitychange", onVisibility);
-    return () => document.removeEventListener("visibilitychange", onVisibility);
-  }, [textures.cards, state.phase, reducedMotion, covered, invalidate]);
+    return () => {
+      starting.forEach(clearTimeout);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [textures.cards, state.phase, reducedMotion, covered, invalidate, lowPower]);
   useEffect(() => {
     if (process.env.NODE_ENV !== "production")
       (window as unknown as { __packGl?: unknown }).__packGl = gl;
@@ -1293,14 +1359,25 @@ function SceneContent({
    * A finger dragging across the hand on a phone: the fan follows it, from
    * wherever it was when the drag began (`from`, world units off its rest).
    */
-  const swipe = useRef<{ from: number; vx: number; lastX: number; lastT: number } | null>(null);
+  const swipe = useRef<{
+    /** The fan's place when the finger took it, in cards (a fraction mid-step). */
+    from: number;
+    /** Where the finger has it now. */
+    at: number;
+    /** What each card was off that fan by, eased out so the grab is never a jump. */
+    off: Pose[];
+    t0: number;
+    vx: number;
+    lastX: number;
+    lastT: number;
+  } | null>(null);
   /** The fan comes back to its focus from wherever the finger left it. */
   const settleHand = useCallback(() => {
     const s = stateRef.current;
     if (s.phase !== "hand") return;
     rig.cards.forEach((c, k) => {
       gsap.to(c, {
-        x: handPose(vp.current, k, s.focus).x,
+        ...handPose(vp.current, k, s.focus),
         // Reduced motion shortens the settle, never cuts it.
         duration: reducedMotion ? TIMING.reducedMotion : TIMING.gestureSettle,
         ease: "power3.out",
@@ -1374,14 +1451,32 @@ function SceneContent({
         cg.g = moveGesture(cg.g, e.clientX, e.clientY, e.timeStamp);
         const s = stateRef.current;
         if (cg.g.dragging && s.phase === "hand" && isMobile(vp.current)) {
-          // The fan follows the finger. Past either end it still moves, but
-          // less the further it is pulled: a spring, not a wall.
+          // The whole fan follows the finger: the card under it stays under
+          // it, and the leans, sizes and depths turn with it. Past either end
+          // it still moves, but less the further it is pulled: a spring, not
+          // a wall.
+          const stepPx = handStepPx(vp.current);
           if (!wasDragging) {
-            // The finger takes x only, from wherever the fan is now; a step's
-            // depth, scale and tilt finish on their own.
-            rig.cards.forEach((c) => gsap.killTweensOf(c, "x"));
+            // The finger takes the fan from wherever it is now (a step may
+            // still be landing): the fan's place is read off the focused
+            // card, and what is left over eases out under the finger.
+            rig.cards.forEach((c) => gsap.killTweensOf(c, "x,y,z,rz,s"));
+            const dxNow = rig.cards[s.focus].x / worldPerPx(vp.current);
+            const from = s.focus - Math.max(-1, Math.min(1, dxNow / stepPx));
             swipe.current = {
-              from: rig.cards[s.focus].x - handPose(vp.current, s.focus, s.focus).x,
+              from,
+              at: from,
+              off: rig.cards.map((c, k) => {
+                const p = handPose(vp.current, k, from);
+                return pose({
+                  x: c.x - p.x,
+                  y: c.y - p.y,
+                  z: c.z - p.z,
+                  rz: c.rz - p.rz,
+                  s: c.s - p.s,
+                });
+              }),
+              t0: e.timeStamp,
               vx: 0,
               lastX: e.clientX,
               lastT: e.timeStamp,
@@ -1395,14 +1490,23 @@ function SceneContent({
             sw.lastX = e.clientX;
             sw.lastT = e.timeStamp;
           }
-          let offset = sw.from + gestureDelta(cg.g).dx * worldPerPx(vp.current);
           const last = rig.cards.length - 1;
-          if ((s.focus === 0 && offset > 0) || (s.focus === last && offset < 0)) {
-            const limit = handPose(vp.current, 1, 0).x * HAND.overdrag;
-            offset = Math.sign(offset) * limit * (1 - Math.exp(-Math.abs(offset) / limit));
+          let at = sw.from - gestureDelta(cg.g).dx / stepPx;
+          const past = at < 0 ? -at : at > last ? at - last : 0;
+          if (past > 0) {
+            const give = HAND.overdrag * (1 - Math.exp(-past / HAND.overdrag));
+            at = at < 0 ? -give : last + give;
           }
+          sw.at = at;
+          const left = Math.exp(-(e.timeStamp - sw.t0) / HAND.grabEase);
           rig.cards.forEach((c, k) => {
-            c.x = handPose(vp.current, k, s.focus).x + offset;
+            const p = handPose(vp.current, k, at);
+            const o = sw.off[k];
+            c.x = p.x + o.x * left;
+            c.y = p.y + o.y * left;
+            c.z = p.z + o.z * left;
+            c.rz = p.rz + o.rz * left;
+            c.s = p.s + o.s * left;
           });
           invalidate();
         }
@@ -1433,16 +1537,20 @@ function SceneContent({
         swipe.current = null;
         if (isMobile(vp.current)) {
           // A swipe commits on distance or on speed: a short flick is enough.
-          // Otherwise, or at either end, the fan settles back where it was.
+          // A long one lands on the card the finger brought to the middle,
+          // however many it passed. Otherwise, or at either end, the fan
+          // settles back where it was.
           const s = stateRef.current;
           const stale = !sw || e.timeStamp - sw.lastT > 90;
           const flick = !stale && Math.abs(sw.vx) > GESTURE.flickVelocity && Math.abs(dx) > 12;
           const far = Math.abs(dx) > GESTURE.swipeDistance;
           const delta: 1 | -1 = (flick ? sw.vx < 0 : dx < 0) ? 1 : -1;
-          const canStep =
-            s.phase === "hand" && (delta > 0 ? s.focus < rig.cards.length - 1 : s.focus > 0);
-          if ((far || flick) && Math.abs(dx) > Math.abs(dy) && canStep)
-            dispatch({ type: "STEP", delta, via: "gesture" });
+          const last = rig.cards.length - 1;
+          const brought = sw ? Math.round(sw.at) : s.focus;
+          const stepped = (brought - s.focus) * delta > 0 ? brought : s.focus + delta;
+          const target = Math.max(0, Math.min(last, stepped));
+          if ((far || flick) && Math.abs(dx) > Math.abs(dy) && target !== s.focus)
+            dispatch({ type: "FOCUS", index: target, via: "gesture" });
           else settleHand();
         }
         return;
@@ -1819,7 +1927,7 @@ function SceneContent({
             backRange={card.id === "github" ? calendarRange : 0}
             reducedMotion={reducedMotion}
             covered={covered}
-            env={card.rarity === "special" ? studios.special : null}
+            env={card.rarity === "special" ? (studios.special ?? studios.pouch) : null}
             geometry={geometry}
             onPointerDown={onCardDown}
             onPointerMove={onCardMove}

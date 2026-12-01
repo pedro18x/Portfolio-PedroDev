@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { artSrc, cards, reverseScene } from "@/lib/cards";
 import { requestFirstImages } from "@/lib/pack/first-images";
-import { textureDpr } from "@/lib/pack/layout";
+import { lowPowerDevice, textureDpr } from "@/lib/pack/layout";
 import type { GithubSnapshot } from "@/lib/pack/github-card";
 import {
   drawArtMask,
@@ -64,12 +64,27 @@ export interface PackTextures {
   cards: CardTextures | null;
 }
 
-/** Yield to the browser between heavy canvas draws so the entrance keeps its frames. */
+/**
+ * Yield to the browser between heavy canvas draws: at most one a frame, and
+ * only once that frame is on screen. Where there is no requestIdleCallback
+ * (Safari, so every iPhone) the draws used to run back to back on a zero
+ * timeout, the whole stage in one burst as the pack landed. The timeout
+ * keeps a tab that stopped drawing frames from waiting for ever.
+ */
 const idle = () =>
   new Promise<void>((resolve) => {
-    if ("requestIdleCallback" in window)
-      (window as Window).requestIdleCallback(() => resolve(), { timeout: 120 });
-    else setTimeout(resolve, 0);
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      resolve();
+    };
+    requestAnimationFrame(() => {
+      if ("requestIdleCallback" in window)
+        (window as Window).requestIdleCallback(finish, { timeout: 120 });
+      else setTimeout(finish, 0);
+    });
+    setTimeout(finish, 400);
   });
 
 /**
@@ -285,7 +300,10 @@ export function usePackTextures(
         el.muted = true;
         el.loop = true;
         el.playsInline = true;
-        el.preload = "auto";
+        // A phone fetches each loop as it starts (the scene starts them one
+        // after another): five at once are 8 MB and five decoders in the
+        // moment the pack lands.
+        el.preload = lowPowerDevice() ? "none" : "auto";
         el.crossOrigin = "anonymous";
         const t = new THREE.VideoTexture(el);
         t.colorSpace = THREE.SRGBColorSpace;

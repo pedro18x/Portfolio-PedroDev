@@ -669,9 +669,49 @@ uniform float uCoverOn;`,
   const gl = useThree((s) => s.gl);
   const camera = useThree((s) => s.camera);
   const scene = useThree((s) => s.scene);
+  // The linking does not wait for the pack to rest: it runs in the
+  // background from the moment the pouch has its prints, through the
+  // entrance. Waiting for the loops, a pack opened as it landed (and on a
+  // phone the loops come seconds later) linked all of these inside the
+  // opening: three waits of a third to half a second each at a quarter of
+  // this machine's speed. Only the draws below wait for the rest.
+  const standIns = useRef<{ group: THREE.Group; linked: Promise<unknown> } | null>(null);
   useEffect(() => {
-    if (!arts || !textures || !env) return;
-    const ghosts = new THREE.Group();
+    if (!textures || !env) return;
+    const group = new THREE.Group();
+    const pairs: [THREE.MeshStandardMaterial, THREE.BufferGeometry][] = [
+      [mats.front, geo.front.geo],
+      [mats.back, geo.back.geo],
+      [mats.inner, geo.front.geo],
+      [mats.strip, geo.strip.geo],
+      [mats.stripBack, geo.strip.geo],
+    ];
+    for (const [m, g] of pairs) {
+      const c = m.clone();
+      c.onBeforeCompile = m.onBeforeCompile;
+      c.customProgramCacheKey = m.customProgramCacheKey;
+      c.transparent = true;
+      const ghost = new THREE.Mesh(g, c);
+      ghost.frustumCulled = false;
+      group.add(ghost);
+    }
+    // The programs are requested at once, and the lights are read from the
+    // scene as they are: it has to count as visible for that moment.
+    const shown = scene.visible;
+    scene.visible = true;
+    const linked = precompile(gl, group, camera, scene).catch(() => {});
+    scene.visible = shown;
+    standIns.current = { group, linked };
+    return () => {
+      standIns.current = null;
+      scene.remove(group);
+      group.traverse((o) => ((o as THREE.Mesh).material as THREE.Material | undefined)?.dispose());
+    };
+  }, [textures, env, mats, geo, gl, camera, scene]);
+  useEffect(() => {
+    const made = standIns.current;
+    if (!arts || !made) return;
+    const ghosts = made.group;
     let alive = true;
     let timer: ReturnType<typeof setTimeout>;
     const draw = (k: number) => {
@@ -686,33 +726,14 @@ uniform float uCoverOn;`,
       timer = setTimeout(() => draw(k + 1), 250);
     };
     timer = setTimeout(() => {
-      const pairs: [THREE.MeshStandardMaterial, THREE.BufferGeometry][] = [
-        [mats.front, geo.front.geo],
-        [mats.back, geo.back.geo],
-        [mats.inner, geo.front.geo],
-        [mats.strip, geo.strip.geo],
-        [mats.stripBack, geo.strip.geo],
-      ];
-      for (const [m, g] of pairs) {
-        const c = m.clone();
-        c.onBeforeCompile = m.onBeforeCompile;
-        c.customProgramCacheKey = m.customProgramCacheKey;
-        c.transparent = true;
-        const ghost = new THREE.Mesh(g, c);
-        ghost.frustumCulled = false;
-        ghosts.add(ghost);
-      }
-      precompile(gl, ghosts, camera, scene)
-        .then(() => draw(0))
-        .catch(() => {});
+      made.linked.then(() => draw(0));
     }, 1500);
     return () => {
       alive = false;
       clearTimeout(timer);
       scene.remove(ghosts);
-      ghosts.traverse((o) => ((o as THREE.Mesh).material as THREE.Material | undefined)?.dispose());
     };
-  }, [arts, textures, env, mats, geo, gl, camera, scene, rig, invalidate]);
+  }, [arts, textures, env, mats, geo, camera, scene, rig, invalidate]);
 
   useEffect(() => {
     rig.objects.pack = root.current;

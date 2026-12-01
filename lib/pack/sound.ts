@@ -148,24 +148,37 @@ export function unlockSound(): void {
 /**
  * A cue is synthesised on the main thread the first time it plays, which can
  * cost a frame at the very moment it answers. Every cue in the mix is
- * rendered ahead, one per idle moment, once sound is unlocked.
+ * rendered ahead, one per idle moment, once sound is unlocked. On a phone the
+ * unlocking gesture is the tap that opens the pack, so all of it landed on
+ * the opening (about 100 ms of synthesis here, four times that on a phone):
+ * the opening's own cues go first, and the rest wait until it has played.
  */
 function warmCues(p: UISFXPlayer): void {
-  const queue = Array.from(new Set(Object.values(MIX).map((h: Hit) => h.cue)));
+  const opening = Object.values(MOMENTS).map((m) => m.hit.cue);
+  const first = Array.from(new Set(opening));
+  const rest = Array.from(new Set(Object.values(MIX).map((h: Hit) => h.cue))).filter(
+    (cue) => !first.includes(cue),
+  );
   const later = (fn: () => void) => {
     if (typeof window.requestIdleCallback === "function")
       window.requestIdleCallback(fn, { timeout: 500 });
     else setTimeout(fn, 50);
   };
-  const next = () => {
-    const cue = queue.shift();
-    if (!cue) return;
-    p.preload([cue])
-      .catch(() => {})
-      .finally(() => later(next));
+  const run = (queue: CueName[], then?: () => void) => {
+    const next = () => {
+      const cue = queue.shift();
+      if (!cue) return then?.();
+      p.preload([cue])
+        .catch(() => {})
+        .finally(() => later(next));
+    };
+    later(next);
   };
-  later(next);
+  run(first, () => setTimeout(() => run(rest), WARM_REST_AFTER_MS));
 }
+
+/** The opening lasts about four seconds from its first gesture; the other cues are rendered after it. */
+const WARM_REST_AFTER_MS = 5000;
 
 function playSound(cue: CueName, options?: PlayOptions): void {
   const p = soundPlayer();
