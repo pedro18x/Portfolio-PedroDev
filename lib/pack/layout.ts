@@ -63,6 +63,31 @@ export const textureDpr = (): number =>
 const deg = (d: number): number => (d * Math.PI) / 180;
 
 /**
+ * A phone's stage in CSS px: what the HTML layer keeps for itself, so the
+ * cards take all the room between. `top` is the status line; `handHud` and
+ * `inspectHud` are the bottom stack in each phase (the links, the hint and
+ * the pills; the hint and the pills), measured from the page. The hand
+ * keeps a wider gap: the fan's feet hang a little under the focused card.
+ */
+const PHONE = { top: 70, handHud: 153, inspectHud: 97, gap: 14, handGap: 22 };
+
+/**
+ * The phone's hand is a fan held from below: every card turns about one
+ * point under the hand, so the tops spread and the feet stay together, and
+ * a neighbour shows as a wedge of its top corner, not a strip of cut words.
+ */
+const FAN = {
+  /** The pivot under the focused card's centre, in card heights. */
+  pivot: 0.5,
+  /** Degrees a card leans at 1, 2 and 3 places from the focus (further ones stay with the third). */
+  lean: [0, 13, 23, 28],
+  /** A neighbour's size against the focused card. */
+  behind: 0.93,
+  /** World units each place sits further back. */
+  depth: 0.9,
+};
+
+/**
  * Screen-space design sizes (CSS px). Scaled by stage height so short
  * viewports keep the composition instead of clipping.
  */
@@ -73,15 +98,18 @@ function metrics(vp: Viewport) {
   // Everything scales with the viewport height so a large screen gets a large
   // pack and hand, not a small one floating in the middle. Width still caps
   // narrow screens.
-  // A phone's hand also fits short screens (an in-app browser on a small
-  // phone): 215 px is the status line and the bottom row with their margins.
+  // A phone's focused card takes the room between the status line and the
+  // controls, up to 76% of the width (the fan needs the rest); a short
+  // screen (an in-app browser on a small phone) gets a smaller card.
   const handCardPx = mobile
-    ? Math.min(300, vp.width * 0.7 * ratio, vp.height - 215)
+    ? Math.max(
+        150,
+        Math.min(vp.width * 0.76 * ratio, vp.height - PHONE.top - PHONE.handHud - PHONE.handGap),
+      )
     : Math.min(vp.height * 0.45, (vp.width / 5.2) * ratio);
-  const inspectCardPx = Math.min(
-    mobile ? vp.width * 0.9 * ratio : vp.width * 0.42 * ratio,
-    vp.height * (mobile ? 0.72 : 0.7),
-  );
+  const inspectCardPx = mobile
+    ? vp.width * 0.9 * ratio
+    : Math.min(vp.width * 0.42 * ratio, vp.height * 0.7);
   const packPx = Math.min(vp.height * 0.62, mobile ? vp.width * 1.05 : vp.width * 0.5);
   return { mobile, wpp, handCardPx, inspectCardPx, packPx };
 }
@@ -165,20 +193,47 @@ export function gatherPose(
   });
 }
 
-/** Cards in the hand. `focus` only matters on mobile. */
+/** Degrees a phone's card leans `a` places from the focus (a fraction while a finger drags). */
+const fanLean = (a: number): number => {
+  const last = FAN.lean.length - 1;
+  const k = Math.min(Math.floor(a), last - 1);
+  return mix(FAN.lean[k], FAN.lean[k + 1], Math.min(1, a - k));
+};
+
+/**
+ * CSS px a finger travels to bring the next card to the middle of a phone's
+ * hand: what the focused card's top edge travels over that step. The fan
+ * turns about its feet, so the top is the part that moves with the finger;
+ * measured at the middle, an ordinary swipe would run through three cards.
+ */
+export function handStepPx(vp: Viewport): number {
+  const m = metrics(vp);
+  return (FAN.pivot + 0.5) * m.handCardPx * Math.sin(deg(FAN.lean[1]));
+}
+
+/**
+ * Cards in the hand. `focus` only matters on mobile, where it may be a
+ * fraction: the fan is one continuous shape, so it follows a finger whole
+ * (place, lean, size and depth together) and not as a row that slides.
+ */
 export function handPose(vp: Viewport, i: number, focus: number): Pose {
   const m = metrics(vp);
   const s = (m.handCardPx * m.wpp) / CARD.height;
   const d = i - (m.mobile ? focus : 2);
   if (m.mobile) {
-    const gapPx = vp.width * 0.17;
+    const a = Math.abs(d);
+    const lean = deg(fanLean(a)) * Math.sign(d);
+    const r = FAN.pivot * m.handCardPx * m.wpp;
+    // The middle of the room between the status line and the controls.
+    const centrePx = (PHONE.top + vp.height - PHONE.handHud - PHONE.handGap) / 2;
     return pose({
-      x: d * gapPx * m.wpp,
-      // Slightly above the middle between the status line and the controls.
-      y: 1.2,
-      z: -Math.abs(d) * 0.9,
-      rz: deg(d * -5),
-      s: d === 0 ? s : s * 0.86,
+      x: r * Math.sin(lean),
+      y: (vp.height / 2 - centrePx) * m.wpp - r * (1 - Math.cos(lean)),
+      // The card's place in the set breaks the tie where two are level
+      // (half way through a step), so they never share a plane.
+      z: -a * FAN.depth - i * 0.004,
+      rz: -lean,
+      s: s * mix(1, FAN.behind, Math.min(1, a)),
     });
   }
   // Spec: at .55 scale, x = (i − 2) · 215, y = |i − 2| · 16, rotZ = (i − 2) · 7°,
@@ -217,14 +272,16 @@ export function inspectPose(vp: Viewport): Pose {
   // range sit beside the controls instead of above them (globals.css), so
   // the card keeps only the status line and the one row: 240 px of a 390 px
   // screen instead of 154.
+  // A phone gives the card everything between the status line and its two
+  // rows of controls: it is the one thing on the screen.
   const short = vp.height <= SHORT_SCREEN_MAX_HEIGHT && !m.mobile;
-  const top = short ? 70 : 92;
-  const bottom = short ? 80 : m.mobile ? 200 : 144;
+  const top = short ? 70 : m.mobile ? PHONE.top : 92;
+  const bottom = short ? 80 : m.mobile ? PHONE.inspectHud + PHONE.gap : 144;
   const available = Math.max(80, vp.height - top - bottom);
   const constrained = m.inspectCardPx / depth > available;
   const height = constrained ? available * depth : m.inspectCardPx;
   const s = (height * m.wpp) / CARD.height;
-  const y = constrained ? ((bottom - top) / 2) * m.wpp * depth : 0.55;
+  const y = constrained || m.mobile ? ((bottom - top) / 2) * m.wpp * depth : 0.55;
   // Slightly above centre so the hint and the pills sit below the card.
   return pose({ y, z, s });
 }

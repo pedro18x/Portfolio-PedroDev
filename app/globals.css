@@ -65,6 +65,9 @@
     scroll-padding-top: 5rem;
     /* The paper, so overscroll beyond a page shows paper, not white. */
     background: #f7f8f3;
+    /* No grey flash over a tapped control on a phone: every control here
+       has its own pressed state. */
+    -webkit-tap-highlight-color: transparent;
     @apply font-sans;
   }
 

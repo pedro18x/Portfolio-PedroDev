@@ -80,6 +80,40 @@ test.describe("phone", () => {
     await expect(pick).toHaveText("Pick up");
   });
 
+  test("a long drag lands on the card it brought to the middle, and the fan follows the finger", async ({
+    page,
+  }) => {
+    await loadSealed(page);
+    const box = page.viewportSize()!;
+    await page.touchscreen.tap(box.width / 2, box.height / 2);
+    await expect(page.locator('main[data-phase="hand"]')).toBeVisible({ timeout: 15000 });
+    const pick = page.locator(".pack-pill-primary");
+    // The hand opens on the middle card of five.
+    await expect(pick).toHaveAccessibleName("Pick up Interests");
+    const cy = box.height / 2;
+    // Two cards' worth, slowly, then held still: distance decides, not speed.
+    await page.mouse.move(box.width - 20, cy);
+    await page.mouse.down();
+    for (let i = 1; i <= 19; i++) {
+      await page.mouse.move(box.width - 20 - 10 * i, cy);
+      await page.waitForTimeout(20);
+    }
+    await page.waitForTimeout(200);
+    await page.mouse.up();
+    await expect(pick).toHaveAccessibleName("Pick up Work", { timeout: 3000 });
+    // Pulled past the last card it gives, then comes back to it.
+    await page.mouse.move(box.width - 20, cy);
+    await page.mouse.down();
+    for (let i = 1; i <= 15; i++) {
+      await page.mouse.move(box.width - 20 - 10 * i, cy);
+      await page.waitForTimeout(20);
+    }
+    await page.waitForTimeout(200);
+    await page.mouse.up();
+    await page.waitForTimeout(600);
+    await expect(pick).toHaveAccessibleName("Pick up Work");
+  });
+
   test("the swipe hint gives way once the hand has moved", async ({ page }) => {
     await loadSealed(page);
     const box = page.viewportSize()!;

@@ -15,6 +15,7 @@ import {
   TAIL_NODES,
 } from "@/lib/pack/kite";
 import type { Rig } from "@/lib/pack/rig";
+import { standIn } from "@/lib/pack/stand-in";
 import { CARD } from "@/lib/pack/tunables";
 
 /** World cm to one design unit of the reverse. */
@@ -231,6 +232,36 @@ interface KiteProps {
 }
 
 /**
+ * The kite's printed parts: the sail, the inks and the paper edge. One
+ * material in four colours, so one shader program: each with a map (a
+ * white pixel where there is no print) and each see-through, as all of them
+ * are while their card fades. As four kinds they were four programs, built
+ * when the sail loaded, seconds into the visit.
+ */
+export function kitePrint(color: string, map: THREE.Texture): THREE.MeshPhysicalMaterial {
+  return new THREE.MeshPhysicalMaterial({
+    color,
+    map,
+    roughness: 0.9,
+    envMapIntensity: 0.08,
+    side: THREE.DoubleSide,
+    transparent: true,
+    alphaTest: 0.02,
+  });
+}
+
+/** The kite's soft shadow on the card. */
+export function kiteShade(alphaMap: THREE.Texture): THREE.MeshBasicMaterial {
+  return new THREE.MeshBasicMaterial({
+    color: "#241222",
+    alphaMap,
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+  });
+}
+
+/**
  * The kite over the Interests reverse. lib/pack/kite.ts flies it; this draws
  * it, a little off the paper: a sail that fills and folds, its line from the
  * printed hands, its tail of bows. Thrown up as the card turns to it. With
@@ -280,32 +311,16 @@ export function Kite({ rig, index, sail, reducedMotion, covered }: KiteProps) {
     },
     [geo],
   );
-  const mats = useMemo(() => {
-    const print = (color: string) =>
-      new THREE.MeshPhysicalMaterial({
-        color,
-        roughness: 0.9,
-        envMapIntensity: 0.08,
-        side: THREE.DoubleSide,
-      });
-    const cloth = print("#ffffff");
-    cloth.map = sail;
-    cloth.transparent = true;
-    cloth.alphaTest = 0.02;
-    return {
-      cloth,
-      ink: print(INK),
-      yellow: print(YELLOW),
-      paper: print(PAPER),
-      shade: new THREE.MeshBasicMaterial({
-        color: "#241222",
-        alphaMap: shadowMap(),
-        transparent: true,
-        depthWrite: false,
-        toneMapped: false,
-      }),
-    };
-  }, [sail]);
+  const mats = useMemo(
+    () => ({
+      cloth: kitePrint("#ffffff", sail),
+      ink: kitePrint(INK, standIn().print),
+      yellow: kitePrint(YELLOW, standIn().print),
+      paper: kitePrint(PAPER, standIn().print),
+      shade: kiteShade(shadowMap()),
+    }),
+    [sail],
+  );
   useEffect(
     () => () => {
       mats.shade.alphaMap?.dispose();
@@ -350,7 +365,6 @@ export function Kite({ rig, index, sail, reducedMotion, covered }: KiteProps) {
     for (const m of [mats.cloth, mats.ink, mats.yellow, mats.paper]) {
       if (m.opacity === o) continue;
       m.opacity = o;
-      m.transparent = o < 1 || m === mats.cloth;
       m.depthWrite = o >= 0.999;
     }
     mats.shade.opacity = o * 0.2;

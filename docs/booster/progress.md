@@ -973,3 +973,47 @@ Four looks for the pairs game's tiles missed (the pack's violet and yellow, pain
 - **Measured** on the Mac's GPU: flying, every frame within 16.8 ms, also at a 4x slower CPU; a cold opening and first turn drop no frame over 34 ms.
 
 The Work card says "Building the future of testing." `/work` links the thesis and lists it under Projects.
+
+## The phone's hand and open card (2026-11-30)
+
+On a phone the hand was a pile: a 300 px card (55% of the width) with four slivers of its neighbours behind it, their captions cut mid-word, and a picked-up card barely bigger than the fanned one (smaller, on a short screen).
+
+- The hand is a fan held from below (`FAN` in `lib/pack/layout.ts`): every card turns about one point at the cards' feet, so the tops spread, the feet stay together, and a neighbour shows as a wedge of its top corner with its title, never a strip of cut words.
+- The focused card takes the room between the status line and the controls (`PHONE`, measured from the page): 76% of the width on a regular phone, up from 55%.
+- The fan is one continuous shape (`handPose` takes a fraction): under a finger the whole fan turns, places, leans, sizes and depths together, where before a rigid row slid sideways and changed shape after the release. A fan caught mid-step eases under the finger (70 ms), never jumps.
+- A long swipe lands on the card it brought to the middle; a flick still steps one; past either end it gives and comes back.
+- The open card fills the screen between the status line and its controls (88% of the width on a regular phone, up from 68%), so the reverses read without the list.
+- No grey flash over a tapped control (`-webkit-tap-highlight-color`).
+
+Checked on the production mirror at 320 x 480, 375 x 548, 390 x 664 and 430 x 740. Seen on a real phone over the local network: "it looks good".
+
+## A first visit's first ten seconds (2026-12-01)
+
+Reported from a real phone: "the first like 10s on mobile are very laggy". Reproduced as a cold first visit (no shader cache) on an emulated phone at a quarter of this machine's CPU speed over 4G, tapping the pack as it lands. What it was, in the order found:
+
+- A first visit builds every shader program from nothing, and the heavy ones take about a quarter of a second each on this machine. They were built when things first appeared: the pouch's on the frame the scene was first drawn (1 s of a blocked main thread during loading), the pouch's fading twins and the cards' second set (their programs changed when their prints landed) in the middle of the opening (1 s of frozen frames, in three waits).
+- The sound library synthesises each cue on the main thread the first time it is needed, and the gesture that unlocks sound on a phone is the tap that opens the pack: about 100 ms of synthesis here, all inside the opening.
+- Where there is no `requestIdleCallback` (Safari, so every iPhone) the cards' prints were drawn back to back, the whole stage in one burst as the pack landed.
+- Five video loops (8 MB) were fetched and started in the same frame.
+
+What changed:
+
+- Every material has its final set of maps from the start (`lib/pack/stand-in.ts`: a white pixel in every slot) and the scene always has a studio, so nothing is linked twice.
+- The five card fronts are one program (they were five), the three foils one, the kite's printed parts one (four): 36 programs in all, none new during the entrance or the opening (`progs3.cjs`, dev build).
+- All of it is linked in the background behind the opening still, fading twins included (`precompileWithFades`), and the scene is first drawn when the queue is empty (`linksSettled`). The entrance is announced once the GPU has really drawn that frame (`whenDrawn`, a fence): issued is not drawn, and announced on issue the entrance stalled 0.35 s a few frames in.
+- The opening's own cues are synthesised first; the rest wait until it has played.
+- Prints are drawn at most one a frame, after that frame is on screen. A phone fetches and starts its loops one after another, the middle card first.
+
+Measured, old build against new, three alternating cold visits each (`ab.cjs`):
+
+| | Before | After |
+| --- | --- | --- |
+| The still on screen | 2.27 to 2.33 s | 2.62 to 2.70 s |
+| Worst frame while loading | 550 to 567 ms | 217 to 233 ms |
+| Entrance, time stalled | 133 to 200 ms | 0 |
+| Opening, tap to hand | 3.50 to 3.63 s | 3.00 to 3.05 s |
+| Opening, time stalled | 1.17 to 1.53 s | 0.48 to 0.58 s |
+| Opening, worst frame | 517 to 567 ms | 200 to 217 ms |
+| Main thread waiting on shader links | about 1.0 s | 0 |
+
+The still stays a third of a second longer on a first visit: that is the GPU's work, moved behind it. Twelve stills (pack, fan, every front and reverse, desktop) are the same before and after to within antialiasing (largest difference 12 of 255, no area over 24). Desktop and phone e2e 57 passed, 39 skipped by design; 57 unit tests. An emulated phone is not a phone: a real one decides.

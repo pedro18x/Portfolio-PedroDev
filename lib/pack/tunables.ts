@@ -335,8 +335,10 @@ export const HAND = {
   flipSnap: 0.5,
   /** ...and with almost nothing left: the snap scales with the angle that remains. */
   flipSnapMin: 0.2,
-  /** How far past either end the fan can be pulled, as a fraction of the neighbour gap. */
+  /** How far past either end a phone's fan can be pulled, in cards. */
   overdrag: 0.5,
+  /** Milliseconds for a fan caught mid-step to come under the finger. */
+  grabEase: 70,
 };
 
 /** Breakpoint below which the hand becomes a centred carousel. */
