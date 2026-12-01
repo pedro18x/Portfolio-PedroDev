@@ -1017,3 +1017,13 @@ Measured, old build against new, three alternating cold visits each (`ab.cjs`):
 | Main thread waiting on shader links | about 1.0 s | 0 |
 
 The still stays a third of a second longer on a first visit: that is the GPU's work, moved behind it. Twelve stills (pack, fan, every front and reverse, desktop) are the same before and after to within antialiasing (largest difference 12 of 255, no area over 24). Desktop and phone e2e 57 passed, 39 skipped by design; 57 unit tests. An emulated phone is not a phone: a real one decides.
+
+## The colour snap after the focus pull (2026-12-01)
+
+Reported: "the entrance animation kinda has a snap in color when it unfogs itself". The opening still hands over to the live scene with a cut a quarter of a second after its focus pull, and the two were not the same picture any more: the stills dated from 13 November, and the cards on the cover are drawn lighter now, so they brightened on the cut (3 levels of 255 on average over the fan, 7 at most). The same on a phone and, as a 300 ms fade, under reduced motion.
+
+- All four stills were rendered again from the scene as it is: the opening shot's first frame at its three sizes (a dev build at `?state=hold`), the phone's as a phone draws it, and the settled pack for reduced motion (same outline, so its clip path stands). Encoded with a sharper colour conversion (`cwebp -sharp_yuv`), 59, 156, 87 and 79 kB (50, 129, 68 and 96 before). The scripts are local, in `.scratch/booster-portfolio/stills-2026-12-01/`.
+- A dissolve was tried in place of the cut and dropped: the live frame's shadow doubled over the still's, darker for the length of the fade and then back.
+
+Brightness step at the hand-over over the cover's cards, before to after (every frame recorded, `cast.cjs`): desktop +3.1 to +0.3, phone +2.8 to +1.1, reduced motion +2.3 to -0.2; largest step in any block of the pack 7.3 to 2.0, 5.4 to 2.6 and 5.4 to 2.3. What is left is sharpness: a compressed image against a drawn frame. Render the stills again whenever the pouch's print or its lighting changes.
+
