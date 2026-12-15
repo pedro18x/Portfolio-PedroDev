@@ -1,66 +1,58 @@
 import type { Camera, Material, Mesh, Object3D, Scene, WebGLRenderer } from "three";
 
 /**
- * Links an object's shader programs ahead of its first draw. Three's
- * `compileAsync` asks for KHR_parallel_shader_compile through its warning
- * accessor, so a browser without the extension (software renderers among
- * them) printed a notice on every visit. There, three's own path is the
- * plain compile and a 10 ms timer: take it directly.
+ * Wait only for the programs this renderer owns at the time of the request.
+ * A material can be disposed while three's compileAsync is still polling it.
+ * A shared queue of those promises could block even the next canvas forever.
+ * The warm-up is optional: the first draw can finish linking on its own.
  */
-export function precompile(
-  gl: WebGLRenderer,
-  object: Object3D,
-  camera: Camera,
-  scene: Scene,
-): Promise<unknown> {
-  const linked: Promise<unknown> = gl.extensions.has("KHR_parallel_shader_compile")
-    ? gl.compileAsync(object, camera, scene)
-    : (gl.compile(object, camera, scene), new Promise((resolve) => setTimeout(resolve, 10)));
-  const settled = linked.catch(() => {});
-  pending.add(settled);
-  settled.then(() => pending.delete(settled));
-  return linked;
-}
+export function linksSettled(renderer: WebGLRenderer): Promise<void> {
+  const gl = renderer.getContext();
+  const ext = gl.getExtension("KHR_parallel_shader_compile");
+  if (!ext) return new Promise((resolve) => setTimeout(resolve, 10));
 
-const pending = new Set<Promise<unknown>>();
-
-/**
- * Resolves once every link asked for so far has finished. The driver takes
- * them one after another, and anything drawn meanwhile waits its turn behind
- * them (the shadow pass's own small program waited 0.4 s on the entrance's
- * first frame, behind links nobody needed yet): the scene is first drawn
- * when the queue is empty.
- */
-export function linksSettled(): Promise<unknown> {
-  return Promise.all([...pending]);
+  const pending = new Set(renderer.info.programs);
+  const deadline = performance.now() + 2000;
+  return new Promise((resolve) => {
+    const poll = () => {
+      if (gl.isContextLost() || performance.now() >= deadline) return resolve();
+      for (const entry of pending) {
+        // Three clears the handle when it disposes a program.
+        const program = entry.program as WebGLProgram | undefined;
+        if (!program || gl.getProgramParameter(program, ext.COMPLETION_STATUS_KHR) !== false)
+          pending.delete(entry);
+      }
+      if (pending.size === 0) resolve();
+      else setTimeout(poll, 10);
+    };
+    poll();
+  });
 }
 
 /**
- * `precompile`, and each opaque material's see-through twin with it. A
- * material that fades (a card rising out of the pack, a card set aside) is
- * a different program from the same material opaque, and that twin used to
- * be linked on the frame the fade began: three programs in the middle of
- * the opening, a third of a second each at a quarter of this machine's
- * speed. The twins are requested first and the object as it stands last, so
- * each material is left holding the program it draws with now.
+ * Request both the transparent and opaque versions before the first draw.
+ * Leave each material holding the program for its original appearance.
  */
 export function precompileWithFades(
   gl: WebGLRenderer,
   object: Object3D,
   camera: Camera,
   scene: Scene,
-): Promise<unknown> {
+): void {
   const opaque = new Set<Material>();
   object.traverse((o) => {
     const m = (o as Mesh).material as Material | Material[] | undefined;
     for (const one of Array.isArray(m) ? m : m ? [m] : []) if (!one.transparent) opaque.add(one);
   });
-  if (!opaque.size) return precompile(gl, object, camera, scene);
-  opaque.forEach((m) => (m.transparent = true));
-  // Requesting the programs is synchronous; only the wait for them is not.
-  const twins = precompile(gl, object, camera, scene);
-  opaque.forEach((m) => (m.transparent = false));
-  return Promise.all([twins, precompile(gl, object, camera, scene)]);
+  if (opaque.size) {
+    opaque.forEach((m) => (m.transparent = true));
+    try {
+      gl.compile(object, camera, scene);
+    } finally {
+      opaque.forEach((m) => (m.transparent = false));
+    }
+  }
+  gl.compile(object, camera, scene);
 }
 
 /**

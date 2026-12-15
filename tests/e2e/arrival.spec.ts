@@ -15,10 +15,7 @@ test.describe("arrival", () => {
       new MutationObserver(() => {
         const shown = document.querySelector<HTMLElement>(".pack-poster")?.dataset.shown;
         if (shown && seen.at(-1) !== shown) seen.push(shown);
-        if (
-          shown === "1" &&
-          [...document.querySelectorAll("button")].some((b) => b.textContent === "Open the pack")
-        )
+        if (shown === "1" && document.querySelector('button[aria-label="Open the pack"]'))
           openWhileStill = true;
       }).observe(document, { subtree: true, childList: true, attributes: true });
     });
@@ -41,10 +38,11 @@ test.describe("arrival", () => {
     expect(still.seen).toEqual(["1", "0"]);
     expect(still.openWhileStill).toBe(false);
     // The invitation arrives while the pack settles, before the hand-over.
-    await expect(page.getByText("Drag the seal to open.")).toBeVisible({ timeout: 15000 });
+    const invite = page.getByRole("button", { name: "Open the pack" });
+    await expect(invite).toBeVisible({ timeout: 15000 });
     await expect(page.locator('main[data-phase="sealed"]')).toBeVisible({ timeout: 15000 });
-    await expect(page.getByRole("button", { name: "Open the pack" })).toBeVisible();
-    await expect(page.getByText("Drag the seal to open.")).toBeVisible();
+    await expect(invite).toHaveText("Drag the seal or click to open.");
+    await expect(page.getByRole("button", { name: "View as a list" })).toHaveCount(0);
   });
 
   test("a key during the opening scene settles it and never opens the pack", async ({ page }) => {
@@ -58,14 +56,12 @@ test.describe("arrival", () => {
     expect(await page.locator("main").getAttribute("data-phase")).toBe("sealed");
   });
 
-  test("a press during the entrance settles it early and does not open the pack", async ({
-    page,
-  }) => {
+  test("a background press during the entrance settles it early", async ({ page }) => {
     await page.goto("/");
     await page.evaluate(() => sessionStorage.clear());
     await page.goto("/");
     await expect(page.locator('main[data-phase="arriving"]')).toBeVisible({ timeout: 30000 });
-    await page.mouse.move(720, 500);
+    await page.mouse.move(150, 500);
     await page.mouse.down();
     await page.mouse.up();
     await expect(page.locator('main[data-phase="sealed"]')).toBeVisible({ timeout: 3000 });
@@ -95,6 +91,16 @@ test.describe("arrival", () => {
     await expect(rm.locator('main[data-phase="sealed"]')).toBeVisible({ timeout: 30000 });
     await context.close();
   });
+});
+
+test("the first tap on the pack during the invitation opens it", async ({ page, isMobile }) => {
+  await page.goto("/");
+  const { width, height } = page.viewportSize()!;
+  await page.getByRole("button", { name: "Open the pack" }).waitFor();
+  if (isMobile) await page.touchscreen.tap(width / 2, height / 2);
+  else await page.mouse.click(width / 2, height / 2);
+  await expect(page.locator('main[data-phase="opening"]')).toBeVisible();
+  await expect(page.locator('main[data-phase="hand"]')).toBeVisible();
 });
 
 test.describe("asset failure", () => {

@@ -6,7 +6,7 @@ test("long pages keep the stage viewport-sized and return to the same card", asy
   const canvas = page.locator("canvas");
   const before = await canvas.boundingBox();
   // The keyboard's copy of the action printed on the reverse (shown when focused).
-  await page.getByRole("button", { name: /Full work history/ }).focus();
+  await page.getByRole("button", { name: /Work and projects/ }).focus();
   await page.keyboard.press("Enter");
   const heading = page.getByRole("heading", { name: "Work.", exact: true });
   await expect(heading).toBeFocused();
@@ -56,7 +56,8 @@ test("contact sends on one press, once, and keeps a failed message", async ({ pa
   await page.getByLabel("Name", { exact: true }).fill("Local preview check");
   await page.getByLabel("Email", { exact: true }).fill("preview@example.com");
   await page.getByLabel("Message", { exact: true }).fill("An intercepted local test.");
-  await expect(page.locator('main[data-textures="ready"]')).toBeAttached({ timeout: 30000 });
+  // Direct pages never start the hidden 3D scene.
+  await expect(page.locator("canvas")).toHaveCount(0);
   const send = page.getByRole("button", { name: "Send message", exact: true });
   await (isMobile ? send.tap() : send.click());
   await expect(page.getByText("Local test response. Your message is still here.")).toBeVisible();

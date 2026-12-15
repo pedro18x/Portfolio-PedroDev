@@ -639,7 +639,7 @@ export function drawBackScene(
     ctx.drawImage(scene, 0, y, DW, h);
   }
   if (!card.primaryAction) return;
-  const font = sans(fonts, 17, 500);
+  const font = sans(fonts, 19, 500);
   ctx.font = font;
   const w = ctx.measureText(card.primaryAction.label).width + 30;
   const x = 28;
@@ -713,7 +713,7 @@ export function drawCardBack(
   });
   // Heading and body. The body is large for a reverse: a phone shows this
   // card at about two thirds of a css px a unit.
-  let y = 126;
+  let y = 114;
   for (const line of wrapLines(withFont(ctx, sans(fonts, 30, 500)), card.reverseHeading, inner)) {
     text(ctx, line, x0, y + 1, {
       font: sans(fonts, 30, 500),
@@ -724,11 +724,12 @@ export function drawCardBack(
     y += 36;
   }
   y += 12;
+  const bodySize = card.id === "interests" ? 18 : 20;
   for (const [pi, para] of card.reverseBody.entries()) {
     if (pi > 0) y += 10;
-    for (const line of wrapLines(withFont(ctx, sans(fonts, 18)), para, inner)) {
-      text(ctx, line, x0, y + 4, { font: sans(fonts, 18), color: INK, baseline: "top" });
-      y += 26;
+    for (const line of wrapLines(withFont(ctx, sans(fonts, bodySize)), para, inner)) {
+      text(ctx, line, x0, y + 4, { font: sans(fonts, bodySize), color: INK, baseline: "top" });
+      y += bodySize + 8;
     }
   }
   if (card.id === "github" && github) y = drawCalendar(ctx, fonts, card, github, range, x0, x1, y);
@@ -757,12 +758,12 @@ function drawRows(
   for (const row of rows) {
     const rowTop = y;
     let w = text(ctx, row.title, x0, y + 2, {
-      font: sans(fonts, 18, 500),
+      font: sans(fonts, 20, 500),
       color: INK,
       baseline: "top",
     });
     text(ctx, row.note, x1, y + 6, {
-      font: mono(fonts, 12),
+      font: mono(fonts, 13),
       color: LABEL,
       align: "right",
       baseline: "top",
@@ -771,7 +772,7 @@ function drawRows(
     });
     if (row.href) {
       ctx.fillStyle = "rgba(39,42,41,0.45)";
-      ctx.fillRect(x0, y + 23, w, 1);
+      ctx.fillRect(x0, y + 25, w, 1);
       w +=
         5 +
         text(ctx, "↗", x0 + w + 5, y + 4, {
@@ -781,15 +782,15 @@ function drawRows(
         });
       y += 2;
     }
-    y += 25;
+    y += 28;
     for (const line of row.text
-      ? wrapLines(withFont(ctx, sans(fonts, 16)), row.text, x1 - x0)
+      ? wrapLines(withFont(ctx, sans(fonts, 18)), row.text, x1 - x0)
       : []) {
       w = Math.max(
         w,
-        text(ctx, line, x0, y + 2, { font: sans(fonts, 16), color: LABEL, baseline: "top" }),
+        text(ctx, line, x0, y + 2, { font: sans(fonts, 18), color: "#41483f", baseline: "top" }),
       );
-      y += 22;
+      y += 24;
     }
     if (row.href)
       links.push({ x: x0 / DW, y: rowTop / DH, w: w / DW, h: (y - rowTop) / DH, href: row.href });

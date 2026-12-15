@@ -1,22 +1,17 @@
 import { expect, test } from "@playwright/test";
 
-test("read text at the selected card and return to the same reverse with focus", async ({
+test("an open card keeps only sound in the header and the list stays accessible from the fan", async ({
   page,
 }) => {
-  await page.goto("/?card=learning");
-  // A keyboard and screen-reader control: shown when focused.
-  const read = page.getByRole("button", { name: "Read as text" });
-  await read.focus();
-  await expect(read).toBeVisible();
-  await page.keyboard.press("Enter");
-  const heading = page.getByRole("heading", { name: "Education", exact: true });
-  await expect(heading).toBeFocused();
-  await expect(heading).toBeInViewport();
-  await page.keyboard.press("ArrowRight");
-  await expect(page).toHaveURL(/card=learning$/);
-  await page.keyboard.press("Escape");
-  await expect(read).toBeFocused();
+  await page.goto("/?card=interests");
+  const header = page.locator(".pack-status");
   await expect(page.getByRole("button", { name: "Turn back", exact: true })).toBeVisible();
+  await expect(header.getByRole("button")).toHaveCount(1);
+  await expect(header.getByRole("button", { name: "Sound" })).toBeVisible();
+  await expect(header.getByRole("link")).toHaveCount(0);
+  await expect(page.locator(".pack-backdrop")).toHaveCSS("opacity", "0");
+  const closingLine = "That last one got a little out of hand.";
+  await expect(page.getByRole("status")).toContainText(closingLine);
   await expect(page.getByRole("link", { name: /Write to me/ })).toHaveCount(0);
   // The SSR collection stays in the document, but none of its hidden links takes focus.
   expect(
@@ -26,8 +21,13 @@ test("read text at the selected card and return to the same reverse with focus",
   ).toBe(true);
   await page.getByRole("button", { name: "Put back", exact: true }).click();
   const list = page.getByRole("button", { name: "View as a list" });
-  await list.click();
+  await list.focus();
+  await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: "Five cards, as a list" })).toBeFocused();
+  await expect(page.locator(".pack-list").getByText(closingLine)).toBeVisible();
+  await expect(page.locator(".pack-backdrop")).toHaveCSS("opacity", "1");
+  await page.keyboard.press("ArrowRight");
+  await expect(page).toHaveURL(/\/$/);
   await page.keyboard.press("Escape");
   await expect(list).toBeFocused();
 });
@@ -52,15 +52,19 @@ test("artwork pauses for reduced motion and the text view, then resumes", async 
     });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/?card=learning");
-  await expect(page.getByRole("button", { name: "Read as text" })).toBeAttached();
+  await expect(page.getByRole("button", { name: "Turn back" })).toBeAttached();
   await expect.poll(playingCount, { timeout: 30000 }).toBe(0);
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  await expect.poll(playingCount).toBe(5);
-  await page.getByRole("button", { name: "Read as text" }).focus();
-  await page.keyboard.press("Enter");
+  // Reading the reverse and the list should both leave all loops asleep.
+  await expect.poll(playingCount).toBe(0);
+  await page.getByRole("button", { name: "Turn back" }).click();
+  await expect.poll(playingCount).toBe(1);
+  await page.getByRole("button", { name: "Put back", exact: true }).click();
+  await expect.poll(playingCount).toBeGreaterThan(1);
+  await page.getByRole("button", { name: "View as a list" }).click();
   await expect.poll(playingCount).toBe(0);
   await page.getByRole("button", { name: "Back to the pack" }).click();
-  await expect.poll(playingCount).toBe(5);
+  await expect.poll(playingCount).toBeGreaterThan(1);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect.poll(playingCount).toBe(0);
 });
@@ -92,4 +96,294 @@ test("contact explains sending, validates, and preserves a failed message", asyn
   );
   await expect(page.locator('a[href^="mailto:"]')).toBeVisible();
   expect(requests).toBe(1);
+});
+
+test("the sealed fan uses one small loop and the card fronts wait", async ({ page }) => {
+  const media = new Set<string>();
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (/^\/art\/.*\.(mp4|webm|jpg)$/.test(path)) media.add(path);
+  });
+  await page.goto("/");
+  await expect(page.locator('main[data-phase="sealed"][data-textures="ready"]')).toBeVisible({
+    timeout: 30000,
+  });
+  await expect(page.locator(".pack-status a")).toHaveCount(0);
+  await expect.poll(() => [...media]).toEqual(["/art/cover-fan.mp4"]);
+  await page.getByRole("button", { name: "Open the pack" }).click();
+  await expect
+    .poll(() => [...media].some((path) => path.includes("trail.") || path.includes("trail-60.")))
+    .toBe(true);
+});
+
+test("a paper visit loads no hidden scene and returns to its own card", async ({ page }) => {
+  const art: string[] = [];
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (/^\/(pack-|backs\/)|\.(mp4|webm)$/.test(path)) art.push(path);
+  });
+  await page.goto("/work");
+  await page.getByRole("link", { name: "Projects", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Projects" })).toBeInViewport();
+  await expect(page.locator("canvas")).toHaveCount(0);
+  expect(art).toEqual([]);
+  await page.getByRole("button", { name: /^Back/ }).click();
+  await expect(page).toHaveURL(/\?card=work$/);
+  await expect(page.getByRole("button", { name: "Turn back" })).toBeVisible({ timeout: 30000 });
+});
+
+test("Back from Work still opens the card if the wrapper never loads", async ({ page }) => {
+  let requested = false;
+  await page.route("**/pack-print-back*.webp", () => {
+    requested = true;
+    // Leave the request pending, with neither a load nor an error event.
+  });
+  await page.goto("/work");
+  await page.getByRole("button", { name: /^Back/ }).click();
+  await expect(page).toHaveURL(/\?card=work$/);
+  await expect(page.getByRole("button", { name: "Turn back", exact: true })).toBeVisible({
+    timeout: 15000,
+  });
+  expect(requested).toBe(true);
+  await expect(page.locator(".pack-dealing")).toHaveCount(0);
+});
+
+test("Back from Work still opens the card when a shader never reports ready", async ({ page }) => {
+  await page.addInitScript(() => {
+    // Hold one optional KHR completion notification, without slowing the actual draw.
+    const proto = WebGL2RenderingContext.prototype;
+    const read = proto.getProgramParameter;
+    let stuck: WebGLProgram | undefined;
+    proto.getProgramParameter = function (program, name) {
+      if (name === 0x91b1) {
+        stuck ??= program;
+        if (program === stuck) return false;
+      }
+      return read.call(this, program, name);
+    };
+  });
+  await page.goto("/work");
+  await page.getByRole("button", { name: /^Back/ }).click();
+  await expect(page).toHaveURL(/\/\?card=work$/);
+  await expect(page.locator('main[data-phase="inspecting"][data-textures="ready"]')).toBeVisible({
+    timeout: 15000,
+  });
+  await expect(page.locator(".pack-dealing")).toHaveCount(0);
+  await expect(page.locator(".pack-canvas")).toHaveCSS("opacity", "1");
+  await page.getByRole("button", { name: "Turn back", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Turn card", exact: true })).toBeVisible();
+});
+
+test("copy email works on the first tap after leaving Work", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: async (text: string) => {
+          document.body.dataset.copied = text;
+        },
+      },
+    });
+  });
+  await page.goto("/work");
+  await page.getByRole("link", { name: /Write to me/ }).click();
+  await page.getByRole("button", { name: "Copy email address" }).click();
+  await expect(page.getByText("Email copied")).toBeVisible();
+  const email = await page.locator('a[href^="mailto:"]').innerText();
+  await expect(page.locator("body")).toHaveAttribute("data-copied", email);
+});
+
+test("the address bar follows the active card on both sides", async ({ page }) => {
+  await page.goto("/?card=pedro");
+  await page.getByRole("button", { name: "Turn back" }).click();
+  await expect(page).toHaveURL(/\/\?card=pedro$/);
+  await page.getByRole("button", { name: "Next card" }).click();
+  await expect(page).toHaveURL(/\/\?card=learning$/);
+  await page.getByRole("button", { name: "Turn card" }).click();
+  await expect(page).toHaveURL(/\/\?card=learning$/);
+  await expect(page.locator(".pack-status button")).toHaveCount(1);
+});
+
+test("the cards at the bottom are shortcuts that keep the side", async ({ page, isMobile }) => {
+  test.skip(!!isMobile, "Only the desktop has space for the four other cards");
+  await page.goto("/?card=interests");
+  await expect(page.locator('main[data-textures="ready"]')).toBeVisible({ timeout: 30000 });
+  await expect(page.getByRole("button", { name: "Turn back" })).toBeVisible();
+  await page.mouse.move(250, 875);
+  await expect(page.locator("canvas")).toHaveCSS("cursor", "pointer");
+  await page.mouse.click(250, 875);
+  await expect(page).toHaveURL(/card=pedro$/);
+  await expect(page.getByRole("button", { name: "Turn back" })).toBeVisible();
+});
+
+test("a slow kite does not block the first printed card or a returning hand", async ({ page }) => {
+  await page.route("**/backs/kite.webp", () => {
+    // Intentionally leave this single decorative asset pending.
+  });
+  await page.addInitScript(() => {
+    const seen = new MutationObserver(() => {
+      const main = document.querySelector("main");
+      if (main && main.matches('[data-phase="inspecting"],[data-phase="hand"]')) {
+        main.dataset.firstPrint = main.dataset.textures ?? "missing";
+        seen.disconnect();
+      }
+    });
+    seen.observe(document, { subtree: true, attributes: true, attributeFilter: ["data-phase"] });
+  });
+  for (const path of ["/?card=work", "/"]) {
+    await page.goto(path, { waitUntil: "domcontentloaded" });
+    await expect(page.locator("main")).toHaveAttribute("data-first-print", "ready", {
+      timeout: 30000,
+    });
+  }
+});
+
+test("only the sound control appears beside the signature while the pack loads", async ({
+  page,
+}) => {
+  await page.route("**/pack-print-front*.webp", () => {});
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  const header = page.locator(".pack-status");
+  await expect(header.getByRole("button", { name: "Sound" })).toBeInViewport();
+  await expect(header.locator("a")).toHaveCount(0);
+});
+
+test("the fan deals into the list and returns to the same hand after scrolling", async ({
+  page,
+  isMobile,
+}) => {
+  await page.addInitScript(() => sessionStorage.setItem("pack-opened", "1"));
+  await page.goto("/");
+  const trigger = page.getByRole("button", { name: "View as a list" });
+  const paper = page.locator(".pack-list");
+  const backdrop = page.locator(".pack-backdrop");
+  const scene = page.locator(".pack-canvas");
+  const signature = page.locator(".pack-status [data-identity]");
+  await expect(trigger).toBeVisible({ timeout: 30000 });
+  await expect(page.locator(".pack-status a")).toHaveCount(0);
+  await expect(backdrop).toHaveCSS("opacity", "1");
+  const headerPosition = await signature.boundingBox();
+  const hasDeal = () =>
+    paper.evaluate((el) => el.getAnimations().some((a) => a.id === "pack-list-deal"));
+  if (isMobile) await page.getByRole("button", { name: "Next card" }).click();
+  await trigger.click();
+  await expect(paper).toBeVisible();
+  expect(await hasDeal()).toBe(true);
+  // Interrupt the deal and immediately reopen it. The second, deliberate
+  // tap should never be swallowed by the double-click guard.
+  await page.keyboard.press("Escape");
+  await expect(paper).toHaveCount(0);
+  await trigger.click();
+  await expect(paper).toBeVisible();
+  await paper.evaluate(async (el) => {
+    await Promise.all(el.getAnimations().map((a) => a.finished));
+  });
+  // Only the live cards are replaced. The studio and the header stay put.
+  await expect(scene).toHaveCSS("opacity", "0");
+  await expect(paper).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(backdrop).toHaveCSS("opacity", "1");
+  await expect(paper.locator("canvas.mini-card")).toHaveCount(5);
+  await expect(paper.getByRole("link", { name: /Write to me/ })).toHaveAttribute(
+    "href",
+    "/contact",
+  );
+  await expect(paper.getByRole("link", { name: /Work and projects/ })).toHaveAttribute(
+    "href",
+    "/work",
+  );
+  await page.evaluate(() =>
+    window.scrollTo({ top: document.body.scrollHeight, behavior: "instant" }),
+  );
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(100);
+  expect(await signature.boundingBox()).toEqual(headerPosition);
+  const back = page.getByRole("button", { name: "Back to the pack" });
+  if (isMobile) await back.tap();
+  else {
+    // A second press as Back disappears should leave focus on the list trigger.
+    await back.dblclick({ delay: 40 });
+  }
+  await expect(paper).toHaveCount(0);
+  await expect(scene).toHaveCSS("opacity", "1");
+  expect(await signature.boundingBox()).toEqual(headerPosition);
+  await expect(trigger).toBeFocused();
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  if (isMobile)
+    await expect(page.locator(".pack-hand-controls .pack-pill-primary")).toHaveAccessibleName(
+      /GitHub/,
+    );
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await trigger.click();
+  await expect(paper).toBeVisible();
+  expect(await hasDeal()).toBe(false);
+  await page.keyboard.press("Escape");
+  await expect(paper).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+});
+
+test("the live scene gives the list its links and touch scrolling", async ({ page, isMobile }) => {
+  await page.addInitScript(() => sessionStorage.setItem("pack-opened", "1"));
+  await page.goto("/");
+  await page.getByRole("button", { name: "View as a list" }).click();
+  const list = page.locator(".pack-list");
+  await expect(page.locator(".pack-canvas")).toHaveCSS("opacity", "0");
+  if (isMobile) {
+    const cdp = await page.context().newCDPSession(page);
+    const point = (y: number) => [{ x: 180, y }];
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: point(600) });
+    for (let y = 580; y >= 220; y -= 20)
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: point(y) });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await cdp.detach();
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(100);
+    await list.getByRole("link", { name: /Work and projects/ }).tap();
+    await expect(page).toHaveURL(/\/work$/);
+  } else {
+    await list.getByRole("link", { name: /Write to me/ }).click();
+    await expect(page).toHaveURL(/\/contact$/);
+  }
+});
+
+test("a print lifts out of a scrolled list and returns to its place and focus", async ({
+  page,
+  isMobile,
+}) => {
+  await page.addInitScript(() => sessionStorage.setItem("pack-opened", "1"));
+  await page.goto("/");
+  await page.getByRole("button", { name: "View as a list" }).click();
+  const list = page.locator(".pack-list");
+  const print = list.getByRole("button", { name: "Pick up Work" });
+  await expect(page.locator(".pack-canvas")).toHaveCSS("opacity", "0");
+  await print.scrollIntoViewIfNeeded();
+  const y = await page.evaluate(() => scrollY);
+  expect(y).toBeGreaterThan(100);
+  if (isMobile) await print.tap();
+  else await print.click();
+  await expect(page).toHaveURL(/card=work$/);
+  await expect(list).toHaveCount(0);
+  await page.getByRole("button", { name: "Turn card" }).click();
+  await expect(page.getByRole("button", { name: "Turn back" })).toBeVisible();
+  await page.getByRole("button", { name: /Work and projects/ }).press("Enter");
+  const work = page.locator('.pack-page[data-presence="present"]');
+  await expect(work).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/card=work$/);
+  await expect(work).toHaveCount(0);
+  await page.goForward();
+  await expect(work).toBeVisible();
+  await page.getByRole("button", { name: /^Back/ }).click();
+  await expect(page).toHaveURL(/card=work$/);
+  await expect(page.locator(".pack-page")).toHaveCount(0);
+  await page.getByRole("button", { name: "Put back", exact: true }).click();
+  await expect(print).toBeFocused();
+  await expect(page).toHaveURL(/\/$/);
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(y);
+  await expect(page.locator(".pack-canvas")).toHaveCSS("opacity", "0");
+  await page.goForward();
+  await expect(page).toHaveURL(/card=work$/);
+  await expect(list).toHaveCount(0);
+  await page.goBack();
+  await expect(print).toBeFocused();
+  await expect(page.locator(".pack-canvas")).toHaveCSS("opacity", "0");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "View as a list" })).toBeFocused();
 });

@@ -69,7 +69,13 @@ const deg = (d: number): number => (d * Math.PI) / 180;
  * the pills; the hint and the pills), measured from the page. The hand
  * keeps a wider gap: the fan's feet hang a little under the focused card.
  */
-const PHONE = { top: 70, handHud: 153, inspectHud: 97, gap: 14, handGap: 22 };
+const PHONE = { top: 70, handHud: 153, inspectHud: 116, gap: 14, handGap: 22 };
+// On a narrow landscape screen the hand drops its hint, keeping both
+// rows of controls and the focused card clear of one another.
+const handSpace = (vp: Viewport) =>
+  vp.height <= SHORT_SCREEN_MAX_HEIGHT
+    ? { top: 54, bottom: 130 }
+    : { top: PHONE.top, bottom: PHONE.handHud + PHONE.handGap };
 
 /**
  * The phone's hand is a fan held from below: every card turns about one
@@ -99,13 +105,11 @@ function metrics(vp: Viewport) {
   // pack and hand, not a small one floating in the middle. Width still caps
   // narrow screens.
   // A phone's focused card takes the room between the status line and the
-  // controls, up to 76% of the width (the fan needs the rest); a short
+  // controls, up to 82% of the width (the fan needs the rest); a short
   // screen (an in-app browser on a small phone) gets a smaller card.
+  const { top, bottom } = handSpace(vp);
   const handCardPx = mobile
-    ? Math.max(
-        150,
-        Math.min(vp.width * 0.76 * ratio, vp.height - PHONE.top - PHONE.handHud - PHONE.handGap),
-      )
+    ? Math.max(96, Math.min(vp.width * 0.82 * ratio, vp.height - top - bottom))
     : Math.min(vp.height * 0.45, (vp.width / 5.2) * ratio);
   const inspectCardPx = mobile
     ? vp.width * 0.9 * ratio
@@ -160,6 +164,30 @@ const unturn = ([x, y, z]: Vec, rx: number, ry: number): Vec => {
 };
 const mix = (a: number, b: number, t: number): number => a + (b - a) * t;
 
+/** World direction of a pack's own +y: the way out of its mouth. */
+export function packUp(packP: Pose): { x: number; y: number; z: number } {
+  const [x, y, z] = turn([-Math.sin(packP.rz), Math.cos(packP.rz), 0], packP.rx, packP.ry);
+  return { x, y, z };
+}
+
+/**
+ * How far in front each pose lies in its own facing, as a place in a stack:
+ * 0 for the one furthest back. Ties keep the set's order.
+ */
+export function depthOrder(poses: Pose[], packP: Pose): number[] {
+  const depth = poses.map(
+    (p) => unturn([p.x - packP.x, p.y - packP.y, p.z - packP.z], p.rx, p.ry)[2],
+  );
+  const slot: number[] = [];
+  poses
+    .map((_, i) => i)
+    .sort((a, b) => depth[a] - depth[b] || a - b)
+    .forEach((i, k) => {
+      slot[i] = k;
+    });
+  return slot;
+}
+
 /**
  * A card on its way from the hand into the pack (a put-away). The hand
  * squares to the pouch's tilt as one body, turning about the pack's centre:
@@ -168,6 +196,9 @@ const mix = (a: number, b: number, t: number): number => a + (b - a) * t;
  * frame. `back` (world units) moves the whole hand straight away from the
  * camera, so it can wait behind the pouch's face without leaving the
  * pouch's outline on screen. `u` is the slide's progress, `r` the turn's.
+ * `depth` is the progress of the step toward or away from the camera in
+ * that frame, when it is not the slide's own: cards that slide at their own
+ * pace keep one depth progress between them, so their order never changes.
  */
 export function gatherPose(
   from: Pose,
@@ -176,12 +207,13 @@ export function gatherPose(
   u: number,
   r: number,
   back: number,
+  depth = u,
 ): Pose {
   const a = unturn([from.x - packP.x, from.y - packP.y, from.z - packP.z], from.rx, from.ry);
   const b = unturn([to.x - packP.x, to.y - packP.y, to.z - packP.z], to.rx, to.ry);
   const rx = mix(from.rx, to.rx, r);
   const ry = mix(from.ry, to.ry, r);
-  const [x, y, z] = turn([mix(a[0], b[0], u), mix(a[1], b[1], u), mix(a[2], b[2], u)], rx, ry);
+  const [x, y, z] = turn([mix(a[0], b[0], u), mix(a[1], b[1], u), mix(a[2], b[2], depth)], rx, ry);
   return pose({
     x: packP.x + x,
     y: packP.y + y,
@@ -225,7 +257,9 @@ export function handPose(vp: Viewport, i: number, focus: number): Pose {
     const lean = deg(fanLean(a)) * Math.sign(d);
     const r = FAN.pivot * m.handCardPx * m.wpp;
     // The middle of the room between the status line and the controls.
-    const centrePx = (PHONE.top + vp.height - PHONE.handHud - PHONE.handGap) / 2;
+    const { top, bottom } = handSpace(vp);
+    const extra = Math.max(0, vp.height - top - bottom - m.handCardPx);
+    const centrePx = (top + vp.height - bottom) / 2 + Math.min(24, extra * 0.14);
     return pose({
       x: r * Math.sin(lean),
       y: (vp.height / 2 - centrePx) * m.wpp - r * (1 - Math.cos(lean)),
@@ -270,20 +304,21 @@ export function inspectPose(vp: Viewport): Pose {
   // Clear of the status line, so the card never crowds it. On short screens
   // (SHORT_SCREEN_MAX_HEIGHT, a landscape phone) the hint and the calendar's
   // range sit beside the controls instead of above them (globals.css), so
-  // the card keeps only the status line and the one row: 240 px of a 390 px
-  // screen instead of 154.
+  // the card needs clearance for only the status line and one row.
   // A phone gives the card everything between the status line and its two
   // rows of controls: it is the one thing on the screen.
-  const short = vp.height <= SHORT_SCREEN_MAX_HEIGHT && !m.mobile;
-  const top = short ? 70 : m.mobile ? PHONE.top : 92;
-  const bottom = short ? 80 : m.mobile ? PHONE.inspectHud + PHONE.gap : 144;
+  const short = vp.height <= SHORT_SCREEN_MAX_HEIGHT && vp.width >= 548;
+  const top = short ? 58 : m.mobile ? PHONE.top : 92;
+  const bottom = short ? 68 : m.mobile ? PHONE.inspectHud + PHONE.gap : 144;
   const available = Math.max(80, vp.height - top - bottom);
   const constrained = m.inspectCardPx / depth > available;
   const height = constrained ? available * depth : m.inspectCardPx;
   const s = (height * m.wpp) / CARD.height;
   const y = constrained || m.mobile ? ((bottom - top) / 2) * m.wpp * depth : 0.55;
   // Slightly above centre so the hint and the pills sit below the card.
-  return pose({ y, z, s });
+  // Below this height, a readable copy sits beside the physical card.
+  const x = short ? -vp.width * 0.25 * m.wpp * depth : 0;
+  return pose({ x, y, z, s });
 }
 
 /**
@@ -321,7 +356,7 @@ export function recededPose(vp: Viewport, i: number, selected: number): Pose {
   // The controls own the bottom centre: the others rest in two pairs either
   // side of them. On a phone the row spans the screen, so they rest just
   // below the edge instead.
-  const aside = !m.mobile && vp.width >= 900;
+  const aside = !m.mobile && vp.width >= 900 && vp.height > SHORT_SCREEN_MAX_HEIGHT;
   const clear = (CONTROLS_HALF_PX + 24) * m.wpp + apparentW / 2;
   const x = aside ? Math.sign(d) * (clear + (Math.abs(d) - 0.5) * spacing) : d * spacing;
   const peek = m.mobile || !aside ? -0.04 : 0.26; // fraction of the card above the bottom edge

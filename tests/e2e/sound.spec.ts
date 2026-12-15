@@ -47,7 +47,9 @@ test.describe("ui sounds", () => {
     await page.goto("/");
     await page.evaluate(() => sessionStorage.clear());
     await page.goto("/");
-    await expect(page.getByText("Drag the seal to open.")).toBeVisible({ timeout: 30000 });
+    await expect(page.getByRole("button", { name: "Open the pack" })).toBeVisible({
+      timeout: 30000,
+    });
     await page.waitForTimeout(500);
     contexts.push(
       await page.evaluate(() =>

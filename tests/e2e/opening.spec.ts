@@ -6,11 +6,18 @@ test.describe("opening the pack", () => {
 
   test("a short drag settles back sealed", async ({ page }) => {
     await loadSealed(page);
+    const invite = page.getByRole("button", { name: "Open the pack" });
+    await page.mouse.move(720, 450);
+    await expect(page.locator("canvas")).toHaveCSS("cursor", "grab");
+    // Stay over the body past the old text swap, then move onto the seal.
+    await page.waitForTimeout(200);
+    await expect(invite).toHaveText("Drag the seal or click to open.");
     await dragSeam(page, 72, 6);
     await expect(page.locator('main[data-phase="tearing"]')).toBeVisible();
+    await expect(invite).toHaveText("Drag the seal or click to open.");
     await page.mouse.up();
     await expect(page.locator('main[data-phase="sealed"]')).toBeVisible();
-    await expect(page.getByRole("button", { name: "Open the pack" })).toBeVisible();
+    await expect(invite).toBeVisible();
   });
 
   test("a drag along the seam opens exactly once and lands in the hand", async ({ page }) => {
@@ -18,6 +25,7 @@ test.describe("opening the pack", () => {
     await dragSeam(page, 360, 14, -10);
     await page.mouse.up();
     await expect(page.locator('main[data-phase="opening"]')).toBeVisible();
+    await expect(page.getByRole("button", { name: "View as a list" })).toHaveCount(0);
     // A second release or tap during the opening must not restart it.
     await page.mouse.click(720, 450);
     await expect(page.locator('main[data-phase="hand"]')).toBeVisible({ timeout: 15000 });
@@ -46,6 +54,7 @@ test.describe("opening the pack", () => {
     await expect(page.locator('main[data-phase="hand"]')).toBeVisible({ timeout: 15000 });
     await page.getByRole("button", { name: "Put the pack away" }).click();
     await expect(page.locator('main[data-phase="sealed"]')).toBeVisible();
+    await expect(page.getByRole("button", { name: "View as a list" })).toHaveCount(0);
     // The pressed control goes with the hand, so its focus moves to this one.
     await expect(page.getByRole("button", { name: "Open the pack" })).toBeFocused();
     await page.keyboard.press("Enter");

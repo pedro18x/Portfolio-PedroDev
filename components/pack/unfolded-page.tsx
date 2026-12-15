@@ -1,7 +1,7 @@
 "use client";
 
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { cards, pack, type Card } from "@/lib/cards";
+import { cards, type Card } from "@/lib/cards";
 import {
   educationEntries,
   projects,
@@ -10,10 +10,12 @@ import {
   workEntries,
   type TimelineEntry,
 } from "@/lib/content";
+import { ProjectPrint } from "./project-print";
 import { ContactForm } from "@/components/contact-form";
 import type { DetailRoute } from "@/lib/pack/routes";
 import { GESTURE, TIMING } from "@/lib/pack/tunables";
-import { PEMark } from "./pe-mark";
+import { CopyButton, Identity, MiniPrint } from "./collection-tools";
+import { ArrowDown, ArrowLeft } from "lucide-react";
 
 interface UnfoldedPageProps {
   card: Card;
@@ -22,6 +24,7 @@ interface UnfoldedPageProps {
   presence: "entering" | "present" | "leaving";
   /** The address was this page's own: nothing unfolded, so nothing takes focus. */
   direct: boolean;
+  openingPress: { t: number; x: number; y: number } | null;
   onReturn: () => void;
   /** Opens another page in this one's place (Write to me, from /work). */
   onSwap: (route: DetailRoute) => void;
@@ -43,12 +46,12 @@ function Section({ label, children }: { label: string; children: React.ReactNode
     <section
       id={`work-${label.toLowerCase()}`}
       aria-label={label}
-      className="scroll-mt-28 border-t border-[#dfe3dd] pt-6"
+      className="border-t border-[#d6ddd4] pt-5"
     >
-      <h2 tabIndex={-1} className={`${MONO_LABEL} outline-none`}>
+      <h2 tabIndex={-1} className={`${MONO_LABEL} font-medium outline-none`}>
         {label}
       </h2>
-      <div className="mt-8 flex flex-col gap-10">{children}</div>
+      <div className="mt-6 flex flex-col gap-9">{children}</div>
     </section>
   );
 }
@@ -97,7 +100,9 @@ function Entry({ entry }: { entry: TimelineEntry }) {
         </span>
       </Meta>
       <div>
-        <h3 className="text-[17px] font-medium leading-[1.4] tracking-[-0.01em]">{entry.title}</h3>
+        <h3 className="text-[19px] font-medium leading-[1.35] tracking-[-0.025em]">
+          {entry.title}
+        </h3>
         <p className="mt-1 text-[15px] leading-[1.5] text-[#6a6e69]">
           {entry.orgUrl ? (
             <a
@@ -113,18 +118,13 @@ function Entry({ entry }: { entry: TimelineEntry }) {
             entry.org
           )}
         </p>
-        {(entry.summary || entry.description) && (
-          <p className="mt-1.5 text-[16px] leading-[1.55] text-[#4d524c]">
-            <Linked text={entry.summary ?? entry.description ?? ""} link={entry.link} />
-          </p>
-        )}
-        {entry.bullets && (
-          <ul className="mt-2 flex list-disc flex-col gap-1.5 pl-5 text-[16px] leading-[1.55] text-[#4d524c] marker:text-[#b8c2b6]">
-            {entry.bullets.map((b) => (
-              <li key={b}>{b}</li>
-            ))}
-          </ul>
-        )}
+        <div className="mt-1.5 space-y-3 text-[16px] leading-[1.55] text-[#4d524c]">
+          {entry.paragraphs.map((paragraph) => (
+            <p key={paragraph}>
+              <Linked text={paragraph} link={entry.link} />
+            </p>
+          ))}
+        </div>
       </div>
     </article>
   );
@@ -139,6 +139,7 @@ export function UnfoldedPage({
   route,
   presence,
   direct,
+  openingPress,
   onReturn,
   onSwap,
   soundToggle,
@@ -152,18 +153,21 @@ export function UnfoldedPage({
     if (presence === "present" && !direct) heading.current?.focus({ preventScroll: true });
   }, [presence, direct]);
 
-  /**
-   * When this page last came in: an unfold, or another page swapped in. A
-   * double click on the card's printed action unfolds the page under the
-   * pointer, and its second click would land on whatever link is there.
-   */
-  const cameAt = useRef(-Infinity);
+  // Measure from the press itself. Waiting for the lazy page to mount would
+  // swallow deliberate taps on a different control after a slow unfold.
+  const swapPoint = useRef(openingPress);
   useLayoutEffect(() => {
-    if (presence === "entering") cameAt.current = performance.now();
-  }, [presence]);
-  /** A pointer's click that soon after is that second click: it does nothing. A key always acts. */
+    if (presence === "entering") swapPoint.current = openingPress;
+  }, [presence, openingPress]);
   const eatSecondClick = (e: React.MouseEvent) => {
-    if (e.detail > 0 && performance.now() - cameAt.current < GESTURE.clickSuppressMs) {
+    const point = swapPoint.current;
+    if (
+      point &&
+      e.detail > 0 &&
+      e.timeStamp - point.t < GESTURE.clickSuppressMs &&
+      Math.abs(e.clientX - point.x) < 24 &&
+      Math.abs(e.clientY - point.y) < 24
+    ) {
       e.preventDefault();
       e.stopPropagation();
     }
@@ -185,6 +189,7 @@ export function UnfoldedPage({
     // motion within 0.2 s.
     const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
     const key = e.detail === 0;
+    swapPoint.current = key ? null : { t: e.timeStamp, x: e.clientX, y: e.clientY };
     const outMs = reduced || key ? 100 : 200;
     const inMs = reduced ? 100 : key ? TIMING.keyboard * 1000 - outMs : 240;
     setSwap({ out: true, outMs, inMs });
@@ -212,7 +217,6 @@ export function UnfoldedPage({
     shownRoute.current = route;
     window.scrollTo({ top: 0, behavior: "instant" });
     heading.current?.focus({ preventScroll: true });
-    cameAt.current = performance.now();
     setSwap((s) => ({ ...s, out: false }));
   }, [route]);
 
@@ -222,24 +226,20 @@ export function UnfoldedPage({
       data-presence={presence}
       onClickCapture={eatSecondClick}
     >
-      <div className="mx-auto max-w-[48rem] px-6 pb-24">
+      <div className="mx-auto max-w-[48rem] px-5 pb-16 sm:px-6">
         <div
           className={`pack-page-bar sticky top-0 z-10 flex items-center justify-between gap-4 bg-[#f7f8f3] pb-2 pt-[max(0.75rem,env(safe-area-inset-top))] ${MONO_LABEL}`}
         >
-          <span className="flex items-center gap-2.5">
-            <PEMark size={16} />
-            <span>{pack.name}</span>
-          </span>
+          <Identity />
           <span className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={onReturn}
-              className="press pack-text-action pack-action-type min-h-11 text-[#272a29]"
-            >
-              <span aria-hidden="true">{"← "}</span>
+            <button type="button" onClick={onReturn} className="press pack-tool text-[#272a29]">
+              <ArrowLeft size={15} aria-hidden="true" />
               <span className="hidden sm:inline">Back to the cards</span>
               <span className="sm:hidden">Back</span>
             </button>
+            <noscript>
+              <a href="/">Back to the cards</a>
+            </noscript>
             {soundToggle}
           </span>
         </div>
@@ -249,31 +249,36 @@ export function UnfoldedPage({
           className="transition-opacity [transition-timing-function:var(--ease-strong)] data-[swap=out]:pointer-events-none data-[swap=out]:opacity-0"
           style={{ transitionDuration: `${swap.out ? swap.outMs : swap.inMs}ms` }}
         >
-          <h1
-            ref={heading}
-            tabIndex={-1}
-            className="mt-14 text-[32px] font-medium leading-[1.1] tracking-[-0.02em] outline-none sm:text-[40px]"
-          >
-            {route === "/contact" ? "Write to me." : card.reverseHeading}
-          </h1>
-          <p className="mt-5 max-w-[34rem] text-[17px] leading-[1.55] sm:text-[18px]">
-            {route === "/contact" ? (
-              <>
-                I read everything and reply from <a href={`mailto:${site.email}`}>{site.email}</a>.
-              </>
-            ) : (
-              (card.pageIntro ?? card.reverseBody).join(" ")
-            )}
-          </p>
+          <header className="paper-intro">
+            <h1 ref={heading} tabIndex={-1} className="paper-title outline-none">
+              {route === "/contact" ? "Write to me." : card.reverseHeading}
+            </h1>
+            <MiniPrint card={card} />
+            <div className="paper-lede">
+              {route === "/contact" ? (
+                <>
+                  <p>I read everything and reply from</p>
+                  <div className="flex items-center">
+                    <a className="min-w-0 [overflow-wrap:anywhere]" href={`mailto:${site.email}`}>
+                      {site.email}
+                    </a>
+                    <CopyButton />
+                  </div>
+                </>
+              ) : (
+                <p>{(card.pageIntro ?? card.reverseBody).join(" ")}</p>
+              )}
+            </div>
+          </header>
 
           {/* The section links are controls: the text actions' sans, not the labels' mono. */}
           {route === "/work" && (
-            <nav aria-label="Work sections" className="mt-5 flex flex-wrap gap-x-6">
-              {["Experience", "Education", "Projects"].map((label) => (
+            <nav aria-label="Work sections" className="mt-4 flex flex-wrap gap-x-4 sm:gap-x-7">
+              {["Experience", "Projects", "Education"].map((label) => (
                 <a
                   key={label}
                   href={`#work-${label.toLowerCase()}`}
-                  className="pack-text-action pack-action-type plain inline-flex min-h-11 items-center text-[#272a29]"
+                  className="pack-text-action plain inline-flex min-h-11 items-center gap-1 text-[14px] font-medium text-[#272a29]"
                   onClick={(event) => {
                     // Section shortcuts do not add a history entry between the page and its card.
                     event.preventDefault();
@@ -283,32 +288,31 @@ export function UnfoldedPage({
                   }}
                 >
                   {label}
+                  <ArrowDown size={13} aria-hidden="true" />
                 </a>
               ))}
             </nav>
           )}
 
           {route === "/work" && (
-            <div className="mt-8 flex flex-col gap-12">
+            <div className="mt-6 flex flex-col gap-12">
               <Section label="Experience">
                 {workEntries.map((e) => (
                   <Entry key={`${e.org}-${e.period}`} entry={e} />
                 ))}
               </Section>
-              <Section label="Education">
-                {[...educationEntries, ...collegeEntries].map((e) => (
-                  <Entry key={`${e.org}-${e.period}`} entry={e} />
-                ))}
-              </Section>
               <Section label="Projects">
                 {projects.map((item) => (
-                  <article key={item.name} className={ENTRY_GRID}>
-                    {/* The date column stays empty: projects have no period, and
-                      their tags read as one line under the title. */}
-                    <div aria-hidden="true" className="hidden sm:block" />
+                  <article key={item.name} className="project-entry">
+                    <ProjectPrint kind={item.art} />
                     <div>
-                      <h3 className="text-[17px] font-medium leading-[1.4] tracking-[-0.01em]">
-                        <a href={item.url} target="_blank" rel="noopener noreferrer">
+                      <h3 className="text-[19px] font-medium leading-[1.35] tracking-[-0.025em]">
+                        <a
+                          className="project-link"
+                          href={item.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
                           {item.name}
                           <span aria-hidden="true" className="ml-1.5 text-[0.85em] text-[#6a6e69]">
                             ↗
@@ -324,11 +328,16 @@ export function UnfoldedPage({
                   </article>
                 ))}
               </Section>
+              <Section label="Education">
+                {[...educationEntries, ...collegeEntries].map((e) => (
+                  <Entry key={`${e.org}-${e.period}`} entry={e} />
+                ))}
+              </Section>
             </div>
           )}
 
           {route === "/contact" && (
-            <div className="mt-12 flex flex-col gap-8">
+            <div className="mt-8 flex flex-col gap-8">
               <ContactForm />
               <p className="text-[15px] leading-[1.55] text-[#6a6e69]">
                 I&apos;m also on{" "}
@@ -363,7 +372,7 @@ export function UnfoldedPage({
               <a
                 href="/contact"
                 onClick={toContact}
-                className="pack-text-action pack-action-type plain inline-flex min-h-11 items-center text-[#272a29]"
+                className="pack-text-action plain inline-flex min-h-11 items-center gap-1 text-[14px] font-medium text-[#272a29]"
               >
                 {CONTACT_LABEL}
                 <span aria-hidden="true">{"\u00a0→"}</span>

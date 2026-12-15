@@ -6,6 +6,8 @@
  * for the values it derives from the hand (tear progress, the smoothed hand).
  */
 import type * as THREE from "three";
+import { bend, flex, type Bend, type Flex } from "./flex";
+import { hold, type Hold } from "./hold";
 import type { Kite } from "./kite";
 import { pose, type Pose } from "./layout";
 import { PACK, TEAR } from "./tunables";
@@ -56,6 +58,11 @@ export interface TearRig {
   edge: number;
   /** 0..1 how far the mouth gapes once the lid is gone. */
   mouth: number;
+  /**
+   * Asks the pouch for the lid as it let go, the hand at the seam's far end:
+   * one rigid piece, ready to fly back in (a put-away). The pouch clears it.
+   */
+  relid: boolean;
 }
 
 /** Where the camera is and what it looks at. Owned by the entrance while it plays; at rest afterwards. */
@@ -105,6 +112,13 @@ export interface Rig {
   tear: TearRig;
   /** 0..1 pouch withdrawing away from the cards. */
   withdraw: number;
+  /** 0..1 the pack giving under the stack as it lands back inside (PUT_AWAY.give). Boxed so GSAP can tween it. */
+  give: { v: number };
+  /**
+   * True while a put-away plays: the pack is not whole yet, so it does not
+   * turn and its seal cannot be pinched. A press on it still opens it.
+   */
+  resealing: boolean;
   /** 0..1 how soft the key light's shadows are: 0 resting near the wall, 1 lifted toward the camera. */
   shadowSoft: number;
   /** 0..1 visibility of the pouch (fades only once it has left the frame). */
@@ -112,11 +126,38 @@ export interface Rig {
   /** 0..1 strength of the sealed pack's resting sway (see IDLE). Boxed so GSAP can tween it. */
   idle: { v: number };
   cards: Pose[];
+  /** Temporary screen alignment with the HTML prints. The hand itself stays intact. */
+  listFlight: {
+    single: { index: number; pose: Pose } | null;
+    targets: (Pick<Pose, "x" | "y" | "rz" | "s"> & { delay: number })[];
+    progress: () => number;
+    scrollY: () => number;
+    travel: number;
+    edge: number;
+    restZ: number;
+    narrow: boolean;
+  } | null;
+  /** Position of the one-off foil sweep across a completed hand (clip space). */
+  shine: { value: number };
   /** Turn about the card's vertical axis in half turns (1 = reverse facing the camera). Boxed so GSAP can tween it. */
   flip: { v: number }[];
   /** Turn about the card's horizontal axis in radians while grabbed; settles to 0 (or a full turn). */
   grab: { v: number }[];
   cardTilt: Tilt[];
+  /**
+   * The open card where no pointer hovers (lib/pack/hold.ts): the device's
+   * turn in the hand and the resting sway. The scene's listeners write what
+   * the device and the finger do; the frame driver owns the rest.
+   */
+  hold: Hold;
+  /**
+   * How each card's stock gives as it turns (lib/pack/flex.ts): the turning
+   * its bend follows, and the bend as drawn this frame. Owned by the frame
+   * driver; what rides a card's reverse (the kite, the calendar's mark) reads
+   * the bend.
+   */
+  flex: Flex[];
+  bend: Bend[];
   /** The Interests reverse's kite: where the pointer leads it, and its flight once it is drawn (lib/pack/kite.ts). */
   kite: { lead: { x: number; y: number } | null; flight: Kite | null };
   /** Hover lift per card (world units), desktop hand only. */
@@ -136,6 +177,8 @@ export interface Rig {
     keyLight: THREE.DirectionalLight | null;
     grazeLight: THREE.DirectionalLight | null;
     cards: (THREE.Group | null)[];
+    /** Draw the live front at list size when its HTML canvas mounts. */
+    printCard: (((canvas: HTMLCanvasElement | null) => void) | null)[];
     /** The printed reverse of each card (the calendar is hit-tested on it). */
     cardBacks: (THREE.Mesh | null)[];
     /** The small outline that marks a calendar day on the On GitHub card. */
@@ -156,6 +199,7 @@ export const createTear = (): TearRig => ({
   recoil: 0,
   edge: 0,
   mouth: 0,
+  relid: false,
 });
 
 export function createRig(count: number): Rig {
@@ -172,13 +216,20 @@ export function createRig(count: number): Rig {
     packReturn: null,
     tear: createTear(),
     withdraw: 0,
+    give: { v: 0 },
+    resealing: false,
     shadowSoft: 0,
     pouchOpacity: 1,
     idle: { v: 0 },
     cards: Array.from({ length: count }, () => pose()),
+    listFlight: null,
+    shine: { value: -2 },
     flip: Array.from({ length: count }, () => ({ v: 0 })),
     grab: Array.from({ length: count }, () => ({ v: 0 })),
     cardTilt: Array.from({ length: count }, () => tilt()),
+    hold: hold(),
+    flex: Array.from({ length: count }, () => flex()),
+    bend: Array.from({ length: count }, () => bend()),
     kite: { lead: null, flight: null },
     lift: Array.from({ length: count }, () => ({ v: 0 })),
     opacity: Array.from({ length: count }, () => ({ v: 1 })),
@@ -190,6 +241,7 @@ export function createRig(count: number): Rig {
       keyLight: null,
       grazeLight: null,
       cards: Array.from({ length: count }, () => null),
+      printCard: Array.from({ length: count }, () => null),
       cardBacks: Array.from({ length: count }, () => null),
       calendarMark: null,
       cardTiltGroups: Array.from({ length: count }, () => null),

@@ -251,14 +251,8 @@ export function cubicBezier(x1: number, y1: number, x2: number, y2: number): (x:
 }
 
 /**
- * The reveal's pace: from rest at the cut, gathering pace to a peak at about
- * 0.7 s, then a long glide into the interactive framing. The frame is already
- * moving at the cut (the still's push-in), so the turn needs no speed of its
- * own there: one that started at speed (the old start slope 0.8) read as the
- * shot starting late, after a frozen still. Since the shot opens at three
- * quarters (2026-11-13) the face reads from frame one, so the turn can take
- * its time: 13 % of the way at 0.5 s, 57 % at 1 s, 93 % at 2 s, over 3 s
- * (it was 72 % at 1 s over 2.4 s, hurrying off an edge-on sliver).
+ * Start the turn gently under the poster's ongoing push-in, then glide
+ * to rest as the pack becomes interactive.
  */
 const revealEase = cubicBezier(0.34, 0, 0.14, 1);
 
@@ -305,7 +299,11 @@ export function buildEntrance(
   // stop.
   timeline.to(e, { w: 1, duration: ENTRANCE.weightDuration, ease: "power2.out" }, "weight");
   rig.idle.v = 0;
-  timeline.to(rig.idle, { v: 1, duration: IDLE.fadeIn, ease: "sine.inOut" }, "sway");
+  timeline.to(
+    rig.idle,
+    { v: 1, duration: Math.min(IDLE.fadeIn, B.ready - B.sway), ease: "sine.inOut" },
+    "sway",
+  );
   timeline.eventCallback("onUpdate", apply);
   timeline.call(
     () => {

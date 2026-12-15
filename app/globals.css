@@ -60,9 +60,8 @@
 
 @layer base {
   html {
-    /* The pages' and the list's sticky bars: a link focused from below
-       (Shift+Tab) scrolls into view clear of them. */
-    scroll-padding-top: 5rem;
+    /* A focused link stays below the sticky bar, including on tall screens. */
+    scroll-padding-top: max(6rem, calc(env(safe-area-inset-top) + 4rem));
     /* The paper, so overscroll beyond a page shows paper, not white. */
     background: #f7f8f3;
     /* No grey flash over a tapped control on a phone: every control here
@@ -271,16 +270,22 @@
  * the pouch carry the depth (shadows, reflections); the page stays clean.
  */
 .pack-backdrop {
+  transition: opacity 300ms var(--ease-strong);
+}
+.pack-backdrop,
+.pack-stage[data-list] .pack-status::before {
   /* A seamless sweep: paper white with a broad, low lift behind the pack and
      a falloff of a few percent toward the far corners. Wider than the
      viewport, so nothing reads as a circle or a spotlight. */
-  background: radial-gradient(
-    140% 110% at 50% 40%,
-    #fbfcfa 0%,
-    #fafbf9 38%,
-    #f6f8f4 70%,
-    #f1f3ef 100%
-  );
+  background: radial-gradient(90% 99% at 50% 38%, #fcfdfb 0%, #f8f9f6 48%, #edf0eb 100%);
+}
+.pack-backdrop::before,
+.pack-stage[data-list] .pack-status::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: url("data:image/svg+xml,%3Csvg viewBox='0 0 150 150' width='150' height='150' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.84' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Cpath fill='%23000' filter='url(%23n)' opacity='.065' d='M0 0h150v150H0z'/%3E%3C/svg%3E");
+  pointer-events: none;
 }
 
 /*
@@ -310,6 +315,40 @@
 .pack-poster[data-shown="0"],
 html[data-pack-skip] .pack-poster {
   opacity: 0;
+}
+/* A trio of prints while the full-size cards are being drawn, only on
+   visits that skip the pack. A fast load never has to flash a spinner. */
+.pack-dealing {
+  display: none;
+}
+html[data-pack-skip] .pack-dealing {
+  display: grid;
+  place-content: center;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  animation: pack-deal 280ms 180ms var(--ease-strong) both;
+}
+.pack-dealing .mini-print {
+  grid-area: 1 / 1;
+  width: 68px;
+  padding: 4px;
+  transform: translateX(-62%) rotate(-14deg);
+}
+.pack-dealing .mini-print:nth-child(2) {
+  transform: translateY(-9%);
+  z-index: 1;
+}
+.pack-dealing .mini-print:last-child {
+  transform: translateX(62%) rotate(14deg);
+}
+@keyframes pack-deal {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 /* Into the opening shot: a cut, not a fade (see cutToScene). */
 .pack-poster[data-cut="1"] {
@@ -652,24 +691,28 @@ html[data-pack-skip] .pack-poster {
   min-height: 44px;
   min-width: 44px;
   padding: 0 16px;
+  gap: 7px;
   border-radius: 999px;
-  background: #f7f8f3;
-  border: 1px solid #dfe3dd;
-  color: #272a29;
-  font-size: 13px;
+  background: #fefefc;
+  border: 1px solid #d8ddd6;
+  color: #272e2a;
+  font-size: 14px;
   line-height: 1;
-  font-weight: 400;
+  font-weight: 480;
+  letter-spacing: -0.015em;
   white-space: nowrap;
   box-shadow:
-    0 1px 0 rgba(0, 0, 0, 0.05),
-    0 8px 20px -12px rgba(0, 0, 0, 0.28);
+    0 1px 2px #1821170a,
+    0 5px 10px -7px #18211724;
   transition:
     transform 160ms var(--ease-strong),
     background-color 150ms ease,
+    border-color 150ms ease,
+    box-shadow 180ms ease,
     opacity 150ms ease;
 }
 .pack-pill-primary {
-  font-weight: 500;
+  font-weight: 520;
 }
 /* A pill label that changes in place (Turn card, Turn back; the calendar's
    Earlier, Later): both words share one cell, so the pill never resizes, and
@@ -703,6 +746,23 @@ html[data-pack-skip] .pack-poster {
   user-select: none;
   -webkit-touch-callout: none;
 }
+/* The stage is handled, never read: a finger held on the pack or on a card
+   presses it. Left selectable, that hold made iOS select the whole stage (a
+   blue wash over the scene, its magnifier, a Copy bar). The list and the
+   pages are text, and stay text (the list by its attribute: without
+   JavaScript it is shown without its drawn class). */
+.pack-stage {
+  --status-top: max(14px, env(safe-area-inset-top));
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+[data-pack-list],
+.pack-page {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
 /* An arrow at the end of the row is off but keeps its focus (aria-disabled,
    never native disabled: that would drop a keyboard visitor's focus). */
 .pack-pill:disabled,
@@ -715,6 +775,241 @@ html[data-pack-skip] .pack-poster {
 @media (hover: hover) and (pointer: fine) {
   .pack-pill:hover:not(:disabled):not([aria-disabled="true"]) {
     background: #ffffff;
+    border-color: #bbc4bb;
+    box-shadow:
+      0 1px 2px #18211717,
+      0 5px 14px -5px #18211725;
+  }
+}
+
+/* A small signature, shared with the paper pages. The stage stays clear
+   all the way up to the active edges of the pack. */
+.pack-status {
+  padding: var(--status-top) clamp(18px, 3vw, 44px) 0;
+}
+/* The signature and speaker stay in their original positions. Repeat the
+   very top of the sweep over scrolling text, including its fine grain. */
+.pack-stage[data-list] .pack-status {
+  position: fixed;
+  z-index: 30;
+  pointer-events: auto;
+}
+.pack-stage[data-list] .pack-status::before,
+.pack-stage[data-list] .pack-status::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 -28px;
+  mask-image: linear-gradient(black calc(100% - 22px), transparent);
+}
+.pack-stage[data-list] .pack-status::before {
+  background-size: 100% 100dvh;
+}
+.pack-identity {
+  display: inline-flex;
+  gap: 10px;
+  align-items: center;
+  text-align: left;
+  text-transform: none;
+  white-space: nowrap;
+  color: #232923;
+  font: 13px/1.3 var(--font-sans);
+  letter-spacing: -0.01em;
+}
+.pack-identity strong {
+  display: block;
+  font-size: 16px;
+  font-weight: 570;
+  letter-spacing: -0.035em;
+}
+.pack-identity span span {
+  color: #626963;
+}
+.pack-tools,
+.pack-tool,
+.pack-copy {
+  display: flex;
+  align-items: center;
+}
+.pack-tools {
+  gap: 4px;
+}
+.pack-tool,
+.pack-copy {
+  min-height: 44px;
+  justify-content: center;
+  gap: 7px;
+  font-family: var(--font-sans);
+  text-transform: none;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 480;
+  letter-spacing: -0.015em;
+  padding: 0 12px;
+  touch-action: manipulation;
+  transition:
+    color 160ms ease,
+    opacity 150ms ease;
+}
+.pack-tools .pack-sound:not(:only-child) {
+  margin-left: 8px;
+  position: relative;
+}
+.pack-tools .pack-sound:not(:only-child)::before {
+  content: "";
+  position: absolute;
+  left: -3px;
+  width: 1px;
+  height: 16px;
+  background: #d3d8d3;
+}
+.pack-copy {
+  position: relative;
+  color: #505952;
+  width: 44px;
+  padding: 0;
+}
+.pack-copy [role="status"] {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 2;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.pack-copy [role="status"] span {
+  display: block;
+  border-radius: 6px;
+  padding: 6px 10px;
+  color: white;
+  background: #232923;
+  font: 13px/1.35 var(--font-sans);
+  letter-spacing: 0;
+}
+.pack-hint {
+  display: grid;
+  align-items: center;
+  min-height: 21px;
+  color: #565f59;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.pack-hint > * {
+  grid-area: 1 / 1;
+}
+.pack-position {
+  display: flex;
+  justify-content: center;
+  gap: 5px;
+}
+.pack-position i {
+  height: 5px;
+  width: 5px;
+  border-radius: 5px;
+  background: #c4cbc6;
+  transition:
+    width 180ms var(--ease-strong),
+    background-color 160ms;
+}
+.pack-position [data-active] {
+  width: 15px;
+  background: #3c463f;
+}
+/* A single line on the sealed pack, two text actions beneath the fan.
+   Keep the full touch targets without drawing boxes around them. */
+.pack-invitation,
+.pack-hand-actions button {
+  min-height: 44px;
+  padding: 0 6px;
+  color: #565f59;
+  font: 13px/1.5 var(--font-sans);
+  touch-action: manipulation;
+}
+.pack-invitation .pack-text-action {
+  color: #303a34;
+}
+.pack-hand-actions button + button {
+  animation-delay: 45ms;
+}
+.pack-pill svg {
+  flex: none;
+  stroke-width: 1.65;
+}
+@media (hover: hover) and (pointer: fine) {
+  .pack-tool:hover,
+  .pack-copy:hover {
+    color: #1c4677;
+  }
+  .pack-tool:hover {
+    text-decoration: underline;
+    text-underline-offset: 5px;
+    text-decoration-color: #91a1b2;
+  }
+  .pack-invitation:hover .pack-text-action {
+    text-decoration-color: currentColor;
+  }
+}
+@media (min-width: 600px) and (min-height: 700px) {
+  .pack-stage {
+    --status-top: max(clamp(20px, 3.2svh, 40px), env(safe-area-inset-top));
+  }
+  .pack-hud {
+    padding-bottom: clamp(28px, 4svh, 52px);
+  }
+  .pack-hint,
+  .pack-invitation,
+  .pack-hand-actions button {
+    font-size: 14px;
+  }
+}
+@media (max-width: 599px) {
+  .pack-identity {
+    gap: 7px;
+    font-size: 11px;
+  }
+  .pack-identity strong {
+    font-size: 14px;
+  }
+  .pack-identity svg {
+    width: 28px;
+    height: 28px;
+  }
+  .pack-tools {
+    gap: 0;
+  }
+  .pack-tool {
+    font-size: 13px;
+    padding-inline: 8px;
+  }
+  .pack-tools .pack-sound:not(:only-child) {
+    margin-left: 3px;
+  }
+}
+@media (max-width: 359px) {
+  .pack-identity svg {
+    display: none !important;
+  }
+  .pack-tool svg {
+    display: none;
+  }
+  .pack-tool {
+    padding-inline: 6px;
+  }
+}
+@media (max-height: 480px) {
+  .pack-stage {
+    --status-top: max(4px, env(safe-area-inset-top));
+  }
+  .pack-hud {
+    padding-bottom: max(8px, env(safe-area-inset-bottom));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pack-position i {
+    transition: none;
+  }
+  .pack-hand-actions button + button {
+    animation-delay: 0ms;
   }
 }
 
@@ -749,9 +1044,9 @@ html[data-pack-skip] .pack-poster {
   }
 }
 
-/* The list page fades in over the scene, which stays drawn under it, and
-   fades back out over the finished frame. */
+/* The list shares the hand's backdrop. Only the type and cards move. */
 .pack-list {
+  padding-top: calc(var(--status-top) + 44px);
   animation: pack-fade-in-still 200ms var(--ease-strong) backwards;
 }
 /* Leaving, it is out of the flow (the stage under it is back to its own
@@ -764,8 +1059,12 @@ html[data-pack-skip] .pack-poster {
   pointer-events: none;
   transition: opacity 180ms var(--ease-strong);
 }
-/* The list's return control stays put; the paper fades under it as the text scrolls. */
-.pack-list-bar::after,
+/* The deal controls the individual rows, even on the way out. */
+.pack-list[data-deal] {
+  opacity: 1;
+  animation: none;
+  transition: none;
+}
 .pack-page-bar::after {
   content: "";
   position: absolute;
@@ -783,6 +1082,7 @@ html[data-pack-skip] .pack-poster {
   grid-template-columns: 44px 104px 88px 44px;
   gap: 8px;
 }
+.pack-hand-controls > .pack-pill,
 .pack-inspect-controls > .pack-pill {
   padding-inline: 0;
 }
@@ -801,35 +1101,74 @@ html[data-pack-skip] .pack-poster {
 .pack-hand-controls > .pack-pill-primary {
   width: min(200px, calc(100vw - 144px));
 }
-/* A short screen (a phone held sideways): over the sealed pack the hint
-   stands on one line with Open the pack and View as a list, about 44 px
-   lower (centred on the 44 px row instead of 12 px above it), so it never
-   prints over the pack's bottom crimp. The pack keeps its pose. The row
-   keeps the middle column whatever the hint says, so it stays centred under
-   the pack and never moves sideways when the hint comes, changes or goes
-   (the hint arrives a commit after the row, and View as a list glides only
-   on a phase change); a hint too wide for its side wraps there. */
-@media (max-height: 480px) {
-  .pack-hud[data-sealed] {
-    display: grid;
-    grid-template-columns: 1fr auto 1fr;
-    align-items: center;
-    column-gap: 28px;
+@media (max-height: 480px) and (max-width: 599px) {
+  .pack-stage[data-phase="hand"] .pack-hint {
+    display: none;
   }
-  .pack-hud[data-sealed] > [data-row="hint"] {
-    grid-area: 1 / 1;
-    justify-self: end;
-    text-align: right;
+}
+/* Keep the full illustration beside a readable caption in landscape. */
+.pack-reading {
+  position: absolute;
+  z-index: 10;
+  inset: 58px max(5vw, env(safe-area-inset-right)) 68px 48%;
+  display: flex;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  text-align: left;
+  color: #444c45;
+  font-size: clamp(14px, 1.9vw, 17px);
+  line-height: 1.45;
+  user-select: text;
+  touch-action: pan-y;
+}
+.pack-reading > div {
+  margin-block: auto;
+  max-width: 26rem;
+}
+.pack-reading h2 {
+  color: #272a29;
+  font-size: 1.45em;
+  letter-spacing: -0.04em;
+  font-weight: 540;
+}
+.pack-reading strong {
+  font-weight: 550;
+  color: #272a29;
+}
+.pack-reading small {
+  margin-left: 0.75em;
+  color: #626963;
+}
+.pack-reading p {
+  margin-top: 0.55em;
+}
+.pack-reading button,
+.pack-reading > div > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: #272a29;
+  font-weight: 540;
+}
+@media (max-width: 599px) {
+  .pack-hand-controls > .pack-pill-primary,
+  .pack-inspect-controls .pack-pill-primary {
+    background: #fff;
+    border-color: #d4d9d3;
   }
-  .pack-hud[data-sealed] > [data-row="sealed"] {
-    grid-area: 1 / 2;
+  .pack-hand-controls > .pack-pill:not(.pack-pill-primary),
+  .pack-inspect-controls > .pack-pill:not(.pack-pill-primary) {
+    background: #ffffff78;
+    box-shadow: 0 1px 3px #18211708;
   }
 }
 /* A landscape phone's inspection: the hint left of the controls and the
-   card's context (the calendar's range) right of them, the sealed row's
-   layout, so the card keeps the height above the one row (inspectPose,
+   card's context (the calendar's range) right of them, so the card keeps the height above the one row (inspectPose,
    SHORT_SCREEN_MAX_HEIGHT). Not on narrow screens: the row spans them. */
-@media (max-height: 480px) and (min-width: 600px) {
+@media (max-height: 480px) and (min-width: 548px) {
+  .pack-calendar-range .pack-pill {
+    padding-inline: 10px;
+  }
   .pack-hud:has(> [data-row="inspect"]) {
     display: grid;
     grid-template-columns: 1fr auto 1fr;
@@ -853,7 +1192,7 @@ html[data-pack-skip] .pack-poster {
     max-width: calc(50vw - 196px);
   }
 }
-@media (max-width: 599px) {
+@media (max-width: 547px), (max-width: 599px) and (min-height: 481px) {
   .pack-inspect-context {
     flex-direction: column-reverse;
     gap: 8px;
@@ -886,6 +1225,104 @@ html[data-pack-skip] .pack-poster {
   }
 }
 
+/* Small illustrated prints in the timeline's date column. */
+.project-entry {
+  display: grid;
+  grid-template-columns: 10.5rem minmax(0, 1fr);
+  gap: 1.5rem;
+  align-items: center;
+  position: relative;
+}
+.project-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.project-print {
+  grid-area: 1 / 1;
+  width: 9.5rem;
+  aspect-ratio: 10 / 7;
+  background: #fffefa;
+  transform: rotate(-3deg);
+  border-radius: 4px;
+  box-shadow:
+    0 0 0 1px #18211712,
+    0 7px 14px -8px #18211755;
+}
+.project-entry:nth-child(even) .project-print {
+  transform: rotate(3deg);
+}
+.project-fan {
+  display: grid;
+  place-items: center;
+  background: transparent;
+  box-shadow: none;
+}
+.project-fan img {
+  grid-area: 1/1;
+  width: 43%;
+  border: 3px solid #fffefa;
+  border-radius: 5px;
+  box-shadow:
+    0 0 0 1px #18211718,
+    0 6px 8px -4px #1821174a;
+  transform-origin: 50% 100%;
+}
+.project-fan img:nth-child(1) {
+  transform: translate(-24%, 3%) rotate(-16deg);
+}
+.project-fan img:nth-child(2) {
+  z-index: 1;
+  transform: translateY(-5%);
+}
+.project-fan img:nth-child(3) {
+  transform: translate(24%, 3%) rotate(16deg);
+}
+.project-fan {
+  pointer-events: none;
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .project-print,
+  .project-fan img {
+    transition: transform 280ms var(--ease-strong);
+  }
+  .project-entry:hover .project-print {
+    transform: translateY(-3px);
+  }
+  .project-entry:hover .project-fan img:first-child {
+    transform: translate(-30%, 3%) rotate(-23deg);
+  }
+  .project-entry:hover .project-fan img:last-child {
+    transform: translate(30%, 3%) rotate(23deg);
+  }
+}
+@media (max-width: 639px) {
+  .project-entry {
+    grid-template-columns: minmax(0, 1fr) 25%;
+    gap: 10px 14px;
+  }
+  .project-entry > div {
+    display: contents;
+  }
+  .project-print {
+    grid-area: 1 / 2 / 3 / 3;
+    width: 100%;
+  }
+  .project-entry h3 {
+    grid-area: 1 / 1;
+    align-self: end;
+  }
+  .project-entry p:first-of-type {
+    grid-area: 2 / 1;
+    align-self: start;
+    margin-top: 0;
+    letter-spacing: 0.07em;
+  }
+  .project-entry p:last-of-type {
+    grid-column: 1/-1;
+    margin-top: 0;
+  }
+}
 /* The contact form on the paper page: fields need an edge on paper. */
 .pack-page .field-input {
   background: #ffffff;
@@ -903,4 +1340,183 @@ html[data-pack-skip] .pack-poster {
 .pack-page .field-input[aria-invalid="true"]:focus {
   border-color: var(--destructive);
   box-shadow: inset 0 0 0 1px var(--destructive);
+}
+
+/* The printed pages and the text collection share the same trim and type. */
+.paper-title {
+  font-weight: 540;
+  font-size: clamp(30px, 7.6vw, 48px);
+  line-height: 1.08;
+  letter-spacing: -0.045em;
+}
+.paper-intro {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 1fr auto;
+  gap: 16px 28px;
+  margin-top: clamp(36px, 6svh, 64px);
+}
+.paper-intro .paper-title {
+  align-self: end;
+}
+.paper-lede {
+  align-self: start;
+  font-size: 18px;
+  line-height: 1.5;
+  letter-spacing: -0.015em;
+  color: #454c45;
+}
+.paper-lede .pack-copy {
+  flex: none;
+  margin-block: -6px;
+}
+.mini-print {
+  display: block;
+  width: 104px;
+  transform: rotate(-3deg);
+  background: #fefefb;
+  padding: 5px;
+  border-radius: 7px;
+  box-shadow:
+    0 0 0 1px #25362c12,
+    0 2px 3px #25362c10,
+    0 9px 14px -6px #25362c30;
+}
+.mini-print img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 4 / 5;
+  border-radius: 3px;
+}
+.mini-print span {
+  display: block;
+  padding: 5px 2px 0;
+  font: 9px/1.2 var(--font-mono);
+  text-align: right;
+  color: #626963;
+  letter-spacing: 0.1em;
+}
+.paper-intro .mini-print {
+  grid-area: 1 / 2 / 3 / 3;
+  margin-right: 10px;
+  transform: rotate(7deg);
+}
+.collection-entry {
+  --print-width: 126px;
+  display: grid;
+  grid-template-columns: calc(var(--print-width) + 10px) 1fr;
+  grid-template-rows: max-content 1fr;
+  column-gap: 28px;
+  row-gap: 14px;
+  padding: 36px 0;
+  border-top: 1px solid #d6ddd4;
+}
+.collection-entry .collection-pick,
+.collection-entry > .mini-print {
+  grid-area: 1 / 1 / 3 / 2;
+  width: var(--print-width);
+  justify-self: center;
+  align-self: start;
+}
+.collection-entry:nth-child(even) .mini-print {
+  transform: rotate(3deg);
+}
+.collection-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 14px;
+  line-height: 1.55;
+  color: #485048;
+}
+.collection-link {
+  display: inline-block;
+  position: relative;
+  font-size: 15px;
+}
+.collection-link::after {
+  content: "";
+  position: absolute;
+  inset: -9px 0;
+}
+@media (min-width: 600px) {
+  .collection-entry:not(:has(.mini-print)) {
+    display: block;
+  }
+  .collection-entry:not(:has(.mini-print)) h2 {
+    margin-bottom: 14px;
+  }
+  .collection-entry h2,
+  .collection-copy {
+    grid-column: 2;
+  }
+}
+@media (max-width: 599px) {
+  .paper-intro,
+  .collection-entry {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 12px;
+  }
+  .paper-intro {
+    margin-top: 22px;
+  }
+  .paper-intro .paper-title {
+    align-self: center;
+    font-size: clamp(32px, 9.5vw, 42px);
+  }
+  .paper-lede,
+  .collection-copy {
+    grid-column: 1 / -1;
+  }
+  .paper-lede {
+    font-size: 16px;
+  }
+  .collection-entry {
+    --print-width: 64px;
+    padding: 20px 0 26px;
+    align-items: center;
+  }
+  .paper-intro .mini-print {
+    width: 50px;
+  }
+  .collection-entry .collection-pick,
+  .collection-entry > .mini-print,
+  .paper-intro .mini-print {
+    grid-area: 1 / 2;
+    margin-right: 3px;
+    padding: 3px;
+    border-radius: 4px;
+  }
+  .mini-print span {
+    padding-top: 2px;
+    font-size: 7px;
+  }
+}
+.collection-entry .collection-pick {
+  padding: 0;
+  border-radius: 7px;
+  cursor: zoom-in;
+  touch-action: manipulation;
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .collection-pick .mini-card {
+    transition:
+      translate 180ms var(--ease-strong),
+      box-shadow 180ms;
+  }
+  .collection-pick:hover .mini-card {
+    translate: 0 -4px;
+    box-shadow:
+      0 0 0 1px #25362c16,
+      0 8px 16px -7px #25362c50;
+  }
+}
+.collection-entry .mini-card {
+  width: 100%;
+
+  height: auto;
+  padding: 0;
+  border-radius: 4.76% / 3.41%;
+  background: transparent;
 }

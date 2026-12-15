@@ -438,10 +438,36 @@ export function scoreOpeningBrief(tl: Scorable, count: number): void {
   riffle(tl, 0.04, 0.035, count, true);
 }
 
-/** The put-away: the cards gather in a falling riffle, then the pack is whole again. */
+/** The put-away without its ceremony (reduced motion): the cards gather in a falling riffle, then the pack is whole again. */
 export function scoreReplay(tl: Scorable, duration: number, count: number): void {
   riffle(tl, 0, Math.min(0.05, duration / (count + 2)), count, false);
   tl.call(landing(MIX.settle, MIX.wholeAgain), undefined, Math.max(0, duration - 0.06));
+}
+
+/**
+ * The put-away, at the moments its plan gives (lib/pack/put-away.ts): the
+ * opening's own cues, backward. The cards gather in a falling riffle, the
+ * stack slides back in a shade lower than it rose and lands in the pack, the
+ * seam closes in the tear's ticks, falling, and the pack is whole again.
+ */
+export function scorePutAway(
+  tl: Scorable,
+  marks: { slide: number; landed: number; seam: number[]; whole: number },
+  count: number,
+): void {
+  riffle(tl, 0, 0.05, count, false);
+  tl.call(() => playHit({ ...hitFor("rise"), rate: BACK_RATE }), undefined, marks.slide);
+  tl.call(landing(MIX.settle, MIX.settleClick), undefined, marks.landed);
+  const last = SEAM.steps - 1;
+  marks.seam.forEach((at, k) => {
+    const rate = SEAM.rateFrom + ((SEAM.rateTo - SEAM.rateFrom) * (last - k)) / last;
+    tl.call(
+      () => playHit(hitFor("tick"), { playbackRate: rate, retrigger: "overlap", cooldownMs: 0 }),
+      undefined,
+      at,
+    );
+  });
+  tl.call(() => playHit(MIX.wholeAgain), undefined, marks.whole);
 }
 
 /** A card put back: it leaves at once, and lands when it is home (the flight is all but done there). */
@@ -450,8 +476,11 @@ export function scorePutBack(tl: Scorable, duration: number): void {
   tl.call(landing(MIX.land, MIX.landClick), undefined, duration * 0.58);
 }
 
-/** Development only: the lab's "In sequence", with the real timeline's gaps. */
-export function previewOpening(): void {
+/**
+ * Development only: the lab's "In sequence", with the real timeline's gaps:
+ * the opening, then the put-away at the moments its plan gives (`putAway`).
+ */
+export function previewOpening(putAway: Parameters<typeof scorePutAway>[1]): void {
   resetSeam();
   const run = 620;
   for (let i = 1; i < SEAM.steps; i++)
@@ -467,7 +496,7 @@ export function previewOpening(): void {
   riffle(tl, 1.59, 0.05, 5, true);
   setTimeout(() => {
     const fake: Scorable = { call: (fn, _p, at) => setTimeout(fn, Number(at ?? 0) * 1000) };
-    scoreReplay(fake, 0.5, 5);
+    scorePutAway(fake, putAway, 5);
   }, run + 3800);
 }
 

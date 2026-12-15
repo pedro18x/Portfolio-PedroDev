@@ -11,12 +11,12 @@ export const CARD_W = 504;
 export const CARD_H = 704;
 /** The hands holding the line, as printed. */
 export const HAND = { x: 134, y: 470 };
+/** Leave both lines of the Interests copy clear for reading and tapping. */
+const SKY_TOP = 248;
 /** Where the kite stands when nobody leads it. */
-export const HOME = { x: 350, y: 296 };
+export const HOME = { x: 350, y: SKY_TOP + 84 };
 /** The middle of the sail may be led anywhere in here. */
-const SKY = { x0: 78, x1: 440, y0: 262, y1: 606 };
-/** A press or a pointer below this line is the kite's; above it is the text. */
-const SKY_TOP = 218;
+const SKY = { x0: 78, x1: 440, y0: SKY_TOP + 48, y1: 606 };
 
 /** The sail's height along the spine, its width, and where its middle sits from the nose. */
 export const SAIL = { w: 64, h: 92, cross: 0.36 };
@@ -44,7 +44,7 @@ const LINE = { stiff: 110, soft: 34, damp: 9, brake: 7, before: 70, out: 420, in
  */
 const LEAD = { chase: 4.4, k: 21, c: 6.2, max: 2200 };
 /** A loop: how long it takes, how wide it is, and how close to the text it may climb. */
-const LOOP = { seconds: 1.9, radius: 46, least: 24, top: 232 };
+const LOOP = { seconds: 1.9, radius: 46, least: 24, top: SKY_TOP + 20 };
 /** The nose: it leans into the way it flies, never past this unless it loops. */
 const NOSE_TURN = { k: 20, c: 7.4, most: 1.15 };
 const HOME_REACH = Math.hypot(HOME.x - HAND.x, HOME.y - HAND.y);

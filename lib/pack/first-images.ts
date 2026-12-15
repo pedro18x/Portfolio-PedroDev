@@ -22,8 +22,16 @@ export interface FirstImages {
 const image = (src: string) =>
   new Promise<HTMLImageElement | null>((resolve) => {
     const img = new Image();
-    img.onload = () => resolve(img);
-    img.onerror = () => resolve(null);
+    // A stalled wrapper or cover request must not hold a card link on the
+    // loading fan forever. Use the same print fallback as a failed request.
+    const finish = (result: HTMLImageElement | null) => {
+      clearTimeout(deadline);
+      img.onload = img.onerror = null;
+      resolve(result);
+    };
+    const deadline = setTimeout(() => finish(null), 5000);
+    img.onload = () => finish(img);
+    img.onerror = () => finish(null);
     img.src = src;
   });
 

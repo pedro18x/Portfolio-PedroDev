@@ -85,7 +85,7 @@ test.describe("cards", () => {
     await page.getByRole("button", { name: "Turn card" }).click();
     // The action is printed on the reverse (and the print is a link); its
     // button is the keyboard's copy, shown when focused.
-    await page.getByRole("button", { name: /Full work history/ }).focus();
+    await page.getByRole("button", { name: /Work and projects/ }).focus();
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(/\/work$/);
     await expect(page.getByRole("heading", { name: "Work.", exact: true })).toBeVisible();
@@ -110,22 +110,22 @@ test.describe("cards", () => {
   });
 
   test("the list is real HTML and returns to the pack", async ({ page }) => {
-    await loadSealed(page);
+    await openToHand(page);
     await page.getByRole("button", { name: "View as a list" }).click();
     await expect(page.getByRole("heading", { name: "Five cards, as a list" })).toBeFocused();
     await expect(page.getByRole("heading", { level: 2 })).toHaveCount(5);
     await page.keyboard.press("Escape");
-    await expect(page.getByRole("button", { name: "Open the pack" })).toBeFocused();
+    await expect(page.getByRole("button", { name: "View as a list" })).toBeFocused();
   });
 
   test("the browser's Back closes the list and stays on the site", async ({ page }) => {
-    await loadSealed(page);
+    await openToHand(page);
     await page.getByRole("button", { name: "View as a list" }).click();
     await expect(page.getByRole("heading", { name: "Five cards, as a list" })).toBeFocused();
     await page.goBack();
     await expect(page).toHaveURL(/\/$/);
     await expect(page.locator(".pack-list")).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Open the pack" })).toBeFocused();
+    await expect(page.getByRole("button", { name: "View as a list" })).toBeFocused();
     // Forward opens it again.
     await page.goForward();
     await expect(page.getByRole("heading", { name: "Five cards, as a list" })).toBeFocused();
@@ -148,11 +148,9 @@ test.describe("cards", () => {
   test("Write to me on /work swaps in /contact; Back lands on card 01", async ({ page }) => {
     await page.goto("/?card=work");
     await expect(page.getByRole("button", { name: "Turn back" })).toBeVisible();
-    await page.getByRole("button", { name: /Full work history/ }).focus();
+    await page.getByRole("button", { name: /Work and projects/ }).focus();
     await page.keyboard.press("Enter");
     await expect(page.getByRole("heading", { name: "Work.", exact: true })).toBeFocused();
-    // Past the guard that ignores a double click's second press as the page comes in.
-    await page.waitForTimeout(500);
     await page.getByRole("link", { name: /Write to me/ }).click();
     await expect(page).toHaveURL(/\/contact$/);
     await expect(page.getByRole("heading", { name: "Write to me." })).toBeFocused();

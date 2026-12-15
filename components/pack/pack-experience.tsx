@@ -12,7 +12,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { artSrc, cards, pack, rarityLabel, reverseText } from "@/lib/cards";
+import { cards, pack, rarityLabel, reverseText } from "@/lib/cards";
 import {
   countLabel,
   dayOf,
@@ -22,10 +22,10 @@ import {
   type GithubSnapshot,
 } from "@/lib/pack/github-card";
 import type { CalendarCell } from "./scene";
+import { details } from "@/lib/pack/illustrations";
 import { createRig } from "@/lib/pack/rig";
 import { HOME_ROUTE, isDetailRoute, pageTitle, type DetailRoute } from "@/lib/pack/routes";
 import {
-  cardsHidden,
   indexForRoute,
   initialPackState,
   packReducer,
@@ -36,6 +36,7 @@ import { useMorphedValue } from "@/components/use-morphing-text";
 import { requestFirstImages } from "@/lib/pack/first-images";
 import {
   CSS_EASE_STRONG,
+  SHORT_SCREEN_MAX_HEIGHT,
   ENTRANCE,
   GESTURE,
   PREROLL_CSS,
@@ -55,7 +56,9 @@ import {
   warmAudio,
 } from "@/lib/pack/sound";
 import { BACK_RATE, MIX } from "@/lib/pack/sound-levels";
-import { PEMark } from "./pe-mark";
+import { ArrowLeft, ArrowRight } from "lucide-react";
+import { Identity, MiniPrint } from "./collection-tools";
+import { dealList, COPY_START, RETURN_MS } from "./list-transition";
 import { SceneBoundary } from "./scene-boundary";
 
 /**
@@ -107,22 +110,11 @@ function detectWebGL2(): boolean {
   }
 }
 
-/**
- * Checked once, as this module first runs in the browser (before React
- * hydrates). With WebGL2 the scene's code and the sealed pack's first images
- * start downloading at once, side by side: on a phone over 4G, waiting for
- * hydration and then fetching one after the other kept the pack still for
- * seconds.
- */
-const webgl2 = typeof window !== "undefined" && detectWebGL2();
-/**
- * /work and /contact start as a page: the stage waits behind it until the
- * visitor goes back to the cards, so its 3 MB of code and images start only
- * once the page's own code is in (see the stage's mount). Fetched alongside,
- * they kept that code waiting 24 s over 3G.
- */
-const startsOnPage = typeof window !== "undefined" && isDetailRoute(window.location.pathname);
-if (webgl2 && !startsOnPage) {
+// Pages opened directly are plain paper. Neither a WebGL context nor
+// scene assets are needed until the visitor asks to see the cards.
+let supported: boolean | undefined;
+const hasWebGL = () => (supported ??= detectWebGL2());
+if (typeof window !== "undefined" && !isDetailRoute(window.location.pathname) && hasWebGL()) {
   loadScene().catch(() => {});
   requestFirstImages();
 }
@@ -154,12 +146,14 @@ function writeSessionOpened(): void {
  */
 interface ListEntry {
   packList?: boolean;
+  packPick?: boolean;
   packListY?: number;
 }
 const listEntry = (): ListEntry => (window.history.state as ListEntry | null) ?? {};
 /** The marks to keep when the entry's URL is rewritten (Next adds its own keys back). */
 const keptListMarks = (): ListEntry | null => {
-  const { packList, packListY } = listEntry();
+  const { packList, packListY, packPick } = listEntry();
+  if (packPick) return { packPick, packListY };
   return packList ? { packList, packListY } : null;
 };
 
@@ -210,17 +204,12 @@ function holdFade(
  * stroke across it while off; the two cross-fade (see .pack-sound in the CSS).
  */
 /** The sound switch: the same on the stage, the pages and the list. */
-function SoundToggle({
-  on,
-  onToggle,
-}: {
-  on: boolean;
-  onToggle: (e: React.MouseEvent<HTMLButtonElement>) => void;
-}) {
+function SoundToggle({ on, onToggle }: { on: boolean; onToggle: () => void }) {
   return (
     <button
       type="button"
       aria-label="Sound"
+      title={on ? "Mute sound" : "Enable sound"}
       aria-pressed={on}
       // -mr: the 44 px target's icon lines up with the column's edge, like the mark.
       className="pack-sound pointer-events-auto press -mr-[13px] flex min-h-11 min-w-11 items-center justify-center text-[#6a6e69]"
@@ -274,14 +263,21 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
   const [webgl, setWebgl] = useState<"unknown" | "yes" | "no">("unknown");
   const [SceneView, setSceneView] = useState<SceneComponent | null>(null);
   const [reducedMotion, setReducedMotion] = useState(false);
+  const [landscape, setLandscape] = useState(false);
   const [narrow, setNarrow] = useState(false);
   /** A touch screen, whatever its width (a phone held sideways gets the wide layout). */
   const [coarse, setCoarse] = useState(false);
-  /** "View as a list": the same five cards as a paper page over the stage. */
+  /** "View as a list": a second arrangement of the hand on the same stage. */
   const [listOpen, setListOpen] = useState(false);
   /** After Back to the pack: the list stays drawn while it fades out over the stage. */
   const [listLeaving, setListLeaving] = useState(false);
   const listSection = useRef<HTMLElement>(null);
+  // A card lifted from a row goes back to that list, including after a flip
+  // or a visit to the work or contact page.
+  const [listPick, setListPick] = useState<number | null>(null);
+  const miniatures = useRef<(HTMLButtonElement | null)[]>([]);
+  const [listFromHand, setListFromHand] = useState(false);
+  const listProgress = useRef<number | null>(null);
   /** How far the list was scrolled when it closed, and the page's width then: it fades out from there. */
   const listScroll = useRef({ y: 0, width: 0 });
   /** Noted on every scroll while the list is open: a Back puts the page's scroll back before the list can read it. */
@@ -292,19 +288,14 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
   const listBackPending = useRef(false);
   /** Where a list opened again from history scrolls to; null opens it at its start. */
   const listReturnY = useRef<number | null>(null);
-  /** Set by Put the pack away: from then on the sealed row fades in as it returns. */
-  const [packedAway, setPackedAway] = useState(false);
-  /** When Put the pack away was pressed: a double click's second press lands on the list button. */
-  const replayedAt = useRef(-Infinity);
   /** The last pointer press that swapped the bottom row: when and where it landed. */
   const swapPress = useRef({ t: -Infinity, x: 0, y: 0 });
-  const rig = useRef(createRig(cards.length)).current;
+  const cardPress = useRef<{ t: number; x: number; y: number } | null>(null);
+  const [rig] = useState(() => createRig(cards.length));
   const cardButtons = useRef<(HTMLButtonElement | null)[]>([]);
   const flipButton = useRef<HTMLButtonElement>(null);
   const listHeading = useRef<HTMLHeadingElement>(null);
-  const listCards = useRef<(HTMLHeadingElement | null)[]>([]);
-  const listTrigger = useRef<HTMLElement | null>(null);
-  const readTextButton = useRef<HTMLButtonElement>(null);
+  const listButton = useRef<HTMLButtonElement>(null);
   const openButton = useRef<HTMLButtonElement>(null);
   const tooltip = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLElement>(null);
@@ -333,10 +324,13 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
   }, []);
   /** Once every card texture is drawn: written to the DOM, where probes and tests wait on it. */
   const cardsDrawn = useRef(false);
+  const enterAfterPrint = useRef<(() => void) | null>(null);
   const onTexturesReady = useCallback(() => {
     cardsDrawn.current = true;
     const el = stage.current;
     if (el) el.dataset.textures = "ready";
+    enterAfterPrint.current?.();
+    enterAfterPrint.current = null;
   }, []);
   const calendarGrid = useRef<HTMLDivElement>(null);
   /** The calendar day shown on the On GitHub card: hovered, tapped or focused. */
@@ -351,6 +345,16 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
     setCalendar(null);
     setCalendarRange(range);
   };
+  /** Keep the horizontal point of a tap so the boat can sail to it. */
+  const [printAction, setPrintAction] = useState<{
+    state: PackState;
+    run: number;
+    u?: number;
+  } | null>(null);
+  const onDetailPress = useCallback(
+    (u?: number) => setPrintAction((prev) => ({ state, run: (prev?.run ?? 0) + 1, u })),
+    [state],
+  );
   /** The kite on the Interests reverse goes into a loop. */
   const onLoop = useCallback(() => playHit(MIX.loop), []);
   const onCalendar = useCallback((cell: CalendarCell | null, source: "pointer" | "keyboard") => {
@@ -370,32 +374,32 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
    */
   const [arrivePlan, setArrivePlan] = useState(false);
   const arrivePlanRef = useRef(false);
+  const entryParams = useRef<URLSearchParams | null>(null);
   useEffect(() => {
     const mq = matchMedia("(prefers-reduced-motion: reduce)");
     const nq = matchMedia("(max-width: 599px)");
+    const landscapeQuery = matchMedia(
+      `(min-width:548px) and (max-height:${SHORT_SCREEN_MAX_HEIGHT}px)`,
+    );
     const pq = matchMedia("(pointer: coarse)");
-    const params = entryParams.current ?? new URLSearchParams();
+    // Next commits a client navigation's address after render, before effects.
+    const params = new URLSearchParams(window.location.search);
+    entryParams.current = params;
     const devState = process.env.NODE_ENV !== "production" ? params.get("state") : null;
     const wanted = params.get("card");
     const wantedIndex = wanted ? cards.findIndex((c) => c.id === wanted) : -1;
     const devScene = devState === "hold" || devState?.startsWith("beat:") === true;
-    const plan =
-      !initialRoute &&
-      (!devState || devScene) &&
-      wantedIndex < 0 &&
-      !readSessionOpened() &&
-      !mq.matches;
+    const returning = wantedIndex >= 0 || readSessionOpened();
+    const plan = !initialRoute && (!devState || devScene) && !returning && !mq.matches;
     arrivePlanRef.current = plan;
     setArrivePlan(plan);
+    if (initialRoute) return;
+    document.documentElement.toggleAttribute("data-pack-skip", returning);
+    const webgl2 = hasWebGL();
     if (webgl2) {
       setWebgl("yes");
-      // A page route fetches its own code first (see startsOnPage).
-      const pageFirst = initialRoute ? loadUnfoldedPage().catch(() => {}) : Promise.resolve();
-      // From a page, Back before the cards are drawn opens the cards' page
-      // (onPageReturn): fetched now, it opens at the press, where over 3G
-      // fetching it then held the press unanswered for 8 s.
-      if (initialRoute) pageFirst.then(() => router.prefetch(HOME_ROUTE));
-      pageFirst.then(loadScene).then(
+      requestFirstImages();
+      loadScene().then(
         (scene) => setSceneView(() => scene),
         () => dispatch({ type: "SCENE_FAILED" }),
       );
@@ -406,7 +410,11 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
     // Back onto the list's entry from a page opened in the list loads this
     // page again: the list comes back where it was left.
     const entry = listEntry();
-    if (webgl2 && !initialRoute && entry.packList) {
+    if (webgl2 && entry.packPick && wantedIndex >= 0) {
+      setListPick(wantedIndex);
+      listScroll.current = { y: entry.packListY ?? 0, width: document.documentElement.clientWidth };
+    }
+    if (webgl2 && entry.packList) {
       listReturnY.current = entry.packListY ?? 0;
       listTracking.current = true;
       setListOpen(true);
@@ -415,15 +423,18 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
       setReducedMotion(mq.matches);
       setNarrow(nq.matches);
       setCoarse(pq.matches);
+      setLandscape(landscapeQuery.matches);
     };
     sync();
     mq.addEventListener("change", sync);
     nq.addEventListener("change", sync);
     pq.addEventListener("change", sync);
+    landscapeQuery.addEventListener("change", sync);
     return () => {
       mq.removeEventListener("change", sync);
       nq.removeEventListener("change", sync);
       pq.removeEventListener("change", sync);
+      landscapeQuery.removeEventListener("change", sync);
     };
     // Once, at mount: the route the page started on never changes underneath it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -433,12 +444,6 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
     if (process.env.NODE_ENV !== "production")
       (window as unknown as { __packRig?: unknown }).__packRig = rig;
   }, [rig]);
-
-  // The entry URL is read once, before any effect can rewrite it.
-  const entryParams = useRef<URLSearchParams | null>(null);
-  if (entryParams.current === null && typeof window !== "undefined") {
-    entryParams.current = new URLSearchParams(window.location.search);
-  }
 
   /**
    * Development only: `?state=hold` keeps the scene at the shot's first frame
@@ -485,21 +490,28 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
       setTimeout(send, 6000);
       return;
     }
-    dispatch({ type: "SCENE_READY", arrive: arrivePlanRef.current });
-    if (initialRoute) return;
-    if (devState) {
-      const [kind, n] = devState.split(":");
-      const index = Number(n ?? 0);
-      if (kind === "hand") dispatch({ type: "SHOW_HAND" });
-      if (kind === "inspect") dispatch({ type: "PICK", index, side: "front" });
-      if (kind === "back") dispatch({ type: "PICK", index, side: "back" });
-      return;
-    }
-    if (wantedIndex >= 0) {
-      dispatch({ type: "PICK", index: wantedIndex, side: "back" });
-      return;
-    }
-    if (opened) dispatch({ type: "SHOW_HAND" });
+    // The foil is often ready first. For a deep link or an open hand,
+    // keep the still up until the cards can actually show their print.
+    const enter = () => {
+      dispatch({ type: "SCENE_READY", arrive: arrivePlanRef.current });
+      if (initialRoute) return;
+      if (devState) {
+        const [kind, n] = devState.split(":");
+        const index = Number(n ?? 0);
+        if (kind === "hand") dispatch({ type: "SHOW_HAND" });
+        if (kind === "inspect") dispatch({ type: "PICK", index, side: "front" });
+        if (kind === "back") dispatch({ type: "PICK", index, side: "back" });
+        return;
+      }
+      if (wantedIndex >= 0) {
+        dispatch({ type: "PICK", index: wantedIndex, side: "back" });
+        return;
+      }
+      if (opened) dispatch({ type: "SHOW_HAND" });
+    };
+    if (!cardsDrawn.current && !arrivePlanRef.current) {
+      enterAfterPrint.current = enter;
+    } else enter();
   }, [initialRoute, rig]);
   /** The opening scene reached its invitation: the affordance may show while it settles. */
   const [invited, setInvited] = useState(false);
@@ -508,6 +520,12 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
   }, []);
   useEffect(() => {
     if (state.phase !== "arriving") setInvited(false);
+  }, [state.phase]);
+  /** A put-away is playing: the sealed pack's words wait until its seam is whole (the scene says when). */
+  const [sealing, setSealing] = useState(false);
+  const onResealed = useCallback(() => setSealing(false), []);
+  useEffect(() => {
+    if (state.phase !== "sealed") setSealing(false);
   }, [state.phase]);
 
   // Remember that the pack was opened, for the rest of this session only.
@@ -545,7 +563,6 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
   }, [inspectedIndex]);
 
   /* ---------- URL ↔ state: pushState keeps Next's usePathname in sync ---------- */
-  const pushed = useRef(false);
   const unfoldedRoute = state.phase === "unfolded" ? state.route : null;
 
   // State → URL.
@@ -557,14 +574,18 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
       if (isDetailRoute(window.location.pathname)) {
         // A page swapped in from another page takes its place in history, so
         // Back and a refold both land on the card under it.
-        window.history.replaceState(null, "", unfoldedRoute);
+        window.history.replaceState(
+          window.history.state?.packPage ? { packPage: true } : null,
+          "",
+          unfoldedRoute,
+        );
       } else {
-        window.history.pushState(null, "", unfoldedRoute);
-        pushed.current = true;
+        window.history.pushState({ packPage: true }, "", unfoldedRoute);
       }
     } else if (isDetailRoute(window.location.pathname)) {
-      if (pushed.current) {
-        pushed.current = false;
+      // Forward restores this marker too, so refolding always reveals the
+      // original card entry, including its return position in the list.
+      if (window.history.state?.packPage) {
         window.history.back();
       } else {
         window.history.replaceState(null, "", HOME_ROUTE);
@@ -578,7 +599,6 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
       if (!(state.phase === "unfolded" && state.route === pathname))
         dispatch({ type: "UNFOLD", route: pathname });
     } else if (state.phase === "unfolded") {
-      pushed.current = false;
       dispatch({ type: "REFOLD" });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -608,7 +628,6 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
       if (bar) bar.style.transform = y ? `translateY(${y}px)` : "";
     } else if (state.phase === "unfolded") {
       if (page) page.style.transform = "";
-      if (bar) bar.style.transform = "";
     }
     wasUnfolded.current = state.phase === "unfolded";
   }, [state.phase]);
@@ -663,13 +682,11 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
     Math.abs(e.clientX - swapPress.current.x) < 24 &&
     Math.abs(e.clientY - swapPress.current.y) < 24;
 
-  /* ---------- The list: a paper page over the stage ---------- */
+  /* ---------- The list ---------- */
   const openList = (event: React.MouseEvent<HTMLButtonElement>) => {
-    // The second press of a double click on Put the pack away lands here.
-    if (event.timeStamp - replayedAt.current < GESTURE.clickSuppressMs) return;
     if (onSwapSpot(event)) return;
     holdPressed(event);
-    listTrigger.current = event.currentTarget;
+    setListPick(null);
     showList();
     // Its own history entry on the same URL: Back closes the list.
     if (!listEntry().packList) {
@@ -678,6 +695,8 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
     }
   };
   const showList = () => {
+    if (listLeaving) listReturnY.current = listScroll.current.y;
+    setListFromHand(state.phase === "hand" && !reducedMotion);
     setCalendar(null);
     setListLeaving(false);
     setListOpen(true);
@@ -696,6 +715,17 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
     setListLeaving(true);
     playHit(MIX.close);
   };
+  const pickPrint = (index: number, forward = false) => {
+    if (state.phase !== "hand" || !listOpen || listBackPending.current) return;
+    if (!forward) {
+      const packListY = window.scrollY;
+      window.history.replaceState({ packList: true, packListY }, "");
+      window.history.pushState({ packPick: true, packListY }, "", `?card=${cards[index].id}`);
+    }
+    setListPick(index);
+    closeList(forward ? listScroll.current.y : undefined);
+    dispatch({ type: "PICK", index, via: keyed() });
+  };
   /** Back to the pack and Escape: back through the list's entry when this page added it. */
   const leaveList = () => {
     if (listBackPending.current) return;
@@ -706,6 +736,7 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
     }
     // An entry this page did not add (the list came back with the page):
     // going back through it would load the page again, so it is unmarked.
+    setListPick(null);
     if (listEntry().packList) window.history.replaceState({ ...listEntry(), packList: false }, "");
     closeList();
   };
@@ -723,51 +754,64 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
   // Back and Forward through the list's entry close and open it again.
   useEffect(() => {
     const onPop = () => {
-      const onList = !!listEntry().packList;
+      const { packList: onList, packPick } = listEntry();
+      if (listOpen && packPick) {
+        const id = new URLSearchParams(window.location.search).get("card");
+        const index = cards.findIndex((c) => c.id === id);
+        if (index >= 0) pickPrint(index, true);
+        return;
+      }
       if (!onList && listOpen) {
         listPushed.current = false;
+        setListPick(null);
         closeList(listScroll.current.y);
       } else if (onList && !listOpen && webgl === "yes" && state.phase !== "unfolded") {
-        listPushed.current = true;
-        listReturnY.current = listScroll.current.y;
+        listBackPending.current = false;
+        if (state.phase === "inspecting" && listEntry().packListY !== undefined) {
+          setListPick(state.index);
+          dispatch({ type: "PUT_BACK", via: keyed() });
+        } else {
+          setListPick(null);
+          listPushed.current = true;
+        }
+        listReturnY.current = listEntry().packListY ?? listScroll.current.y;
         showList();
       }
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
-    // closeList and showList read only refs and setters.
+    // showList reads the phase, motion preference and any in-progress return.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [listOpen, webgl, state.phase]);
-  // The list fades back out over the finished frame. Taken out of the flow,
-  // it gives the stage back its own height and top in the same frame, so the
-  // controls fade in at the foot of the screen under it, and it is held where
-  // the visitor left it while it fades, as a leaving page is at a refold.
+  }, [listOpen, listLeaving, webgl, state, reducedMotion]);
+  const dealing =
+    !reducedMotion &&
+    (listPick !== null
+      ? state.phase === "hand" || (state.phase === "inspecting" && state.index === listPick)
+      : (listFromHand || listLeaving) && state.phase === "hand");
+  // Take the list out of flow but hold the rows exactly where they were
+  // while the controls return to the foot of the viewport.
   useLayoutEffect(() => {
     if (!listLeaving) return;
     const list = listSection.current;
-    const bar = list?.querySelector<HTMLElement>(".pack-list-bar");
     const { y, width } = listScroll.current;
     window.scrollTo({ top: 0, behavior: "instant" });
     // Out of the flow the list no longer gives the page a scrollbar. Where a
     // scrollbar takes room, the list keeps that room, so its column does not
     // shift sideways as the fade starts.
     const gutter = Math.max(0, document.documentElement.clientWidth - width);
-    if (list) list.style.paddingRight = gutter ? `${gutter}px` : "";
-    // At scroll 0 the sticky bar sits below the list's top padding; it moves
-    // back to where it was stuck.
-    const barShift = bar ? Math.max(0, y - bar.getBoundingClientRect().top) : 0;
-    if (list) list.style.transform = y ? `translateY(${-y}px)` : "";
-    if (bar) bar.style.transform = barShift ? `translateY(${barShift}px)` : "";
-    const id = setTimeout(() => setListLeaving(false), 200);
+    if (list) {
+      list.style.paddingRight = gutter ? `${gutter}px` : "";
+      list.style.transform = y ? `translateY(${-y}px)` : "";
+    }
+    const id = dealing ? undefined : setTimeout(() => setListLeaving(false), 200);
     return () => {
       clearTimeout(id);
       if (list) {
         list.style.transform = "";
         list.style.paddingRight = "";
       }
-      if (bar) bar.style.transform = "";
     };
-  }, [listLeaving]);
+  }, [listLeaving, dealing]);
 
   /* ---------- Sounds: on transitions, unlocked by the first gesture ---------- */
   const soundPrev = useRef(state);
@@ -799,41 +843,31 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
   }, []);
   // Sounds play on the pages and the list too (unfold, send, the list's
   // open and close), so the switch goes with them.
-  const pageSound = useMemo(
+  const soundToggle = useMemo(
     () => <SoundToggle on={sound} onToggle={toggleSound} />,
     [sound, toggleSound],
   );
-  /** The list was open: focus goes back to the stage's controls once it closes. */
-  const listFocusBack = useRef(false);
-  /**
-   * The list's focus and place are set once, as it opens. A list that came
-   * back at load stays where it was left when the card in the URL is picked
-   * up under it a moment later.
-   */
+  // Browser history can restore the list over a direct card link.
+  const listOrigin = inspectedIndex >= 0 ? flipButton : listButton;
   const listWasOpen = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (listWasOpen.current === listOpen) return;
+    listWasOpen.current = listOpen;
     if (listOpen) {
-      if (listWasOpen.current) return;
-      listWasOpen.current = true;
-      const heading = inspectedIndex >= 0 ? listCards.current[inspectedIndex] : listHeading.current;
-      heading?.focus({ preventScroll: true });
-      // Opened again from history, it stands where it was left.
+      const print = listPick === null ? null : miniatures.current[listPick];
+      (print ?? listHeading.current)?.focus({ preventScroll: true });
       const y = listReturnY.current;
       listReturnY.current = null;
       if (y !== null) window.scrollTo({ top: y, behavior: "instant" });
-      else if (inspectedIndex >= 0)
-        heading?.scrollIntoView({ block: "start", behavior: "instant" });
-      listFocusBack.current = true;
+      if (print) {
+        const rect = print.getBoundingClientRect();
+        if (rect.top < 80 || rect.bottom > window.innerHeight - 10)
+          print.scrollIntoView({ block: "center", behavior: "instant" });
+      }
     } else {
-      listWasOpen.current = false;
-      if (!listFocusBack.current) return;
-      // The status line remounts on return, so use its current button ref.
-      const target =
-        inspectedIndex >= 0 ? readTextButton.current : (openButton.current ?? listTrigger.current);
-      target?.focus({ preventScroll: true });
-      listFocusBack.current = false;
+      listOrigin.current?.focus({ preventScroll: true });
     }
-  }, [listOpen, inspectedIndex]);
+  }, [listOpen, listOrigin, listPick]);
   useEffect(() => {
     if (state.phase === "unfolded") setListOpen(false);
   }, [state.phase]);
@@ -858,6 +892,31 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
 
   // The last kind of input, so moved focus draws a ring only for keyboards.
   const lastInput = useRef<"pointer" | "keyboard">("pointer");
+
+  const previousFlight = useRef<number | null>(null);
+  // The hand deals into the list. Reduced motion uses the short fade.
+  useLayoutEffect(() => {
+    const list = listSection.current;
+    const canvas = stage.current?.querySelector<HTMLElement>(".pack-canvas");
+    if (!dealing || !list || !canvas || (!listOpen && !listLeaving)) {
+      listProgress.current = null;
+      return;
+    }
+    const stop = dealList(
+      rig,
+      list,
+      canvas,
+      listLeaving,
+      lastInput.current === "keyboard",
+      previousFlight.current === listPick ? listProgress.current : null,
+      () => setListLeaving(false),
+      listPick,
+    );
+    return () => {
+      previousFlight.current = listPick;
+      listProgress.current = stop();
+    };
+  }, [dealing, listOpen, listLeaving, rig, listPick]);
 
   // "Open the pack" shows at the invitation beat, half a second before the
   // opening shot lands, and the reducer opens only a sealed pack: a press in
@@ -995,16 +1054,16 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
   );
   // The page's handlers keep their identity across renders (see UnfoldedPage).
   const onPageReturn = useCallback(() => {
-    // A page that opened the visit, left before the cards are drawn (over 3G,
-    // half a minute): a refold would fly an invisible card onto an empty stage
-    // and hold its controls there until they are. The cards' page instead,
-    // where the pack has its own wait (the still, then slowLoad).
-    if (!cardsDrawn.current) {
-      router.push(HOME_ROUTE);
+    // Returning from a direct page starts the scene at its own card,
+    // just as refolding a page reached through the pack would.
+    if (initialRoute) {
+      const route = shownRoute.current;
+      router.replace(`${HOME_ROUTE}?card=${cards[indexForRoute(route)].id}`);
       return;
     }
-    dispatch({ type: "REFOLD", via: keyed() });
-  }, [keyed, router]);
+    if (cardsDrawn.current) dispatch({ type: "REFOLD", via: keyed() });
+    else router.push(HOME_ROUTE);
+  }, [initialRoute, keyed, router]);
   const onPageSwap = useCallback((route: DetailRoute) => dispatch({ type: "UNFOLD", route }), []);
 
   // On a phone the swipe hint has done its job once the visitor has swiped.
@@ -1038,6 +1097,11 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
     if (e) {
       if (onSwapSpot(e)) return;
       stampSwap(e);
+    }
+    if (listPick !== null && listEntry().packPick) {
+      if (!listBackPending.current) window.history.back();
+      listBackPending.current = true;
+      return;
     }
     if (state.phase === "inspecting") lastPutBack.current = state.index;
     dispatch({ type: "PUT_BACK", via: keyed() });
@@ -1075,17 +1139,13 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
           flipButton.current?.focus({ preventScroll: true });
         } else if (state.phase === "inspecting") {
           e.preventDefault();
-          lastPutBack.current = state.index;
-          dispatch({ type: "PUT_BACK", via: "keyboard" });
+          putBack();
         } else if (state.phase === "unfolded") {
           // A message being sent finishes first: folding the page would abort
           // it (contact-form.tsx marks the form data-busy while it sends).
           if (document.querySelector("form[data-busy]")) return;
           e.preventDefault();
-          // The page's own return (onPageReturn): before the cards are drawn,
-          // the cards' page, never a refold onto an empty stage.
-          if (!cardsDrawn.current) router.push(HOME_ROUTE);
-          else dispatch({ type: "REFOLD", via: "keyboard" });
+          onPageReturn();
         }
       } else if (
         (e.key === "ArrowRight" || e.key === "ArrowLeft") &&
@@ -1107,7 +1167,7 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state, listOpen, calendar, router]);
+  }, [state, listOpen, listPick, calendar, onPageReturn]);
 
   /* ---------- The calendar grid for the keyboard: one tab stop, arrows move ---------- */
   const calendarShown =
@@ -1117,6 +1177,23 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
     !!github;
   const span = github ? rangeWeeks(github, calendarRange) : { offset: 0, count: 0 };
   const cols = span.count;
+  const printDetail = useMemo(() => {
+    if (reducedMotion || listOpen || state.phase !== "inspecting") return null;
+    const id = cards[state.index].id;
+    // Keep the boat in the print and preload the classroom gesture during the turn.
+    const still = id === "pedro" || id === "learning" ? { trigger: 0, level: 0 } : null;
+    if (state.side !== "back") return still;
+    if (calendarShown && calendar && github) {
+      const week = span.offset + calendar.week;
+      return {
+        trigger: -(1 + week * 7 + calendar.day),
+        level: github.weeks[week]?.[calendar.day] ?? 0,
+      };
+    }
+    return printAction?.state === state
+      ? { trigger: printAction.run, level: 4, u: printAction.u }
+      : still;
+  }, [reducedMotion, listOpen, state, calendarShown, calendar, github, span.offset, printAction]);
   // The grid's day names (7 × 26) change only with the snapshot and the half
   // year, never with the day under the pointer, which renders once per day
   // crossed.
@@ -1195,70 +1272,28 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
     state.phase === "sealed" ||
     state.phase === "tearing" ||
     (state.phase === "arriving" && invited);
-  /** Open the pack and View as a list, kept in place through the opening. */
-  const sealedRow = cardsHidden(state);
-  // Open the pack arrives beside View as a list, which glides over to make
-  // room instead of jumping there (a transform, on the compositor). Measured
-  // by offsetLeft, which leaves the glide out: a commit mid-glide (the scene
-  // settling) reads no move and leaves it running. Nothing is measured while
-  // the controls are hidden under the list (no offsetParent).
-  const sealedListButton = useRef<HTMLButtonElement>(null);
-  const sealedListX = useRef<number | null>(null);
-  useLayoutEffect(() => {
-    const el = sealedListButton.current;
-    const x = el?.offsetParent ? el.offsetLeft : null;
-    const from = sealedListX.current;
-    sealedListX.current = x;
-    if (el && x !== null && from !== null && Math.abs(from - x) > 1) {
-      // Under reduced motion it does not travel: it fades in at its new place.
-      el.animate(
-        reducedMotion
-          ? [{ opacity: 0 }, { opacity: 1 }]
-          : [{ transform: `translateX(${from - x}px)` }, { transform: "none" }],
-        { duration: reducedMotion ? 200 : 240, easing: CSS_EASE_STRONG },
-      );
-      // Open the pack fades in where the link starts its glide: it waits
-      // until the link has cleared its box (60% of the glide at 40 ms).
-      const open = openButton.current;
-      if (open) holdFade(open, 40, reducedMotion, heldFade.current);
+  function stageHint() {
+    if (state.phase === "hand") {
+      if (narrow) return browsed ? "" : "Swipe to browse.";
+      return picked ? "" : "Pick a card up.";
     }
-  }, [invitedNow, state.phase, reducedMotion]);
-  // A resize moves it without a commit: its place is read again, so the next
-  // phase does not glide it by the resize.
-  useEffect(() => {
-    const measure = () => {
-      const el = sealedListButton.current;
-      sealedListX.current = el?.offsetParent ? el.offsetLeft : null;
-    };
-    window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
-  }, []);
-  // The wording follows the pointer (a touch screen held sideways gets the
-  // wide layout but still taps); the hand's hint follows the layout, since
-  // only the phone's carousel swipes.
-  const hint = invitedNow
-    ? coarse
-      ? "Drag the seal or tap the pack to open."
-      : "Drag the seal to open."
-    : state.phase === "hand"
-      ? narrow
-        ? browsed
-          ? ""
-          : "Swipe to browse."
-        : picked
-          ? ""
-          : "Pick a card up."
-      : state.phase === "inspecting" && state.side === "front" && !turned
-        ? coarse
-          ? "Tap to turn it over."
-          : "Drag to turn it over."
-        : "";
+    if (state.phase === "inspecting") {
+      if (state.side === "front" && !turned)
+        return coarse ? "Tap to turn it over." : "Drag to turn it over.";
+      if (state.side === "back" && current?.id === "interests" && !reducedMotion)
+        return coarse ? "Tap the sky to call the kite." : "Click the sky to loop the kite.";
+    }
+    return "";
+  }
+  const hint = stageHint();
   // The hint changes in place through the blur crossfade, never a hard swap.
   const hintM = useMorphedValue(hint);
   const showScene = webgl === "yes" && state.phase !== "fallback";
   const listShown = state.phase === "fallback" || listOpen;
   const ListHeading = listShown || (webgl === "unknown" && !initialRoute) ? "h1" : "h2";
   const listDrawn = listShown || listLeaving;
+  const listAccessible = listShown || (webgl === "unknown" && !initialRoute);
+  const listTabIndex = listAccessible ? undefined : -1;
   const hudHidden =
     state.phase === "fallback" || state.phase === "unfolded" || presence === "leaving" || listOpen;
   // On a phone the arrow pills stand in the same place in the hand and on an
@@ -1270,7 +1305,7 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
     const swap =
       (rowEntry.phase === "hand" && state.phase === "inspecting") ||
       (rowEntry.phase === "inspecting" && state.phase === "hand");
-    setRowEntry({ phase: state.phase, carry: narrow && swap && !hudHidden });
+    setRowEntry({ phase: state.phase, carry: narrow && swap && !hudHidden && !listLeaving });
   } else if (rowEntry.carry && hudHidden) {
     setRowEntry({ phase: state.phase, carry: false });
   }
@@ -1310,7 +1345,6 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
     const holdMs = 40;
     const age = (fade: Animation) => Number(fade.currentTime ?? Infinity);
     const fading = fadingCopies.current.filter((fade) => age(fade) < holdMs);
-    let statusCopy: HTMLElement | null = null;
     for (const r of left) {
       // The calendar's range leaves inside its card's controls.
       if (left.some((o) => o !== r && o.el.contains(r.el))) continue;
@@ -1355,7 +1389,6 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
         ghost.remove();
         continue;
       }
-      if (r.el.dataset.row === "status") statusCopy = ghost;
       // The copy's entry fades would start over on insertion: they pick up
       // where the row's own were instead (finished ones change nothing).
       for (const a of ghost.getAnimations({ subtree: true })) {
@@ -1399,29 +1432,16 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
     // arrow has no fade.
     const youngest = Math.min(...fading.map(age));
     const rowsBy = lastInput.current === "keyboard" ? TIMING.keyboard * 1000 : Infinity;
-    if (youngest < holdMs || rowsBy < Infinity)
+    // The last lines of a scrolled list can sit under the controls.
+    // Wait only for the part of their exit that is still ahead of us.
+    const listWait =
+      dealing && listLeaving
+        ? Math.max(0, (listProgress.current ?? 1) - COPY_START) * Math.min(RETURN_MS, rowsBy)
+        : 0;
+    const wait = Math.max(listWait, holdMs - youngest);
+    if (wait > 0 || rowsBy < Infinity)
       for (const el of rows)
-        if (!was.has(el))
-          holdFade(el, Math.max(0, holdMs - youngest), reducedMotion, heldFade.current, rowsBy);
-    // On a phone or a small tablet the list's bar prints the name over the
-    // status line's. Opening, the list waits while the status line's copy
-    // leaves under it; closing, the status line waits until the bar has all
-    // but faded out over it (about 3% left at 90 ms), and still lands by 0.3 s
-    // (0.2 s under reduced motion). Where the two names stand apart, neither
-    // waits.
-    const list = listSection.current;
-    const overBar = (row: Element | null) => {
-      const a = row?.querySelector("[data-identity]")?.getBoundingClientRect();
-      const b = list?.querySelector("[data-identity]")?.getBoundingClientRect();
-      return (
-        !!a && !!b && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
-      );
-    };
-    if (listShown && list && overBar(statusCopy))
-      holdFade(list, holdMs, reducedMotion, heldFade.current);
-    const status = rows.find((el) => el.dataset.row === "status");
-    if (listLeaving && status && !was.has(status) && overBar(status))
-      holdFade(status, 90, reducedMotion, heldFade.current, 300);
+        if (!was.has(el)) holdFade(el, Math.max(0, wait), reducedMotion, heldFade.current, rowsBy);
     // A hidden HUD starts its rows' entry fades over, from the CSS, when it
     // shows again: nothing it left behind holds them.
     if (hudHidden) {
@@ -1445,10 +1465,11 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
 
   // The live scene is shown only once it has rendered its first correct frame
   // (the poster stands in until then); the two cross-fade on the same pose.
-  // The list covers it without hiding it, so leaving the list lands on a
-  // finished frame.
-  const sceneHidden = presence === "present" || (state.phase === "loading" && !hold);
-  const showPoster = !initialRoute && webgl !== "no" && state.phase === "loading" && !hold;
+  // The list is transparent. Its deal owns the canvas opacity in motion,
+  // then leaves the canvas hidden, including after a resize or redraw.
+  const sceneHidden = listOpen || presence === "present" || (state.phase === "loading" && !hold);
+  const showPoster =
+    !listOpen && !initialRoute && webgl !== "no" && state.phase === "loading" && !hold;
   /**
    * A slow load. The still is the opening shot's first frame, and its
    * push-in rests at ENTRANCE.preroll's end (8 s). Over 3G the scene came 40
@@ -1559,8 +1580,14 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
   return (
     <main
       ref={stage}
-      className="pack-stage relative min-h-[100svh] overflow-x-clip bg-[#fafbf9] text-[#272a29]"
+      onPointerUpCapture={(e) => {
+        if (state.phase === "inspecting") {
+          cardPress.current = { t: e.timeStamp, x: e.clientX, y: e.clientY };
+        }
+      }}
+      className="pack-stage relative min-h-[100svh] overflow-x-clip bg-[#f7f8f3] text-[#272a29]"
       data-phase={state.phase}
+      data-list={listDrawn ? "" : undefined}
     >
       {/* The scene's views have no visible heading; this names the page for
           heading navigation. The list and the pages bring their own. */}
@@ -1570,13 +1597,13 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
       {/* The stage: a white studio sweep, brightest behind the pack. It is
           there under the still too, so the hand-over changes nothing behind
           the pack. */}
-      {showScene && (
-        <div
-          className="pack-backdrop absolute inset-0 transition-opacity duration-300 [transition-timing-function:var(--ease-strong)]"
-          style={{ opacity: presence === "present" ? 0 : 1 }}
-          aria-hidden="true"
-        />
-      )}
+      <div
+        className="pack-backdrop pointer-events-none fixed inset-0"
+        aria-hidden="true"
+        style={{
+          opacity: presence === "present" || (state.phase === "inspecting" && !listOpen) ? 0 : 1,
+        }}
+      />
       {/* The pack, as a still of the entrance's first frame (or its rest under
           reduced motion), from the moment the HTML arrives until the live
           scene has rendered the same pose. Hidden up front for card links and
@@ -1645,14 +1672,24 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
           )}
         </div>
       )}
+      {showPoster && (
+        <div className="pack-dealing" role="status" aria-label="Preparing cards">
+          {cards.slice(1, 4).map((card) => (
+            <MiniPrint key={card.id} card={card} />
+          ))}
+        </div>
+      )}
       {showScene && (
         <div
-          className="pack-canvas absolute inset-x-0 top-0 h-[100svh] transition-opacity duration-300 [transition-timing-function:var(--ease-strong)]"
+          className="pack-canvas fixed inset-x-0 top-0 h-[100svh] transition-opacity duration-300 [transition-timing-function:var(--ease-strong)]"
           style={{
             opacity: sceneHidden ? 0 : 1,
-            pointerEvents: sceneHidden ? "none" : "auto",
+            // Moving cards pass over the emerging copy, under the status line.
+            zIndex: dealing && listDrawn ? 21 : undefined,
+            pointerEvents: sceneHidden || (listLeaving && dealing) ? "none" : "auto",
             transitionDelay: presence === "present" ? "150ms" : "0ms",
-            transitionDuration: cutToScene ? "0ms" : undefined,
+            transitionDuration:
+              cutToScene || (dealing && listDrawn) ? "0ms" : listDrawn ? "180ms" : undefined,
           }}
           aria-hidden="true"
           onPointerDown={settleEarly}
@@ -1670,10 +1707,13 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
                 calendarRange={calendarRange}
                 onCalendar={onCalendar}
                 onLoop={onLoop}
+                onDetailPress={onDetailPress}
+                printDetail={printDetail}
                 tooltipRef={tooltip}
                 onHover={onHover}
                 willArrive={arrivePlan}
                 onBeat={onBeat}
+                onResealed={onResealed}
                 onReady={onSceneReady}
                 onTexturesReady={onTexturesReady}
                 onFailed={onSceneFailed}
@@ -1712,16 +1752,67 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
           route={unfoldedRoute ?? shownRoute.current}
           presence={presence === "present" ? "present" : presence}
           direct={directPage.current}
+          openingPress={state.via === "keyboard" ? null : cardPress.current}
           onReturn={onPageReturn}
           onSwap={onPageSwap}
-          soundToggle={pageSound}
+          soundToggle={soundToggle}
         />
+      )}
+
+      {/* At phone heights the stock is too small for the printed text alone. */}
+      {landscape && !hudHidden && state.phase === "inspecting" && current && (
+        <div key={current.id + state.side} className="pack-reading pack-fade-in-place">
+          <div>
+            <h2>{state.side === "front" ? current.title : current.reverseHeading}</h2>
+            {state.side === "front" ? (
+              <p>{current.frontSummary.replace("\n", " ")}</p>
+            ) : (
+              <>
+                {current.reverseBody.map((line) => (
+                  <p key={line}>{line}</p>
+                ))}
+                {current.id === "github" && github && (
+                  <p>{github.total} contributions in the last year.</p>
+                )}
+                {current.reverseRows?.map((row) => (
+                  <p key={row.title}>
+                    <strong>
+                      {row.href ? (
+                        <a href={row.href} target="_blank" rel="noopener noreferrer">
+                          {row.title} ↗
+                        </a>
+                      ) : (
+                        row.title
+                      )}
+                    </strong>
+                    <small>{row.note}</small>
+                    <br />
+                    {row.text}
+                  </p>
+                ))}
+                {action?.kind === "unfold" && (
+                  <button
+                    className="pack-text-action"
+                    type="button"
+                    onClick={() => dispatch({ type: "UNFOLD", route: action.route, via: keyed() })}
+                  >
+                    {action.label} →
+                  </button>
+                )}
+                {action?.kind === "external" && (
+                  <a href={action.href} target="_blank" rel="noopener noreferrer">
+                    {action.label} ↗
+                  </a>
+                )}
+              </>
+            )}
+          </div>
+        </div>
       )}
 
       {/* Bottom: one quiet line and the controls, outside the card. */}
       <div
         className="pack-hud pointer-events-none absolute inset-x-0 bottom-0 z-10 flex flex-col items-center gap-3 px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] text-center"
-        data-sealed={sealedRow ? "" : undefined}
         hidden={hudHidden}
       >
         {/* One hint for every phase, so it changes in place. On the GitHub
@@ -1730,51 +1821,46 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
             hand its line stays reserved, so the row above it does not drop
             once the swipe hint has gone. */}
         {(hintM.text || (narrow && state.phase === "hand")) && (
-          <p
-            data-row="hint"
-            className="pack-fade-in min-h-[1.6em] text-[13px] leading-[1.6] text-[#6a6e69]"
-            aria-hidden="true"
-          >
+          <p data-row="hint" className="pack-hint pack-fade-in" aria-hidden="true">
             <span
               className={`morphable${hintM.morphing ? " morphing" : ""}${hintM.leaving ? " leaving" : ""}`}
             >
               {hintM.text}
             </span>
+            {narrow && state.phase === "hand" && !hintM.text && (
+              <span className="pack-position pack-fade-in-place">
+                {cards.map((c, i) => (
+                  <i key={c.id} data-active={i === state.focus || undefined} />
+                ))}
+              </span>
+            )}
           </p>
         )}
 
-        {/* Through the opening the row keeps its place, faded out and out of
-            the tab order, so the hint above it does not drop as it goes. */}
-        {sealedRow && (
+        {(invitedNow || state.phase === "opening") && (
           <div
             data-row="sealed"
-            className={`flex items-center gap-7 text-[13px] transition-[opacity,visibility] duration-150 [transition-timing-function:var(--ease-strong)] ${state.phase === "opening" ? "pointer-events-none invisible opacity-0" : "pointer-events-auto"}`}
+            className={`transition-[opacity,visibility] duration-200 ${state.phase === "opening" ? "invisible opacity-0" : sealing ? "opacity-0" : "pointer-events-auto"}`}
           >
-            {/* The opening affordance appears as the pack comes to rest. */}
-            {(invitedNow || state.phase === "opening") && (
-              <button
-                type="button"
-                ref={openButton}
-                className="press pack-text-action pack-fade-in min-h-11 px-1 text-[#272a29]"
-                onClick={() => {
-                  // Pressed while the opening shot still lands: the pack
-                  // opens from rest once it has (see openQueued).
-                  openedByButton.current = true;
-                  if (state.phase === "arriving") openQueued.current = true;
-                  else dispatch({ type: "OPEN" });
-                }}
-              >
-                Open the pack
-              </button>
-            )}
-            {/* After a put-away this row returns with a fade; at first paint it does not. */}
             <button
               type="button"
-              ref={sealedListButton}
-              className={`press pack-text-action pack-text-action-quiet min-h-11 px-1 text-[#6a6e69]${packedAway ? " pack-fade-in-place" : ""}`}
-              onClick={openList}
+              ref={openButton}
+              aria-label="Open the pack"
+              className="pack-invitation pack-fade-in press"
+              onClick={(event) => {
+                if (onSwapSpot(event)) return;
+                openedByButton.current = true;
+                if (state.phase === "arriving") {
+                  openQueued.current = true;
+                  dispatch({ type: "ARRIVED" });
+                } else dispatch({ type: "OPEN" });
+              }}
             >
-              View as a list
+              Drag the seal or{" "}
+              <span className="pack-text-action pack-text-action-quiet">
+                {coarse ? "tap" : "click"} to open
+              </span>
+              .
             </button>
           </div>
         )}
@@ -1804,23 +1890,24 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
         {state.phase === "hand" && (
           <div
             data-row="hand"
-            className={`pack-fade-in-place pointer-events-auto flex items-center gap-7 text-[13px] text-[#6a6e69]${narrow ? " order-first" : ""}`}
+            className={`pack-hand-actions pointer-events-auto flex items-center gap-4${narrow ? " order-first" : ""}`}
           >
             <button
               type="button"
-              className="press pack-text-action pack-text-action-quiet min-h-11 px-1"
+              ref={listButton}
+              className="press pack-text-action pack-text-action-quiet pack-fade-in"
               onClick={openList}
             >
               View as a list
             </button>
             <button
               type="button"
-              className="press pack-text-action pack-text-action-quiet min-h-11 px-1"
+              className="press pack-text-action pack-text-action-quiet pack-fade-in"
               onClick={(e) => {
                 if (onSwapSpot(e)) return;
                 stampSwap(e);
-                replayedAt.current = e.timeStamp;
-                setPackedAway(true);
+                // (Reduced motion has no put-away to wait for.)
+                setSealing(!reducedMotion);
                 dispatch({ type: "REPLAY" });
               }}
             >
@@ -1845,7 +1932,7 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
                 if (state.focus !== 0) dispatch({ type: "STEP", delta: -1, via: keyed() });
               }}
             >
-              ←
+              <ArrowLeft size={17} aria-hidden="true" />
             </button>
             {/* The label stays put while the hand moves under it; the name
                 carries the card. */}
@@ -1872,7 +1959,7 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
                   dispatch({ type: "STEP", delta: 1, via: keyed() });
               }}
             >
-              →
+              <ArrowRight size={17} aria-hidden="true" />
             </button>
           </div>
         )}
@@ -1889,7 +1976,7 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
                 if (state.index !== 0) dispatch({ type: "STEP", delta: -1, via: keyed() });
               }}
             >
-              ←
+              <ArrowLeft size={17} aria-hidden="true" />
             </button>
             {/* Both labels share the pill and cross-fade; the name changes at once. */}
             <button
@@ -1912,7 +1999,7 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
                   link (see the scene). This copy is for keyboards and screen
                   readers, shown when focused, so the action is never on
                   screen twice. */}
-              {action?.kind === "unfold" && (
+              {!landscape && action?.kind === "unfold" && (
                 <button
                   type="button"
                   className="pack-inspect-action pack-pill pack-pill-primary sr-only focus-visible:not-sr-only"
@@ -1922,7 +2009,7 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
                   <span aria-hidden="true">{"\u00a0→"}</span>
                 </button>
               )}
-              {action?.kind === "external" && (
+              {!landscape && action?.kind === "external" && (
                 <a
                   className="pack-inspect-action pack-pill pack-pill-primary plain sr-only focus-visible:not-sr-only"
                   href={action.href}
@@ -1935,19 +2022,29 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
                 </a>
               )}
               {/* The rows that are links, for keyboards and screen readers. */}
-              {rowActions.map((row) => (
-                <a
-                  key={row.href}
-                  className="pack-inspect-action pack-pill plain sr-only focus-visible:not-sr-only"
-                  href={row.href}
-                  target="_blank"
-                  rel="noopener noreferrer"
+              {!landscape &&
+                rowActions.map((row) => (
+                  <a
+                    key={row.href}
+                    className="pack-inspect-action pack-pill plain sr-only focus-visible:not-sr-only"
+                    href={row.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {row.title}
+                    <span aria-hidden="true">{"\u00a0↗"}</span>
+                    <span className="sr-only"> (opens in a new tab)</span>
+                  </a>
+                ))}
+              {!reducedMotion && state.side === "back" && current.id !== "interests" && (
+                <button
+                  type="button"
+                  className="pack-inspect-action pack-pill sr-only focus-visible:not-sr-only"
+                  onClick={() => onDetailPress()}
                 >
-                  {row.title}
-                  <span aria-hidden="true">{"\u00a0↗"}</span>
-                  <span className="sr-only"> (opens in a new tab)</span>
-                </a>
-              ))}
+                  {details[current.id].label}
+                </button>
+              )}
               {/* The calendar's range: half a year at a time; the dates are
                   printed on the card. One pill pages to the other half and
                   changes its label in place, as Turn card does. */}
@@ -1988,7 +2085,7 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
                   dispatch({ type: "STEP", delta: 1, via: keyed() });
               }}
             >
-              →
+              <ArrowRight size={17} aria-hidden="true" />
             </button>
           </div>
         )}
@@ -2038,46 +2135,33 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
         className="pointer-events-none fixed inset-0 z-10 text-center"
       />
 
-      {/* Status line: identity left, the sound toggle right. It appears with
-          the invitation, once the pack has come to rest, and stays through
-          the opening, so the toggle is there for its sounds; its fade plays
-          once. On wide screens it stays visible; on a phone the rising card
-          passes under it, so it steps aside until the hand. Last in the DOM
-          on purpose: keys reach the cards and the controls first and the
-          toggle after them; its position is absolute either way. */}
-      {(state.phase === "hand" ||
-        invitedNow ||
-        state.phase === "opening" ||
-        state.phase === "inspecting") &&
-        !hudHidden && (
-          <div
-            data-row="status"
-            className={`pack-fade-in pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center justify-between gap-2 px-4 pt-[max(1.1rem,env(safe-area-inset-top))] font-mono text-[11px] uppercase tracking-[0.1em] text-[#6a6e69] transition-[opacity,visibility] duration-150 [transition-timing-function:var(--ease-strong)] sm:gap-4 sm:px-6 sm:tracking-[0.14em]${narrow && state.phase === "opening" ? " invisible opacity-0" : ""}`}
-          >
-            <span data-identity className="flex items-center gap-2.5">
-              <PEMark size={16} />
-              <span>{pack.name}</span>
-              {/* The open card as text: for keyboards and screen readers (the
-                list is one step back for everyone else), shown when focused. */}
-              {state.phase === "inspecting" && (
-                <button
-                  type="button"
-                  ref={readTextButton}
-                  className="pointer-events-auto press pack-text-action pack-action-type sr-only min-h-11 whitespace-nowrap text-[#272a29] focus-visible:not-sr-only focus-visible:ml-3"
-                  onClick={openList}
-                >
-                  Read as text
-                </button>
-              )}
-            </span>
-            <SoundToggle
-              on={sound}
-              onToggle={(e) => {
-                if (!onSwapSpot(e)) toggleSound();
-              }}
-            />
+      {/* On phones the rising card passes through the header during opening.
+          Keep the stage controls first in tab order. */}
+      {!hold && (!hudHidden || listShown) && (
+        <div
+          data-row="status"
+          onMouseDown={(event) => {
+            // A second click where Back just disappeared should keep focus on the list trigger.
+            if (listLeaving && event.target === event.currentTarget) event.preventDefault();
+          }}
+          className={`pack-status pack-fade-in pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center justify-between transition-[opacity,visibility] duration-150${narrow && state.phase === "opening" ? " invisible opacity-0" : ""}`}
+        >
+          <Identity />
+          <div className="pack-tools pointer-events-auto">
+            {listOpen && state.phase !== "fallback" && (
+              <button
+                type="button"
+                className="press pack-tool pack-fade-in-place"
+                onClick={leaveList}
+              >
+                <ArrowLeft size={15} aria-hidden="true" />
+                Back to the pack
+              </button>
+            )}
+            {soundToggle}
           </div>
-        )}
+        </div>
+      )}
 
       <p className="sr-only" role="status" aria-live="polite">
         {state.phase === "hand" && "Five cards ready. Pick a card up, turn it over, read it."}
@@ -2097,139 +2181,126 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
       <section
         ref={listSection}
         data-pack-list=""
+        data-deal={dealing && listDrawn ? "" : undefined}
         aria-label="The five cards"
-        aria-hidden={webgl === "unknown" ? undefined : !listShown}
+        aria-hidden={!listAccessible}
         onClickCapture={(e) => {
+          if (!listOpen || !(e.target as Element).closest("a[href],button")) return;
+          // A second tap on the list trigger must not activate a link
+          // underneath it before the words have appeared.
+          if (e.detail > 0 && rig.listFlight && rig.listFlight.progress() < COPY_START) {
+            e.preventDefault();
+            e.stopPropagation();
+            return;
+          }
           // A link here opens another page: Back from it finds the list where
           // it was left (see the mount effect).
-          if (listOpen && listEntry().packList && (e.target as Element).closest("a[href]"))
+          if ((e.target as Element).closest("a[href]") && listEntry().packList)
             window.history.replaceState({ ...listEntry(), packListY: window.scrollY }, "");
         }}
         className={
           listDrawn
-            ? `pack-list relative z-20 min-h-[100svh] bg-[#f7f8f3] text-[#272a29]${listShown ? "" : " pack-list-leaving"}`
+            ? `pack-list relative z-20 min-h-[100svh] text-[#272a29]${listShown ? "" : " pack-list-leaving"}`
             : "sr-only"
         }
       >
-        {/* The pages' measure, mark and heading scale: the list is a page too. */}
-        <div className="mx-auto max-w-[48rem] px-6 pb-20 pt-[max(1.25rem,env(safe-area-inset-top))]">
-          {listDrawn && (
-            <div className="pack-list-bar sticky top-0 z-10 flex items-center justify-between gap-4 bg-[#f7f8f3] pb-2 pt-[max(0.5rem,env(safe-area-inset-top))] font-mono text-[11px] uppercase tracking-[0.14em] text-[#6a6e69]">
-              <span data-identity className="flex items-center gap-2.5">
-                <PEMark size={16} />
-                <span>{pack.name}</span>
-              </span>
-              <span className="flex items-center gap-1">
-                {state.phase !== "fallback" && (
-                  <button
-                    type="button"
-                    tabIndex={listShown ? undefined : -1}
-                    className="press pack-text-action pack-action-type min-h-11 text-[#272a29]"
-                    onClick={(e) => {
-                      stampSwap(e);
-                      leaveList();
-                    }}
-                  >
-                    Back to the pack
-                  </button>
-                )}
-                {pageSound}
-              </span>
-            </div>
-          )}
+        <div className="mx-auto max-w-[48rem] px-5 pb-20 sm:px-6">
           <header className="mt-10">
             {/* The page's heading when the list is what is on screen (or the
                 server's page at /); a section heading under a page's own h1. */}
-            <ListHeading
-              ref={listHeading}
-              tabIndex={-1}
-              className="text-[32px] font-medium leading-[1.1] tracking-[-0.02em] outline-none sm:text-[40px]"
-            >
+            <ListHeading ref={listHeading} tabIndex={-1} className="paper-title outline-none">
               Five cards, as a list
             </ListHeading>
             {state.phase === "fallback" && (
               <p className="mt-2 text-[15px] leading-[1.6] text-[#6a6e69]">{FALLBACK_INTRO}</p>
             )}
           </header>
-          <ol className="mt-8 flex flex-col">
+          <ol className="mt-8">
             {cards.map((card, i) => (
-              <li key={card.id} className="border-t border-[#dfe3dd] py-8">
-                <h2
-                  ref={(el) => {
-                    listCards.current[i] = el;
-                  }}
-                  tabIndex={-1}
-                  className="scroll-mt-24 text-[20px] font-medium tracking-[-0.01em] outline-none"
-                >
+              <li key={card.id} className="collection-entry">
+                {listDrawn &&
+                  (rig.objects.printCard[i] && state.phase !== "fallback" ? (
+                    <button
+                      type="button"
+                      className="collection-pick"
+                      ref={(el) => {
+                        miniatures.current[i] = el;
+                      }}
+                      aria-label={`Pick up ${card.title}`}
+                      tabIndex={listTabIndex}
+                      onClick={() => pickPrint(i)}
+                    >
+                      <canvas
+                        ref={rig.objects.printCard[i]}
+                        className="mini-print mini-card"
+                        width={252}
+                        height={352}
+                        aria-hidden="true"
+                      />
+                    </button>
+                  ) : (
+                    <MiniPrint card={card} />
+                  ))}
+                <h2 className="text-[22px] font-medium leading-tight tracking-[-0.03em]">
                   {card.title}
                 </h2>
-                {/* The reverse's own heading, unless it only says the title again. */}
-                {card.reverseHeading !== `${card.title}.` && (
-                  <p className="mt-1 text-[17px] font-medium leading-[1.4] tracking-[-0.01em]">
-                    {card.reverseHeading}
-                  </p>
-                )}
-                {/* The card's own paragraphs, beside a small print of its art on wide screens. */}
-                <div className="mt-4 flex flex-col gap-4 sm:flex-row sm:items-start sm:gap-6">
-                  {listDrawn && (
-                    // The 420 × 525 cover (already cached by the scene's
-                    // first images), not the 800 × 1000 poster, for a 96 px box.
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={artSrc(card.artAsset).cover}
-                      alt=""
-                      loading="lazy"
-                      decoding="async"
-                      width={96}
-                      height={120}
-                      className="h-[120px] w-[96px] shrink-0 rounded-[4px] border border-[#cfd5cd] object-cover"
-                    />
+                <div className="collection-copy">
+                  {card.reverseBody.map((paragraph) => (
+                    <p key={paragraph}>{paragraph}</p>
+                  ))}
+                  {card.id === "github" && github && (
+                    <p>{github.total} contributions in the last year.</p>
                   )}
-                  <div className="flex min-w-0 flex-col gap-3 text-[16px] leading-[1.6]">
-                    {card.reverseBody.map((paragraph) => (
-                      <p key={paragraph}>{paragraph}</p>
-                    ))}
-                    {card.reverseRows?.map((row) => (
-                      <p key={row.title}>
+                  {card.reverseRows?.map((row) => (
+                    <div key={row.title}>
+                      <p className="font-medium text-[#272a29]">
                         {row.href ? (
                           <a
                             href={row.href}
-                            tabIndex={listShown || webgl === "unknown" ? undefined : -1}
+                            tabIndex={listTabIndex}
                             target="_blank"
                             rel="noopener noreferrer"
                           >
                             {row.title}
+                            <span aria-hidden="true"> ↗</span>
                             <span className="sr-only"> (opens in a new tab)</span>
                           </a>
                         ) : (
                           row.title
                         )}
-                        , {row.note}.{row.text && ` ${row.text}`}
+                        <span className="ml-2 inline-block text-[13px] font-normal text-faint">
+                          {row.note}
+                        </span>
                       </p>
-                    ))}
-                  </div>
+                      {row.text && <p>{row.text}</p>}
+                    </div>
+                  ))}
+                  {card.primaryAction && (
+                    <p>
+                      <a
+                        href={
+                          card.primaryAction.kind === "external"
+                            ? card.primaryAction.href
+                            : card.primaryAction.route
+                        }
+                        tabIndex={listTabIndex}
+                        {...(card.primaryAction.kind === "external" && {
+                          target: "_blank",
+                          rel: "noopener noreferrer",
+                        })}
+                        className="collection-link font-medium text-[#272a29]"
+                      >
+                        {card.primaryAction.label}
+                        <span aria-hidden="true">
+                          {card.primaryAction.kind === "external" ? " ↗" : " →"}
+                        </span>
+                        {card.primaryAction.kind === "external" && (
+                          <span className="sr-only"> (opens in a new tab)</span>
+                        )}
+                      </a>
+                    </p>
+                  )}
                 </div>
-                {card.primaryAction?.kind === "external" && (
-                  <a
-                    href={card.primaryAction.href}
-                    tabIndex={listShown || webgl === "unknown" ? undefined : -1}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="mt-3 inline-block text-[15px] font-medium"
-                  >
-                    {card.primaryAction.label} <span aria-hidden="true">↗</span>
-                    <span className="sr-only"> (opens in a new tab)</span>
-                  </a>
-                )}
-                {card.primaryAction?.kind === "unfold" && (
-                  <a
-                    href={card.primaryAction.route}
-                    tabIndex={listShown || webgl === "unknown" ? undefined : -1}
-                    className="mt-3 inline-block text-[15px] font-medium"
-                  >
-                    {card.primaryAction.label} <span aria-hidden="true">→</span>
-                  </a>
-                )}
               </li>
             ))}
           </ol>

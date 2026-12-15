@@ -23,11 +23,8 @@ export interface TimelineEntry {
   title: string;
   org: string;
   orgUrl?: string;
-  description?: string;
-  /** Linha visível com a entrada recolhida (entradas expansíveis) */
-  summary?: string;
-  bullets?: string[];
-  /** Words of the description that lead somewhere. */
+  paragraphs: string[];
+  /** Words in the entry that lead somewhere. */
   link?: { words: string; url: string };
 }
 
@@ -37,16 +34,19 @@ export const workEntries: TimelineEntry[] = [
     title: "Software Engineer",
     org: "Maestro (mobile.dev)",
     orgUrl: "https://maestro.dev",
-    summary: "Building Maestro :) End-to-end UI testing for mobile and web.",
+    paragraphs: [
+      "I work full stack across Maestro Studio and the open-source CLI. I also build device infrastructure for Android and iOS.",
+      "I revamped our MCP server, which lets AI agents write, run and debug UI tests. It went from barely used to a highlight of our product demos.",
+      "I led Maestro to SOC 2 compliance and prepared our Google Cloud (GCP) infrastructure for the audit.",
+    ],
   },
   {
     period: "Aug 2025 – Mar 2026",
     title: "Software Engineer (Internship)",
     org: "ServiceNet Tecnologia",
-    summary: "Full stack, on an ERP and an affiliate platform.",
-    bullets: [
-      "Vue.js on the front, TypeScript and Node.js behind it. My modules handled transactions and commissions.",
-      "A lot of PostgreSQL: making queries faster and keeping the data right.",
+    paragraphs: [
+      "I worked on an ERP system and an affiliate platform, building transaction and commission modules with Vue, TypeScript and Node.js.",
+      "I also tuned PostgreSQL queries and kept transaction data consistent.",
     ],
   },
 ];
@@ -56,8 +56,7 @@ export const educationEntries: TimelineEntry[] = [
     period: "2023 – 2026",
     title: "B.S. Computer Science",
     org: "UNIPÊ",
-    description:
-      "My thesis finds contradictions inside court rulings. It was approved with highest honors.",
+    paragraphs: ["My thesis on contradictions in court rulings earned highest honors."],
     link: { words: "My thesis", url: THESIS_URL },
   },
 ];
@@ -67,13 +66,17 @@ export const collegeEntries: TimelineEntry[] = [
     period: "Aug – Dec 2023",
     title: "Computing Tutor",
     org: "Solidarity Computing School",
-    description: "I taught kids their first computing classes.",
+    paragraphs: [
+      "I taught kids the basics of computing through hands-on lessons and tracked their progress.",
+    ],
   },
   {
     period: "Feb – Jun 2023",
     title: "Software Engineer",
     org: "Software Factory (UBTech Office, UNIPÊ)",
-    description: "REST APIs in Django, on my first team.",
+    paragraphs: [
+      "On my first software team, I built web apps and REST APIs with Django REST Framework.",
+    ],
   },
 ];
 
@@ -82,6 +85,7 @@ export interface ProjectItem {
   url: string;
   description: string;
   tags: string[];
+  art: "city" | "ruling" | "pack";
 }
 
 export const projects: ProjectItem[] = [
@@ -89,19 +93,23 @@ export const projects: ProjectItem[] = [
     name: "earthToPixels",
     url: "https://earthtopixels.com",
     description:
-      "Aerial maps turned into SimCity-style pixel art, with friends. João Pessoa is the first city.",
+      "My friends and I turn aerial maps into isometric pixel art. We started with João Pessoa.",
+    art: "city",
     tags: ["Side project", "Pixel art"],
   },
   {
     name: "Contradictions in court rulings",
     url: THESIS_URL,
-    description: "My thesis. The code and the results are there.",
+    description:
+      "Can a court ruling contradict itself? I used Python and natural language processing to find conflicting passages.",
+    art: "ruling",
     tags: ["Thesis", "Python", "NLP"],
   },
   {
     name: "pedroernesto.me",
     url: "https://github.com/pedro18x/Portfolio-PedroDev",
-    description: "This site.",
+    description: "You’re on it.",
+    art: "pack",
     tags: ["Next.js", "Three.js", "GSAP"],
   },
 ];

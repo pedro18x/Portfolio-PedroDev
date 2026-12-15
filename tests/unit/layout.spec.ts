@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
-import { handPose, worldPerPx } from "../../lib/pack/layout";
-import { CARD } from "../../lib/pack/tunables";
+import { handPose, inspectPose, worldPerPx } from "../../lib/pack/layout";
+import { CAMERA, CARD } from "../../lib/pack/tunables";
 
 /** The focused card's height on screen in CSS px (it sits at z = 0). */
 const focusedPx = (width: number, height: number) => {
@@ -16,8 +16,8 @@ test.describe("phone hand", () => {
   test("a regular phone gives the focused card the room between the status line and the controls", () => {
     // A short page (an in-app browser): 70 px above the card, 153 + 22 below.
     expect(focusedPx(390, 600)).toBeCloseTo(600 - 70 - 153 - 22, 0);
-    // A tall page is bound by the width: 76% of it, so the fan shows either side.
-    expect(focusedPx(390, 844)).toBeCloseTo(390 * 0.76 * (CARD.height / CARD.width), 0);
+    // A tall page is bound by the width: 82% of it, so the fan shows either side.
+    expect(focusedPx(390, 844)).toBeCloseTo(390 * 0.82 * (CARD.height / CARD.width), 0);
   });
 
   test("the fan is one shape: a card half way between two places is half way between their poses", () => {
@@ -47,4 +47,18 @@ test.describe("phone hand", () => {
     expect(footX).toBeLessThan(me.x + half(me));
     expect((topX - (me.x + half(me))) / wpp).toBeGreaterThan(30);
   });
+});
+
+test("a short phone leaves the calendar above the buttons without covering the card", () => {
+  for (const vp of [
+    { width: 320, height: 568 },
+    { width: 375, height: 667 },
+    { width: 568, height: 320 },
+  ]) {
+    const p = inspectPose(vp);
+    const depth = (CAMERA.distance - p.z) / CAMERA.distance;
+    const foot = vp.height / 2 + ((p.s * CARD.height) / 2 - p.y) / worldPerPx(vp) / depth;
+    const controls = vp.width >= 548 ? 52 : 116;
+    expect(vp.height - foot - controls).toBeGreaterThan(10);
+  }
 });

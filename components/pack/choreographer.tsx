@@ -27,12 +27,24 @@ import {
   settleEntrance,
   type EntranceBeat,
 } from "@/lib/pack/entrance";
+import { planPutAway, type PutAway } from "@/lib/pack/put-away";
 import type { PackEvent, PackState } from "@/lib/pack/state";
-import { CARD, EASE, ENTRANCE, IDLE, PACK, SPIN, TEAR, TIMING } from "@/lib/pack/tunables";
+import {
+  CARD,
+  EASE,
+  ENTRANCE,
+  IDLE,
+  PACK,
+  PUT_AWAY,
+  SPIN,
+  TEAR,
+  TIMING,
+} from "@/lib/pack/tunables";
 import {
   resetSeam,
   scoreOpening,
   scoreOpeningBrief,
+  scorePutAway,
   scorePutBack,
   scoreReplay,
 } from "@/lib/pack/sound";
@@ -45,6 +57,8 @@ interface ChoreographerProps {
   /** Whether the opening scene plays after readiness: decides the first frame's composition. */
   willArrive: boolean;
   onBeat?: (beat: EntranceBeat) => void;
+  /** The sealed pack is whole: a put-away closed its seam, or there was none to wait for. */
+  onResealed?: () => void;
 }
 
 declare global {
@@ -61,10 +75,27 @@ declare global {
     };
     /** Development only: pause the opening scene at this time as soon as it starts. */
     __packEntranceHold?: number;
+    /** Development only: the move in progress, to pause, seek or slow. */
+    __packTimeline?: gsap.core.Timeline;
+    /** Development only: every move starts at this rate; 0 holds it on its first frame. */
+    __packRate?: number;
   }
 }
 
 const set = (dst: Pose, src: Pose) => Object.assign(dst, src);
+
+/**
+ * A put-away in flight (lib/pack/put-away.ts): its plan, how far through it
+ * is in seconds, and what it says along the way (its score, and the word to
+ * the page that the seam is whole). Each cue plays once, as the clock passes
+ * it, so a put-away carried on by a later timeline keeps the rest of them.
+ */
+interface PutAwayRun {
+  plan: PutAway;
+  clock: { t: number };
+  cues: { at: number; play: () => void }[];
+  next: number;
+}
 
 const euler = new THREE.Euler();
 const upVec = new THREE.Vector3();
@@ -111,13 +142,19 @@ export function Choreographer({
   reducedMotion,
   willArrive,
   onBeat,
+  onResealed,
 }: ChoreographerProps) {
+  // Read when it is called: a put-away outlives the effect run that began it.
+  const resealed = useRef(onResealed);
+  resealed.current = onResealed;
   const size = useThree((s) => s.size);
   const invalidate = useThree((s) => s.invalidate);
   const prev = useRef<PackState | null>(null);
   const tl = useRef<gsap.core.Timeline | null>(null);
   /** How long the opening scene's early settle runs on `tl` (0: none). */
   const settleFor = useRef(0);
+  /** The put-away still playing, if one is: a change that cuts into it decides what becomes of it. */
+  const putAway = useRef<PutAwayRun | null>(null);
   const vpRef = useRef<Viewport>({ width: size.width, height: size.height });
   vpRef.current = { width: size.width, height: size.height };
 
@@ -138,7 +175,12 @@ export function Choreographer({
     // What is left of an early settle this change cuts into. The cleanup has
     // already stopped its timeline where it stood. The entrance's own values
     // can't tell: a settle cut by an opening leaves them short of 1 for good.
-    const settleLeft = tl.current ? settleFor.current - tl.current.time() : 0;
+    const settleLeft =
+      from?.phase === "arriving" && (state.phase === "tearing" || state.phase === "opening")
+        ? d(ENTRANCE.earlySettle)
+        : tl.current
+          ? settleFor.current - tl.current.time()
+          : 0;
     settleFor.current = 0;
     tl.current?.kill();
     const timeline = gsap.timeline({ defaults: { onUpdate: invalidate, overwrite: "auto" } });
@@ -208,6 +250,77 @@ export function Choreographer({
       t.edge = 0;
       t.mouth = 0;
     };
+    /** The stack leaves the pouch: take over its exact world transform, so nothing jumps. */
+    const releaseStack = () => {
+      rig.cards.forEach((c, i) => {
+        const g = rig.objects.cards[i];
+        if (!g) return;
+        c.x = g.position.x;
+        c.y = g.position.y;
+        c.z = g.position.z;
+        euler.setFromQuaternion(g.quaternion);
+        let { x, y, z } = euler;
+        // Every turn has two names in these angles: (x, y, z) and
+        // (x + 180, 180 - y, z + 180) degrees. Three gives a card turned
+        // more than a quarter about Y (a spun pack, opened under reduced
+        // motion) as the second kind, 120 degrees as (-180, 60, -180),
+        // and the tween to the hand would tumble it over X and Z at once.
+        // The name nearer square-on, (0, 120, 0), turns it about Y with
+        // the pouch. Never taken when the stack leaves a square pack.
+        if (Math.abs(x) + Math.abs(y) + Math.abs(z) > 1.5 * Math.PI) {
+          const sgn = (v: number) => (v < 0 ? -1 : 1);
+          x -= Math.PI * sgn(x);
+          y = Math.PI * sgn(y) - y;
+          z -= Math.PI * sgn(z);
+        }
+        c.rx = x;
+        c.ry = y;
+        c.rz = z;
+      });
+      rig.cardsInPack = false;
+    };
+
+    // A put-away still playing when this change arrives (lib/pack/put-away.ts).
+    // The cleanup has stopped it where it stood; the phase below says what
+    // becomes of it.
+    const flying = putAway.current;
+    putAway.current = null;
+    /** Plays a put-away on from where it stands to `until` seconds of it, over `over` seconds. */
+    const carry = (run: PutAwayRun, until: number, over: number) => {
+      putAway.current = run;
+      timeline.to(
+        run.clock,
+        {
+          t: until,
+          duration: Math.max(0, over),
+          ease: "none",
+          onUpdate: () => {
+            run.plan.apply(run.clock.t);
+            while (run.next < run.cues.length && run.cues[run.next].at <= run.clock.t)
+              run.cues[run.next++].play();
+            invalidate();
+          },
+          onComplete: () => {
+            if (putAway.current === run) putAway.current = null;
+          },
+        },
+        0,
+      );
+    };
+    // Cut short by a move that takes the cards somewhere else (a link straight
+    // to a card): they set off from where they are on screen, and the pack is
+    // no longer half closed.
+    if (
+      flying &&
+      state.phase !== "sealed" &&
+      state.phase !== "tearing" &&
+      state.phase !== "opening"
+    ) {
+      releaseStack();
+      rig.resealing = false;
+      rig.give.v = 0;
+      rig.tear.relid = false;
+    }
 
     // One owner for the shadow softness: lifted states widen it. The opening
     // scene drives it itself while it plays, and lands it at rest as it
@@ -301,15 +414,28 @@ export function Choreographer({
       }
 
       case "sealed": {
+        if (flying && from?.phase === "sealed") {
+          // The same phase again (a setting changed under it): the put-away
+          // plays on from where it was.
+          carry(flying, flying.plan.duration, d(flying.plan.duration - flying.clock.t));
+          break;
+        }
+        const settling = from?.phase === "arriving" || resume;
+        const replay = !!from && from.phase !== "loading" && from.phase !== "tearing" && !settling;
+        // The put-away proper, from the hand or an open card: the opening run
+        // backward (lib/pack/put-away.ts). Reduced motion keeps its short
+        // fade in place, below.
+        const reseal =
+          replay && !reducedMotion && (from?.phase === "hand" || from?.phase === "inspecting");
         rig.cardsInPack = true;
-        rig.cards.forEach((_, i) => {
-          rig.opacity[i].v = 1;
-        });
+        // (A put-away brings the cards set aside back to full as they travel.)
+        if (!reseal)
+          rig.cards.forEach((_, i) => {
+            rig.opacity[i].v = 1;
+          });
         rig.packVel.x = 0;
         rig.packVel.y = 0;
         rig.packGrabbed = false;
-        const settling = from?.phase === "arriving" || resume;
-        const replay = !!from && from.phase !== "loading" && from.phase !== "tearing" && !settling;
         // A tear starts on a pack turned up to about 41 degrees off the front
         // (SPIN.frontFacing). Cancelled, it comes back to the front on the
         // opening's own return instead of jumping there, the stack inside
@@ -321,6 +447,51 @@ export function Choreographer({
           rig.packSpin.identity();
           rig.packReturn = null;
         }
+        if (reseal) {
+          gsap.killTweensOf(rig.tear);
+          gsap.killTweensOf(rig.tear.handTarget);
+          resetSeam();
+          set(rig.pack, pack);
+          // Every card sets off from the pose it shows. A turn starts from its
+          // nearest name; a hover's lift goes into the pose (inside the pack
+          // the scene places the stack without one); the lean a pointer or
+          // the hand's own sway left on it eases out from where it is.
+          foldTurns(() => 0);
+          const shown = rig.cards.map((c, i) => {
+            const up = liftAlong(c.rz, rig.lift[i].v);
+            return { ...c, x: c.x + up.x, y: c.y + up.y };
+          });
+          rig.cards.forEach((c, i) => {
+            gsap.killTweensOf(c);
+            gsap.killTweensOf(rig.lift[i]);
+            gsap.killTweensOf(rig.opacity[i]);
+            rig.lift[i].v = 0;
+            const lean = rig.objects.cardTiltGroups[i]?.rotation;
+            const tilt = rig.cardTilt[i];
+            if (lean) {
+              tilt.x = lean.x;
+              tilt.y = lean.y;
+            }
+            tilt.tx = 0;
+            tilt.ty = 0;
+          });
+          const plan = planPutAway(rig, vp, shown);
+          const run: PutAwayRun = { plan, clock: { t: 0 }, cues: [], next: 0 };
+          // Its score, then the word to the page once the seam is whole. Ended
+          // early (a resize, an opening that hurries it), it is silent from there.
+          scorePutAway(
+            { call: (fn, _params, at) => run.cues.push({ at: Number(at) || 0, play: fn }) },
+            plan.marks,
+            rig.cards.length,
+          );
+          run.cues.push({ at: plan.marks.whole, play: () => resealed.current?.() });
+          run.cues.sort((a, b) => a.at - b.at);
+          plan.begin();
+          carry(run, plan.duration, plan.duration);
+          break;
+        }
+        // No put-away to wait for: the pack is whole as it stands.
+        resealed.current?.();
         // An opening scene cut short by the visitor finishes from where it
         // is: camera, pack, light and shadow arrive together, in the time it
         // still has when a tear let go under it. A tear let go before a
@@ -439,6 +610,12 @@ export function Choreographer({
         // the hand instead of stopping where the press found it. At rest
         // these change nothing.
         timeline.to(rig, { withdraw: 0, pouchOpacity: 1, duration: d(0.2), ease: EASE.out }, 0);
+        // So does what a put-away was still doing once its seam had closed
+        // (the seal cannot be pinched before): the film's last shiver and
+        // the pack's give let go under the hand.
+        rig.resealing = false;
+        timeline.to(rig.tear, { recoil: 0, duration: d(0.2), ease: "sine.inOut" }, 0);
+        timeline.to(rig.give, { v: 0, duration: d(0.2), ease: "sine.inOut" }, 0);
         // The opening scene's early settle carries on the same way, camera
         // included, and places the stack on the moving pack itself.
         if (resume) settle(settleLeft);
@@ -481,35 +658,12 @@ export function Choreographer({
           const b = stackPose(slot[i], pack);
           return { x: b.x - a.x, z: b.z - a.z };
         };
-        /** The stack leaves the pouch: take over its exact world transform, so nothing jumps. */
-        const releaseStack = () => {
-          rig.cards.forEach((c, i) => {
-            const g = rig.objects.cards[i];
-            if (!g) return;
-            c.x = g.position.x;
-            c.y = g.position.y;
-            c.z = g.position.z;
-            euler.setFromQuaternion(g.quaternion);
-            let { x, y, z } = euler;
-            // Every turn has two names in these angles: (x, y, z) and
-            // (x + 180, 180 - y, z + 180) degrees. Three gives a card turned
-            // more than a quarter about Y (a spun pack, opened under reduced
-            // motion) as the second kind, 120 degrees as (-180, 60, -180),
-            // and the tween to the hand would tumble it over X and Z at once.
-            // The name nearer square-on, (0, 120, 0), turns it about Y with
-            // the pouch. Never taken when the stack leaves a square pack.
-            if (Math.abs(x) + Math.abs(y) + Math.abs(z) > 1.5 * Math.PI) {
-              const sgn = (v: number) => (v < 0 ? -1 : 1);
-              x -= Math.PI * sgn(x);
-              y = Math.PI * sgn(y) - y;
-              z -= Math.PI * sgn(z);
-            }
-            c.rx = x;
-            c.ry = y;
-            c.rz = z;
-          });
-          rig.cardsInPack = false;
-        };
+        // A put-away cut into under reduced motion (the setting changed while
+        // it played) is simply over: the pack is whole, and opens from rest.
+        if (flying && reducedMotion) {
+          flying.plan.apply(flying.plan.duration);
+          t.hand = handRest();
+        }
         if (reducedMotion) {
           // One short, clear transition to the collection: no ceremony. A
           // pack that was spun comes back to the front as it fades instead
@@ -538,9 +692,27 @@ export function Choreographer({
         // an appended label would sit after the shadow tween above, half a
         // second after the tap.
         let runAt = 0;
-        // Opened again before the put-away brought the pack home: finish that
-        // return first (0.2 s), then tear.
-        if (rig.withdraw > 0.001 || rig.pouchOpacity < 0.999) {
+        // Opened again before the put-away had closed the pack: what is left
+        // of it plays first, in PUT_AWAY.hurry at most, and the hand sets off
+        // from rest as the seam closes. Opened once the seam had closed, only
+        // its last shiver is left, and the tear's own takes over from it.
+        const hurried = !!flying && rig.resealing;
+        if (flying && hurried) {
+          const whole = flying.plan.marks.whole;
+          const over = Math.min(PUT_AWAY.hurry, Math.max(0, whole - flying.clock.t));
+          // (Hurried, it is not scored: the tear's own sounds take over.)
+          flying.next = flying.cues.length;
+          carry(flying, whole, over);
+          runAt = over;
+        } else if (flying) {
+          timeline.to(t, { recoil: 0, duration: 0.15, ease: "sine.inOut" }, 0);
+        }
+        // The pack's give under the stack is let go either way (nothing at rest).
+        timeline.to(rig.give, { v: 0, duration: 0.2, ease: "sine.inOut" }, runAt);
+        // Opened again before a put-away without its ceremony (reduced motion,
+        // since changed) brought the pack home: finish that return first
+        // (0.2 s), then tear.
+        if (!hurried && (rig.withdraw > 0.001 || rig.pouchOpacity < 0.999)) {
           const home = 0.2;
           timeline.to(rig, { withdraw: 0, pouchOpacity: 1, duration: home, ease: EASE.out }, 0);
           rig.cards.forEach((c, i) =>
@@ -554,7 +726,10 @@ export function Choreographer({
         }
         // The hand crosses the seam: the whole way for a tap or a key, the
         // rest of the way after a drag, carrying its pace into the release.
-        const p0 = t.progress;
+        // After a put-away's last moments it starts from rest, wherever the
+        // closing seam stands now.
+        const p0 = hurried ? 0 : t.progress;
+        const handFrom = hurried ? handRest().x : t.handTarget.x;
         // Opened while an opening scene cut short still settles: the settle
         // carries on (camera, pack, light and shadow land together) and a tap,
         // a button or a key sets the hand off just before it lands, in the
@@ -564,7 +739,7 @@ export function Choreographer({
           settle(settleLeft);
           if (p0 <= 0.02) runAt = Math.max(runAt, settleLeft - 0.1);
         }
-        const remaining = Math.max(0, handEnd.x - t.handTarget.x);
+        const remaining = Math.max(0, handEnd.x - handFrom);
         const run =
           p0 > 0.02
             ? Math.max(
@@ -594,10 +769,7 @@ export function Choreographer({
         // The lid comes free where the hand crosses the pack's edge (p = 1),
         // not where its run ends past it. The inverse of the run's ease
         // (sine.out, or linear after a drag), plus the hand's ~22 ms follow lag.
-        const k = Math.min(
-          1,
-          Math.max(0, (PACK.width / 2 - t.handTarget.x) / Math.max(1e-3, remaining)),
-        );
+        const k = Math.min(1, Math.max(0, (PACK.width / 2 - handFrom) / Math.max(1e-3, remaining)));
         const atEdge = auto ? (2 * Math.asin(k)) / Math.PI : k;
         timeline.addLabel("free", `run+=${Math.min(run, run * atEdge + 0.022)}`);
         timeline.call(
@@ -903,6 +1075,12 @@ export function Choreographer({
         break;
       }
     }
+    if (process.env.NODE_ENV !== "production") {
+      window.__packTimeline = timeline;
+      const rate = window.__packRate;
+      if (rate === 0) timeline.pause();
+      else if (rate !== undefined) timeline.timeScale(rate);
+    }
     // Make sure the first frame after a change renders even with zero-length tweens.
     invalidate();
     return () => {
@@ -928,10 +1106,23 @@ export function Choreographer({
         applyEntrance(rig, vp);
         break;
       case "sealed":
-      case "tearing":
+      case "tearing": {
+        // A put-away still playing was planned for the old size: it ends
+        // here, the pack whole at its new place.
+        const run = putAway.current;
+        if (run) {
+          putAway.current = null;
+          gsap.killTweensOf(run.clock);
+          run.plan.apply(run.plan.duration);
+          run.next = run.cues.length;
+          rig.tear.hand = handRest();
+          rig.tear.handVelocity = { x: 0, y: 0, z: 0 };
+          resealed.current?.();
+        }
         set(rig.pack, pack);
         rig.cards.forEach((c, i) => set(c, stackPose(i, pack)));
         break;
+      }
       case "hand":
         rig.cards.forEach((c, i) => set(c, handPose(vp, i, state.focus)));
         break;
