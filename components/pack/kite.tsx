@@ -14,6 +14,8 @@ import {
   stepKite,
   TAIL_NODES,
 } from "@/lib/pack/kite";
+import { cardLight, formAt, lightByValue } from "@/lib/pack/card-light";
+import { reverseHeight, type Bend } from "@/lib/pack/flex";
 import type { Rig } from "@/lib/pack/rig";
 import { standIn } from "@/lib/pack/stand-in";
 import { CARD } from "@/lib/pack/tunables";
@@ -67,13 +69,17 @@ const curve = (a: number, b: number, c: number, d: number, f: number): number =>
 const slope = (a: number, b: number, c: number, d: number, f: number): number =>
   0.5 * (c - a + f * (2 * (2 * a - 5 * b + 4 * c - d) + f * 3 * (3 * (b - c) + d - a)));
 
-/** Lays a ribbon along nodes (design units) on a smooth curve, rising from one height to another. */
+/**
+ * Lays a ribbon along nodes (design units) on a smooth curve, rising from one
+ * height to another over the reverse, wherever the card's bend has it.
+ */
 function layRibbon(
   r: Ribbon,
   nodes: readonly { x: number; y: number }[],
   width: number,
   z0: number,
   z1: number,
+  bend: Bend,
   taper = 1,
 ): void {
   const last = nodes.length - 1;
@@ -95,8 +101,12 @@ function layRibbon(
     const ox = (-dy / l) * half;
     const oy = (dx / l) * half;
     const z = z0 + (z1 - z0) * along;
-    r.position.setXYZ(p * 2, px(x + ox), py(y + oy), z);
-    r.position.setXYZ(p * 2 + 1, px(x - ox), py(y - oy), z);
+    const lx = px(x + ox);
+    const ly = py(y + oy);
+    const rx = px(x - ox);
+    const ry = py(y - oy);
+    r.position.setXYZ(p * 2, lx, ly, z + reverseHeight(bend, lx, ly));
+    r.position.setXYZ(p * 2 + 1, rx, ry, z + reverseHeight(bend, rx, ry));
   }
   r.position.needsUpdate = true;
 }
@@ -198,6 +208,25 @@ function bowGeometry(inside: boolean): THREE.BufferGeometry {
   return g;
 }
 
+/** The shadow's sheet, design units, and its grid: enough to lie on a bent card. */
+const SHADE = { w: 128, h: 160, cols: 4, rows: 5 };
+
+/** Lays the shadow's sheet on the reverse: each vertex at the paper's own height under it. */
+function layShadow(mesh: THREE.Mesh, bend: Bend): void {
+  const position = mesh.geometry.attributes.position as THREE.BufferAttribute;
+  const cos = Math.cos(mesh.rotation.z);
+  const sin = Math.sin(mesh.rotation.z);
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i) * mesh.scale.x;
+    const y = position.getY(i);
+    position.setZ(
+      i,
+      reverseHeight(bend, mesh.position.x + cos * x - sin * y, mesh.position.y + sin * x + cos * y),
+    );
+  }
+  position.needsUpdate = true;
+}
+
 /** The sail's soft shadow, white on black (an alpha map reads its green). */
 function shadowMap(): THREE.CanvasTexture {
   const c = document.createElement("canvas");
@@ -238,8 +267,12 @@ interface KiteProps {
  * are while their card fades. As four kinds they were four programs, built
  * when the sail loaded, seconds into the visit.
  */
-export function kitePrint(color: string, map: THREE.Texture): THREE.MeshPhysicalMaterial {
-  return new THREE.MeshPhysicalMaterial({
+export function kitePrint(
+  color: string,
+  map: THREE.Texture,
+  form: { value: number } = { value: 1 },
+): THREE.MeshPhysicalMaterial {
+  const m = new THREE.MeshPhysicalMaterial({
     color,
     map,
     roughness: 0.9,
@@ -248,6 +281,11 @@ export function kitePrint(color: string, map: THREE.Texture): THREE.MeshPhysical
     transparent: true,
     alphaTest: 0.02,
   });
+  // It takes its card's shade whole (`form`, set each frame): the paper
+  // under it goes into shade as the card turns, and the kite with it.
+  m.onBeforeCompile = (shader) => lightByValue(shader, form);
+  m.customProgramCacheKey = () => "kite-print";
+  return m;
 }
 
 /** The kite's soft shadow on the card. */
@@ -280,6 +318,8 @@ export function Kite({ rig, index, sail, reducedMotion, covered }: KiteProps) {
   const flight = useMemo(() => createKite(), []);
   /** Whether the reverse showed on the last frame, and the card's bearing then. */
   const shown = useRef({ up: false, bearing: 0, sway: 0, since: 0 });
+  /** Whether the shadow's sheet lies flat (it only needs laying again while the card bends). */
+  const shadeFlat = useRef(true);
 
   // Uncovered, it flies on.
   useEffect(() => {
@@ -300,7 +340,7 @@ export function Kite({ rig, index, sail, reducedMotion, covered }: KiteProps) {
       tail: ribbon(TAIL_NODES),
       bow: bowGeometry(false),
       bowFill: bowGeometry(true),
-      shadow: new THREE.PlaneGeometry(128 * U, 160 * U),
+      shadow: new THREE.PlaneGeometry(SHADE.w * U, SHADE.h * U, SHADE.cols, SHADE.rows),
     }),
     [],
   );
@@ -311,15 +351,17 @@ export function Kite({ rig, index, sail, reducedMotion, covered }: KiteProps) {
     },
     [geo],
   );
+  /** The shade of the reverse it flies over, this frame (lib/pack/card-light.ts). */
+  const form = useMemo(() => ({ value: 1 }), []);
   const mats = useMemo(
     () => ({
-      cloth: kitePrint("#ffffff", sail),
-      ink: kitePrint(INK, standIn().print),
-      yellow: kitePrint(YELLOW, standIn().print),
-      paper: kitePrint(PAPER, standIn().print),
+      cloth: kitePrint("#ffffff", sail, form),
+      ink: kitePrint(INK, standIn().print, form),
+      yellow: kitePrint(YELLOW, standIn().print, form),
+      paper: kitePrint(PAPER, standIn().print, form),
       shade: kiteShade(shadowMap()),
     }),
-    [sail],
+    [sail, form],
   );
   useEffect(
     () => () => {
@@ -361,6 +403,25 @@ export function Kite({ rig, index, sail, reducedMotion, covered }: KiteProps) {
       invalidate();
     }
 
+    // The shade of the reverse where the kite is, as the reverse's own shader has it.
+    const back = root.current?.parent;
+    if (back) {
+      back.updateWorldMatrix(true, false);
+      const e = back.matrixWorld.elements;
+      const x = px(flight.x);
+      const y = py(flight.y);
+      form.value = formAt(
+        e[8],
+        e[9],
+        e[10],
+        e[0] * x + e[4] * y,
+        e[1] * x + e[5] * y,
+        e[2] * x + e[6] * y,
+        Math.hypot(e[0], e[1], e[2]),
+        cardLight.value,
+      );
+    }
+
     const o = rig.opacity[index].v;
     for (const m of [mats.cloth, mats.ink, mats.yellow, mats.paper]) {
       if (m.opacity === o) continue;
@@ -371,13 +432,16 @@ export function Kite({ rig, index, sail, reducedMotion, covered }: KiteProps) {
 
     const k = flight;
     const lift = Z.sail + 0.05 * k.full;
+    // Everything here rides the reverse, which gives as the card turns
+    // (lib/pack/flex.ts): each part keeps its height over the paper under it.
+    const bend = rig.bend[index];
     // The line runs under the sail, below its folded wings, to the bridle.
-    layRibbon(geo.edge, k.line, WIDTH.edge, Z.hands, Z.bridle, 0.4);
-    layRibbon(geo.line, k.line, WIDTH.line, Z.hands + 0.004, Z.bridle + 0.006);
-    layRibbon(geo.tail, k.tail, WIDTH.tail, lift - 0.02, Z.tail, 0.7);
+    layRibbon(geo.edge, k.line, WIDTH.edge, Z.hands, Z.bridle, bend, 0.4);
+    layRibbon(geo.line, k.line, WIDTH.line, Z.hands + 0.004, Z.bridle + 0.006, bend);
+    layRibbon(geo.tail, k.tail, WIDTH.tail, lift - 0.02, Z.tail, bend, 0.7);
     fillSail(geo.sail, k.full, k.slip, k.t);
     if (body.current && cloth.current) {
-      body.current.position.set(px(k.x), py(k.y), lift);
+      body.current.position.set(px(k.x), py(k.y), lift + reverseHeight(bend, px(k.x), py(k.y)));
       body.current.rotation.z = -k.a;
       // It banks into a slip, and pitches back as it fills.
       cloth.current.rotation.set(
@@ -391,6 +455,10 @@ export function Kite({ rig, index, sail, reducedMotion, covered }: KiteProps) {
       shadow.current.position.set(px(k.x - 10), py(k.y + 15), 0.006);
       shadow.current.rotation.z = -k.a;
       shadow.current.scale.x = Math.cos(Math.max(-0.5, Math.min(0.5, k.slip * 0.0017)));
+      if (bend.d !== 0 || !shadeFlat.current) {
+        layShadow(shadow.current, bend);
+        shadeFlat.current = bend.d === 0;
+      }
     }
     BOWS.forEach((at, i) => {
       const g = bows.current[i];
@@ -399,7 +467,11 @@ export function Kite({ rig, index, sail, reducedMotion, covered }: KiteProps) {
       const a = k.tail[at - 1];
       const b = k.tail[Math.min(TAIL_NODES - 1, at + 1)];
       const f = at / (TAIL_NODES - 1);
-      g.position.set(px(n.x), py(n.y), lift - 0.016 + (Z.tail - lift) * f);
+      g.position.set(
+        px(n.x),
+        py(n.y),
+        lift - 0.016 + (Z.tail - lift) * f + reverseHeight(bend, px(n.x), py(n.y)),
+      );
       // Across the tail, and turning on it as it ripples.
       g.rotation.z = -Math.atan2(b.y - a.y, b.x - a.x) + Math.PI / 2;
       const turn = Math.sin(k.t * 1.9 - i * 1.4) * 0.5;

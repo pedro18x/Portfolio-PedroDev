@@ -66,24 +66,17 @@ export const CAMERA = {
  */
 export const ENTRANCE = {
   /**
-   * Beat starts (s), from the cut to the live scene. `ready` is the hand-over
-   * to interactive control. The reveal starts at the cut: any wait before the
-   * turn reads as a frozen page.
-   * It starts from rest, though: the still's push-in (`preroll`) is already
-   * moving the frame, and a turn that jumped to speed at the cut read as the
-   * shot starting late. The settle runs under the turn (from 0.8 s, easing
-   * out, so most of it is done before the camera slows): started at 2.1 s,
-   * after the turn had nearly stopped, it was a second move, the pack sinking
-   * about 30 px and shrinking 3 % (a bob, not a landing).
+   * Seconds from the first live frame. The weight and light settle during
+   * the turn so there is no separate wait for the invitation.
    */
-  beats: { material: 0, light: 0, reveal: 0, sway: 1.8, weight: 0.8, invite: 2.6, ready: 3.1 },
+  beats: { material: 0, light: 0, reveal: 0, sway: 1.14, weight: 0.54, invite: 1.62, ready: 2.12 },
   /** How long the pull-back (reveal) and the settle (weight) take, from their beats. */
-  revealDuration: 3.0,
-  weightDuration: 1.6,
+  revealDuration: 2.1,
+  weightDuration: 1.12,
   /** Long enough that the highlight travels across the film as the pack turns (at 1 s it flashed once). */
-  lightDuration: 1.6,
+  lightDuration: 1.28,
   /** The drift of the first beat: a slow move that eases in at the cut, under the still's push-in. */
-  driftDuration: 1.4,
+  driftDuration: 1.06,
   /**
    * A camera arc during the pull-back. Both ends meet their authored framing
    * exactly. Negative yaw swings toward the front, with the turn.
@@ -172,9 +165,13 @@ export const ENTRANCE = {
    * the image lands seconds later, after the pull had run). On the compositor
    * with the push-in, and the cut to the live scene waits for it, so the
    * scene never lands on a soft or half-faded still. Without it the pack was
-   * simply there, already moving ("BOOM").
+   * simply there, already moving ("BOOM"). Racked along `ease`: soft for a
+   * beat, then most of the way sharp in the first half. At 1.4 s, easing in
+   * and out, the page held a blurred, nearly still frame for most of a second
+   * and the pack only turned after 1.8 s: the opening read as lag (Pedro,
+   * 2026-12-14: "the entrance animation feels a bit laggy").
    */
-  appear: { duration: 1.4, fade: 0.3, blur: 12 },
+  appear: { duration: 0.58, fade: 0.2, blur: 12, ease: [0.4, 0, 0.2, 1] as const },
 };
 
 /**
@@ -191,7 +188,7 @@ export const PREROLL_CSS = (() => {
     `.pack-poster-motion img{animation:pack-preroll ${p.duration}s cubic-bezier(${p.ease.join(",")}) both}` +
     `@keyframes pack-fade{from{opacity:0}to{opacity:1}}` +
     `@keyframes pack-focus{from{filter:blur(${a.blur}px)}to{filter:blur(0)}}` +
-    `.pack-poster-motion{animation:pack-fade ${a.fade}s cubic-bezier(0.23,1,0.32,1) both,pack-focus ${a.duration}s cubic-bezier(0.65,0,0.35,1) both}` +
+    `.pack-poster-motion{animation:pack-fade ${a.fade}s cubic-bezier(0.23,1,0.32,1) both,pack-focus ${a.duration}s cubic-bezier(${a.ease.join(",")}) both}` +
     `html:not([data-pack-still]) .pack-poster-motion,html:not([data-pack-still]) .pack-poster-motion img{animation-play-state:paused}`
   );
 })();
@@ -262,6 +259,96 @@ export const TILT = {
   damping: 9,
 };
 
+/**
+ * A card held where no pointer hovers (a phone, a tablet): it turns with the
+ * device in the hand, and sways when nothing else moves it, so its light and
+ * its finish never sit still (lib/pack/hold.ts). Angles in degrees; the
+ * device's turn is limited to TILT.card.
+ */
+export const HOLD = {
+  /** The resting sway: side to side and top to bottom. */
+  yaw: 5,
+  pitch: 3.2,
+  /** Seconds each takes, and its finer part: unrelated, so the sway never visibly loops. */
+  periods: { yaw: 6.1, pitch: 8.3, yawFine: 2.9, pitchFine: 3.7 },
+  /** How much of the sway is the finer part. */
+  fine: 0.22,
+  /** Per-second rate at which the sway gives way to a finger or a turn of the device, and comes back after. */
+  yieldRate: 8,
+  returnRate: 1.2,
+  /** Card degrees per degree the device turns. */
+  gain: 1.5,
+  /** Seconds over which a turn that is held eases back to level. */
+  ease: 2,
+  /** Exponential rate per second at which the card follows the device. */
+  follow: 14,
+  /** A turn smaller than this is the hand's own tremor: the sway keeps the card to itself. */
+  tremor: 2.5,
+  /** How much of the device's turn the sealed pack takes, of the open card's. */
+  pack: 0.6,
+  /** Degrees past the tilt's range a finger's lean and the device's turn may add up to. */
+  over: 4,
+  /**
+   * Whether to ask for the device's motion where the browser only gives it
+   * on request (Safari on an iPhone shows its own dialog). Off: there the
+   * card answers the finger and sways. `?tilt=ask` turns it on for one visit.
+   */
+  ask: false,
+};
+
+/**
+ * Card stock gives: a lifted card's far edges trail its turning, the way a
+ * sheet does in a hand, and come flat again once it rests. Only the card held
+ * up to the camera flexes; in the fan the cards lie 0.3 mm apart and a bend
+ * would pass one through the next.
+ */
+export const FLEX = {
+  /** Seconds an edge trails the turn: its deflection per cm/s of its own speed. */
+  lag: 0.008,
+  /** The most an edge bends, cm (approached, never reached). */
+  max: 0.26,
+  /** The bend's response, per second: a critical spring, so it follows through and never rings. */
+  rate: 22,
+  /** Turning faster than this (radians per second) bends no further. */
+  cap: 16,
+  /** A turn larger than this in one frame (radians) is a cut between poses, not a motion. */
+  cut: 1.2,
+  /**
+   * Height off the wall (world z, cm) over which the flex comes in as a card
+   * leaves the hand, and goes again as it flies into the page.
+   */
+  from: 0.5,
+  full: 1.8,
+  until: 4.2,
+  gone: 7,
+};
+
+/**
+ * The light on a card's face answers its facing. Facing the camera a card is
+ * exactly as printed (every resting pose: the hand, the open card, the cards
+ * set aside). Turned, it is shaded as by a lamp close by, along the key
+ * light: the side that tips away falls into soft shade, so a card pressed
+ * down at a corner darkens toward that corner, a card turning over goes into
+ * shade edge-on and comes back, and a bent card shows its curve. Never
+ * brighter than at rest: the approved look is the lit one.
+ */
+export const FORM = {
+  /** Where the key light stands (the scene's shadow caster is at the same place). */
+  from: [3, 5.5, 12] as const,
+  /** How far along that line each card's lamp is, cm at the card's own size. */
+  lamp: 6.5,
+  /** How lit a face turned fully from the lamp still is (the room's own light). */
+  floor: 0.68,
+  /**
+   * How soon the shade comes on as a face turns from the lamp: 1 is plain
+   * diffuse light, which a small tilt hardly shows; 2 answers it twice as
+   * soon and brings a card turning over into the light late, as it settles.
+   */
+  keen: 2,
+  /** 0 to 1: how much of this shows. */
+  strength: 1,
+};
+
 /** Choreography timings in seconds (GSAP). */
 export const TIMING = {
   /** Automatic tear (tap, button, keyboard): the hand crosses the seam. */
@@ -295,6 +382,52 @@ export const TIMING = {
   /** Cap on the settle after a swipe: the cards are already most of the way. */
   gestureSettle: 0.3,
   reducedMotion: 0.2,
+};
+
+/**
+ * The put-away: the opening run backward in about half its time. The hand
+ * closes into a stack above the pack's place, the open wrapper comes up
+ * under it, the stack slides in through the mouth and the pack gives as it
+ * lands, the lid flies back and the seam closes from its far end. Seconds
+ * from the press; every beat starts before the one before it ends.
+ */
+export const PUT_AWAY = {
+  /**
+   * The hand closes into a stack: the back card is home after this, each next
+   * one `stagger` later. They set off from rest (no jump on the first frame,
+   * even when that frame is late) and are within a few percent of home by
+   * the time the wrapper's mouth reaches them.
+   */
+  gather: 0.4,
+  stagger: 0.02,
+  /** The hand squares to the pack's tilt over this, as one body. */
+  turn: 0.34,
+  /** A card held turned comes back to its face over this; cards set aside and dimmed come back to full over `show`. */
+  face: 0.34,
+  show: 0.2,
+  /** How far above its place in the pack the stack gathers, pack cm: its lower edge clear of the mouth until the wrapper has straightened. */
+  above: 3.4,
+  /** The wrapper rises from below the frame. */
+  wrapperAt: 0.14,
+  wrapper: 0.72,
+  /** The stack slides in through the mouth, gathering pace (its way in goes as time to `slidePower`): it lands, it does not park. */
+  slideAt: 0.42,
+  slide: 0.46,
+  slidePower: 1.7,
+  /** The pack gives under the stack as it lands: a sink (pack heights) and a nod (degrees), in and back out (s). */
+  give: { sink: 0.02, nod: 1.3, in: 0.1, out: 0.44 },
+  /** The mouth closes behind the stack. */
+  mouthAt: 0.74,
+  mouth: 0.26,
+  /** The lid flies back in along the path it left by, and lands as the mouth shuts. */
+  lidAt: 0.7,
+  lid: 0.3,
+  /** The seam closes from its far end: the strip lies back down to the corner it was pinched at. */
+  zip: 0.46,
+  /** The film's shiver as the seam closes (0..1 of the tear's own recoil), in and back out (s). */
+  shiver: { level: 0.4, in: 0.07, out: 0.4 },
+  /** What is left of it takes this long at most when the pack is opened before it ends. */
+  hurry: 0.3,
 };
 
 export const EASE = {
@@ -339,6 +472,8 @@ export const HAND = {
   overdrag: 0.5,
   /** Milliseconds for a fan caught mid-step to come under the finger. */
   grabEase: 70,
+  /** Degrees a card in a phone's fan gives under a finger, at its edge (the open card leans TILT.card). */
+  touchLean: 5,
 };
 
 /** Breakpoint below which the hand becomes a centred carousel. */

@@ -4,12 +4,15 @@ import { useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import type { Card } from "@/lib/cards";
-import { precompile } from "@/lib/pack/compile";
+import type { CardBody } from "@/lib/pack/card-geometry";
+import { lightByFacing } from "@/lib/pack/card-light";
 import { cubicBezier } from "@/lib/pack/entrance";
+import type { PrintDetail } from "@/lib/pack/illustrations";
 import type { Rig } from "@/lib/pack/rig";
 import { standIn } from "@/lib/pack/stand-in";
 import { artWindow, layoutOf } from "@/lib/pack/textures";
 import { CARD } from "@/lib/pack/tunables";
+import { PrintedDetail } from "./printed-detail";
 import { Kite, kitePrint, kiteShade } from "./kite";
 import type { CardTextures } from "./textures-hook";
 
@@ -29,13 +32,17 @@ interface CardMeshProps {
   textures: CardTextures | null;
   /** 1 shows the earlier half year on the On GitHub reverse. */
   backRange: 0 | 1;
+  detail: PrintDetail | null;
   /** Shortens the crossfade when that range changes. */
   reducedMotion: boolean;
   /** The text list hides the stage. */
   covered: boolean;
   /** A studio of this card's own (the Special Rare's sweep); null keeps the scene's. */
   env: THREE.Texture | null;
-  geometry: { face: THREE.ShapeGeometry; edge: THREE.BufferGeometry };
+  /** This card's own body: it bends as the card turns (lib/pack/flex.ts). */
+  body: CardBody;
+  /** A flat face, for the hidden meshes that only hold shader programs. */
+  flat: THREE.BufferGeometry;
   onPointerDown: (i: number, e: ThreeEvent<PointerEvent>) => void;
   onPointerMove: (i: number, e: ThreeEvent<PointerEvent>) => void;
   onPointerUp: (i: number, e: ThreeEvent<PointerEvent>) => void;
@@ -56,21 +63,29 @@ interface CardMeshProps {
  * paper on every rarity. Everything here reads under the studio environment.
  */
 /**
- * Samples the face's own canvas half a mip level sharper. In the hand a card
- * is drawn at about 2.5x below its texture's size on every screen (the canvas
- * scales with the pixel ratio), and the mip that picks blurred its small type
- * into grey; a little sharper reads, and the paper is plain enough not to shimmer.
+ * A card face's own shader work, on top of three's: its shade follows its
+ * facing (lib/pack/card-light.ts), and a printed face samples its canvas
+ * half a mip level sharper. In the hand a card is drawn at about 2.5x below
+ * its texture's size on every screen (the canvas scales with the pixel
+ * ratio), and the mip that picks blurred its small type into grey; a little
+ * sharper reads, and the paper is plain enough not to shimmer.
+ *
+ * The key names the patch: materials that share it share a program, and a
+ * clone has to be given it again (three copies neither hook).
  */
-function sharpenMap(m: THREE.Material): void {
+function finishFace(m: THREE.Material, sharp: boolean, shine?: Rig["shine"]): void {
   m.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      "#include <map_fragment>",
-      THREE.ShaderChunk.map_fragment.replace(
-        "texture2D( map, vMapUv )",
-        "texture2D( map, vMapUv, -0.5 )",
-      ),
-    );
+    lightByFacing(shader, shine);
+    if (sharp)
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "#include <map_fragment>",
+        THREE.ShaderChunk.map_fragment.replace(
+          "texture2D( map, vMapUv )",
+          "texture2D( map, vMapUv, -0.5 )",
+        ),
+      );
   };
+  m.customProgramCacheKey = () => (sharp ? "card-face-sharp" : "card-face");
 }
 
 /**
@@ -82,7 +97,7 @@ function sharpenMap(m: THREE.Material): void {
  */
 const NO_FILM = 1e-4;
 
-function frontMaterial(card: Card): THREE.MeshPhysicalMaterial {
+function frontMaterial(card: Card, shine: Rig["shine"]): THREE.MeshPhysicalMaterial {
   const { print, mask } = standIn();
   const m = new THREE.MeshPhysicalMaterial({
     color: "#e9ebe3",
@@ -138,7 +153,7 @@ function frontMaterial(card: Card): THREE.MeshPhysicalMaterial {
       m.clearcoat = 0.05;
       m.clearcoatRoughness = 0.65;
   }
-  sharpenMap(m);
+  finishFace(m, true, shine);
   return m;
 }
 
@@ -146,15 +161,17 @@ function frontMaterial(card: Card): THREE.MeshPhysicalMaterial {
  * The art plane: the video is always unlit so it never blows out. Holographic
  * cards get a thin foil laminate on top of it (see foilMaterial).
  */
-function artMaterial(): THREE.MeshBasicMaterial {
+function artMaterial(shine: Rig["shine"]): THREE.MeshBasicMaterial {
   const { print, mask } = standIn();
-  return new THREE.MeshBasicMaterial({
+  const m = new THREE.MeshBasicMaterial({
     color: "#d9ded6",
     toneMapped: false,
     transparent: true,
     map: print,
     alphaMap: mask,
   });
+  finishFace(m, false, shine);
+  return m;
 }
 
 /**
@@ -215,10 +232,12 @@ export function CardMesh({
   rig,
   textures,
   backRange,
+  detail,
   reducedMotion,
   covered,
   env,
-  geometry,
+  body,
+  flat,
   onPointerDown,
   onPointerMove,
   onPointerUp,
@@ -230,6 +249,7 @@ export function CardMesh({
   const tiltGroup = useRef<THREE.Group>(null);
   const flipGroup = useRef<THREE.Group>(null);
   const backMesh = useRef<THREE.Mesh>(null);
+  const inkLayer = useRef<THREE.Group>(null);
   const markMesh = useRef<THREE.Mesh>(null);
   /** A rounded outline in ink, drawn once, for the calendar day under the pointer or focus. */
   const markMaterial = useMemo(() => {
@@ -267,7 +287,7 @@ export function CardMesh({
   const scene = useThree((s) => s.scene);
   const mats = useMemo(
     () => ({
-      front: frontMaterial(card),
+      front: frontMaterial(card, rig.shine),
       back: (() => {
         const m = new THREE.MeshPhysicalMaterial({
           color: "#f4f5f0",
@@ -276,14 +296,14 @@ export function CardMesh({
           envMapIntensity: 0.08,
           map: standIn().print,
         });
-        sharpenMap(m);
+        finishFace(m, true);
         return m;
       })(),
       edge: new THREE.MeshStandardMaterial({ color: "#c9cbc0", roughness: 0.85, metalness: 0 }),
-      art: artMaterial(),
+      art: artMaterial(rig.shine),
       foil: foilMaterial(card),
     }),
-    [card],
+    [card, rig],
   );
   useEffect(() => () => Object.values(mats).forEach((m) => m?.dispose()), [mats]);
   // The art changes hands from its poster to its loop, and a material that
@@ -294,7 +314,9 @@ export function CardMesh({
     if (index !== 0) return null;
     const loop = new THREE.VideoTexture(document.createElement("video"));
     loop.colorSpace = THREE.SRGBColorSpace;
-    return Object.assign(mats.art.clone(), { map: loop });
+    const twin = Object.assign(mats.art.clone(), { map: loop });
+    finishFace(twin, false);
+    return twin;
   }, [mats, index]);
   useEffect(
     () => () => {
@@ -315,10 +337,13 @@ export function CardMesh({
   useEffect(() => () => kiteTwins?.forEach((m) => m.dispose()), [kiteTwins]);
   // Clean paper laid over the printed reverse: it fades in as the card flies
   // into the page and out once the page has gone, so the print never cuts.
-  const veilMat = useMemo(
-    () => Object.assign(mats.back.clone(), { transparent: true, depthWrite: false }),
-    [mats],
-  );
+  // The reverse's own finish with it, so it is one program with the reverse
+  // as it fades, and a print it carries is as sharp as the one under it.
+  const veilMat = useMemo(() => {
+    const m = Object.assign(mats.back.clone(), { transparent: true, depthWrite: false });
+    finishFace(m, true);
+    return m;
+  }, [mats]);
   const veil = useRef<THREE.Mesh>(null);
   useEffect(() => () => veilMat.dispose(), [veilMat]);
   useEffect(() => {
@@ -359,7 +384,31 @@ export function CardMesh({
       el.addEventListener("loadeddata", showVideo, { once: true });
     }
     const masks = textures.masks[index];
-    const cleanup = () => el.removeEventListener("loadeddata", showVideo);
+    // The list takes one small copy of this frame, with the exact same UV
+    // crop and printed cutout. No WebGL readback or extra video decoder.
+    rig.objects.printCard[index] = (canvas) => {
+      const ctx = canvas?.getContext("2d");
+      if (!ctx || !canvas) return;
+      const { width, height } = canvas;
+      ctx.clearRect(0, 0, width, height);
+      ctx.imageSmoothingQuality = "high";
+      const frame = el.readyState >= 2 ? video : poster;
+      if (frame) {
+        const { repeat, offset } = frame;
+        ctx.drawImage(
+          frame.image as HTMLVideoElement | HTMLImageElement,
+          (-offset.x * width) / repeat.x,
+          ((offset.y + repeat.y - 1) * height) / repeat.y,
+          width / repeat.x,
+          height / repeat.y,
+        );
+      }
+      ctx.drawImage(textures.fronts[index].image, 0, 0, width, height);
+    };
+    const cleanup = () => {
+      el.removeEventListener("loadeddata", showVideo);
+      rig.objects.printCard[index] = null;
+    };
     if (mats.foil) {
       mats.foil.alphaMap = masks.foil ?? textures.artMasks[index];
       mats.foil.iridescenceThicknessMap = masks.thickness;
@@ -379,8 +428,7 @@ export function CardMesh({
     // background link covers it only while they are still in the pack; out of
     // it (a direct link, a tear before the prints landed) link it here, so the
     // first unfold never links on its click frame.
-    if (veil.current && !rig.cardsInPack)
-      precompile(gl, veil.current, camera, scene).catch(() => {});
+    if (veil.current && !rig.cardsInPack) gl.compile(veil.current, camera, scene);
     return cleanup;
   }, [textures, mats, veilMat, index, card, invalidate, gl, camera, scene, rig]);
 
@@ -459,6 +507,9 @@ export function CardMesh({
       if (mats.foil) mats.foil.opacity = o;
     }
     if (!textures) return;
+    // A slow or missing illustration must never leave objects floating on
+    // bare paper. A late image invalidates the scene when it lands.
+    if (inkLayer.current) inkLayer.current.visible = !!textures.backs[index].userData.hasScene;
     const now = performance.now();
     const s = swap.current;
     const swapLeft = () =>
@@ -506,6 +557,8 @@ export function CardMesh({
   });
 
   const t = CARD.thickness;
+  // Looked at, never picked: the print over them is the whole card to a ray.
+  const quiet = () => null;
   return (
     // A group's renderOrder sorts everything under it, and a nested group
     // resets it: all three carry the same value.
@@ -523,33 +576,35 @@ export function CardMesh({
           {/* The art plane is the card's whole silhouette for the shadow map (the
               front face is cut out around the window); every face receives. */}
           <mesh
-            geometry={geometry.face}
+            geometry={body.front}
             material={mats.art}
             position={[0, 0, t / 2 - 0.004]}
             castShadow
             receiveShadow
+            raycast={quiet}
           />
-          {loopTwin && <mesh geometry={geometry.face} material={loopTwin} visible={false} />}
+          {loopTwin && <mesh geometry={flat} material={loopTwin} visible={false} raycast={quiet} />}
           {kiteTwins?.map((m, k) => (
-            <mesh key={k} geometry={geometry.face} material={m} visible={false} />
+            <mesh key={k} geometry={flat} material={m} visible={false} raycast={quiet} />
           ))}
           {mats.foil && (
             <mesh
-              geometry={geometry.face}
+              geometry={body.front}
               material={mats.foil}
               position={[0, 0, t / 2 - 0.002]}
               renderOrder={1}
+              raycast={quiet}
             />
           )}
           <mesh
-            geometry={geometry.face}
+            geometry={body.front}
             material={mats.front}
             position={[0, 0, t / 2]}
             receiveShadow
           />
           <mesh
             ref={backMesh}
-            geometry={geometry.face}
+            geometry={body.back}
             material={mats.back}
             position={[0, 0, -t / 2]}
             rotation={[0, Math.PI, 0]}
@@ -560,7 +615,7 @@ export function CardMesh({
                 never raycast, so a press always reaches the reverse itself. */}
             <mesh
               ref={veil}
-              geometry={geometry.face}
+              geometry={body.back}
               material={veilMat}
               position={[0, 0, 0.002]}
               renderOrder={1}
@@ -581,6 +636,11 @@ export function CardMesh({
                 <planeGeometry args={[1, 1]} />
               </mesh>
             )}
+            {detail && textures && (
+              <group ref={inkLayer}>
+                <PrintedDetail geometry={body.back} id={card.id} {...detail} />
+              </group>
+            )}
             {textures?.kite && card.id === "interests" && (
               <Kite
                 rig={rig}
@@ -591,7 +651,7 @@ export function CardMesh({
               />
             )}
           </mesh>
-          <mesh geometry={geometry.edge} material={mats.edge} castShadow receiveShadow />
+          <mesh geometry={body.edge} material={mats.edge} castShadow receiveShadow />
         </group>
       </group>
     </group>

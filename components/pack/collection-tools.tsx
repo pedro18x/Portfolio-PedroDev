@@ -1,0 +1,63 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { Check, Copy } from "lucide-react";
+import { site } from "@/lib/content";
+import { artSrc, collectorString, type Card } from "@/lib/cards";
+import { PEMark } from "./pe-mark";
+
+export function Identity() {
+  return (
+    <span data-identity className="pack-identity">
+      <PEMark size={34} />
+      <span>
+        <strong>{site.name}</strong>
+        <span>{site.role}</span>
+      </span>
+    </span>
+  );
+}
+
+export function CopyButton() {
+  const [result, setResult] = useState("");
+  const timer = useRef<ReturnType<typeof setTimeout>>();
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const label = "Copy email address";
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(site.email);
+      setResult("Email copied");
+    } catch {
+      // In a browser that denies clipboard access the value is still selectable.
+      window.prompt(label, site.email);
+      return;
+    }
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setResult(""), 1800);
+  };
+  const Icon = result ? Check : Copy;
+  return (
+    <button
+      type="button"
+      className="pack-copy press"
+      aria-label={label}
+      title={label}
+      onClick={copy}
+    >
+      <Icon size={16} strokeWidth={1.7} aria-hidden="true" />
+      <span role="status">{result && <span className="pack-fade-in-place">{result}</span>}</span>
+    </button>
+  );
+}
+
+/** The matching small print from the wrapper, already loaded on a visit
+ * through the pack. Its white margin carries the card's collector number. */
+export function MiniPrint({ card }: { card: Card }) {
+  return (
+    <span className="mini-print" aria-hidden="true">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={artSrc(card.artAsset).cover} alt="" width={96} height={120} decoding="async" />
+      <span>{collectorString(card)}</span>
+    </span>
+  );
+}

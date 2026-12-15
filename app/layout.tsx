@@ -51,8 +51,8 @@ const person = {
  * Tailwind's sr-only clips with clip-path, so that is undone too.
  */
 const NO_SCRIPT_CSS =
-  ".pack-poster~[data-pack-list]{position:static;width:auto;height:auto;margin:0;padding:0;overflow:visible;clip:auto;clip-path:none;white-space:normal;background:#f7f8f3;color:#272a29;min-height:100svh}" +
-  ".pack-poster,.pack-poster~.pack-hud{display:none}";
+  ".pack-poster~[data-pack-list]{position:relative;width:auto;height:auto;margin:0;padding:0;overflow:visible;clip:auto;clip-path:none;white-space:normal;color:#272a29;min-height:100svh}" +
+  ".pack-poster,.pack-poster~.pack-hud,.pack-status,.pack-page button,.pack-page form{display:none}";
 
 /** The app's root layout: every page renders inside it. */
 export default function RootLayout({

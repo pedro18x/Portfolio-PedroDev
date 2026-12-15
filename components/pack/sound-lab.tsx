@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { CueName, PackName } from "uisfx";
+import { putAwayMarks } from "@/lib/pack/put-away";
 import {
   currentSoundPack,
   MOMENTS,
@@ -22,8 +23,8 @@ const ORDER: Moment[] = ["grip", "tick", "seal", "rise", "fan", "release"];
  * Development only: audition contenders for the sounds under review. A
  * click on a cue plays it and makes it the page's choice (written to the
  * URL as `?cue=`), the pack row switches the whole timbre, and "In sequence"
- * plays the whole opening score, then the put-away, with the real gaps. Mounted behind
- * `?soundlab=1`; never ships.
+ * plays the whole opening score, then the put-away, with the real gaps.
+ * Mounted behind `?soundlab=1`; never ships.
  */
 export function SoundLab() {
   const [, bump] = useState(0);
@@ -46,7 +47,7 @@ export function SoundLab() {
   };
   const sequence = () => {
     unlockSound();
-    previewOpening();
+    previewOpening(putAwayMarks());
   };
   const share = () => {
     void navigator.clipboard?.writeText(window.location.href);

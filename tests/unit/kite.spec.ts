@@ -161,6 +161,7 @@ test.describe("the kite", () => {
 
   test("the sky is the reverse below its text; a finger reaches the sail", () => {
     expect(skyAt(0.5, 0.9)).toBeNull();
+    expect(skyAt(0.5, 1 - 225 / CARD_H)).toBeNull();
     expect(skyAt(0.5, 0.5)).toEqual({ x: CARD_W / 2, y: CARD_H / 2 });
     const k = createKite();
     expect(onSail(k, { x: k.x + 30, y: k.y - 20 })).toBe(true);

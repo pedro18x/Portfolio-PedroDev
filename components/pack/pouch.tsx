@@ -13,8 +13,9 @@ import {
   updateStripEdge,
   type PouchState,
 } from "@/lib/pack/pouch-geometry";
-import { precompile } from "@/lib/pack/compile";
+import { linksSettled } from "@/lib/pack/compile";
 import { lowPowerDevice } from "@/lib/pack/layout";
+import { SET_SIZE } from "@/lib/cards";
 import { tearY, type Rig } from "@/lib/pack/rig";
 import { PACK, TEAR } from "@/lib/pack/tunables";
 import { tearProgress } from "@/lib/pack/sound";
@@ -27,17 +28,15 @@ interface PouchProps {
   textures: PouchTextures | null;
   /** The bright studio the foil reflects (the cards keep their own). */
   env: THREE.Texture | null;
-  /**
-   * Every card's looping art, played in its panel on the front's cover once
-   * it runs; the printed poster holds each panel until then.
-   */
-  arts: THREE.VideoTexture[] | null;
+  /** One small video. Each of the five printed panels samples its own slice. */
+  fan: THREE.VideoTexture | null;
   onStripDown: (e: ThreeEvent<PointerEvent>) => void;
   onStripMove: (e: ThreeEvent<PointerEvent>) => void;
   onStripUp: (e: ThreeEvent<PointerEvent>) => void;
   onStripCancel: (e: ThreeEvent<PointerEvent>) => void;
   onStripLeave: (e: ThreeEvent<PointerEvent>) => void;
   onBodyDown: (e: ThreeEvent<PointerEvent>) => void;
+  onBodyLeave: (e: ThreeEvent<PointerEvent>) => void;
   onBodyMove: (e: ThreeEvent<PointerEvent>) => void;
   onBodyUp: (e: ThreeEvent<PointerEvent>) => void;
   onBodyCancel: (e: ThreeEvent<PointerEvent>) => void;
@@ -63,11 +62,11 @@ const coverShader = (): string => {
       vec2 e = abs( q ) - uCoverA[ ${k} ].zw + uCoverB[ ${k} ].z;
       if ( length( max( e, 0.0 ) ) + min( max( e.x, e.y ), 0.0 ) - uCoverB[ ${k} ].z < 1.0 ) {
         vec2 a = clamp( q / ( 2.0 * uCoverA[ ${k} ].zw ) + 0.5, 0.0, 1.0 );
-        vec4 live = sRGBTransferEOTF( texture2D( uArt${k}, uCoverCrop[ ${k} ].zw + vec2( a.x, 1.0 - a.y ) * uCoverCrop[ ${k} ].xy ) );
+        vec4 live = sRGBTransferEOTF( texture2D( uFan, uCoverCrop[ ${k} ].zw + vec2( a.x, 1.0 - a.y ) * uCoverCrop[ ${k} ].xy ) );
         // In his moonlit hand: a little colour out, the night's blue in (as the poster, see MOONLIT in textures.ts).
         float lum = dot( live.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );
         live.rgb = mix( vec3( lum ), live.rgb, 0.85 ) * vec3( 0.66, 0.71, 1.0 );
-        diffuseColor.rgb = mix( diffuseColor.rgb, live.rgb, win * uCoverB[ ${k} ].w );
+        diffuseColor.rgb = mix( diffuseColor.rgb, live.rgb, win * uCoverOn );
         win = 0.0;
       }
     }`;
@@ -402,13 +401,14 @@ export function Pouch({
   rig,
   textures,
   env,
-  arts,
+  fan,
   onStripDown,
   onStripMove,
   onStripUp,
   onStripCancel,
   onStripLeave,
   onBodyDown,
+  onBodyLeave,
   onBodyMove,
   onBodyUp,
   onBodyCancel,
@@ -518,7 +518,7 @@ export function Pouch({
   }, []);
   useEffect(() => () => Object.values(mats).forEach((m) => m.dispose()), [mats]);
 
-  // The front's cover plays every card's loop in its panel: each video is
+  // The cover plays the small fan loop, one slice per panel. It is
   // drawn inside the panels' printed mask (the film map's blue channel, so
   // chips, edges and the seal stay on top), over the printed posters.
   const coverUniforms = useMemo(() => {
@@ -527,18 +527,28 @@ export function Pouch({
       uCoverA: {
         value: pouchCover.panels.map((p) => new THREE.Vector4(p.x, p.y, p.w / 2, p.h / 2)),
       },
-      /** The turn's cosine and sine, the corner radius, and how live the art is (0 poster, 1 loop). */
+      /** The turn's cosine and sine, and the corner radius. */
       uCoverB: {
         value: pouchCover.panels.map(
-          (p) => new THREE.Vector4(Math.cos(p.rot), Math.sin(p.rot), p.r, 0),
+          (p) => new THREE.Vector3(Math.cos(p.rot), Math.sin(p.rot), p.r),
         ),
       },
-      /** Visible fraction (xy) and offset (zw) of each video frame: a cover fit. */
-      uCoverCrop: { value: pouchCover.panels.map(() => new THREE.Vector4(1, 1, 0, 0)) },
-      /** Any panel live at all. */
+      // The atlas is a horizontal strip of 4:5 frames. The order in
+      // the print is back to front, so index the strip by the card.
+      uCoverCrop: {
+        value: pouchCover.panels.map((p) => {
+          const crop = coverCrop(p, 4, 5);
+          return new THREE.Vector4(
+            crop.fx / SET_SIZE,
+            crop.fy,
+            (p.card + crop.ox) / SET_SIZE,
+            1 - crop.oy - crop.fy,
+          );
+        }),
+      },
+      uFan: { value: null },
       uCoverOn: { value: 0 },
     };
-    pouchCover.panels.forEach((_, k) => (u[`uArt${k}`] = { value: null }));
     return u;
   }, []);
   useEffect(() => {
@@ -551,9 +561,9 @@ export function Pouch({
         .replace(
           "#include <common>",
           `#include <common>
-${Array.from({ length: n }, (_, k) => `uniform sampler2D uArt${k};`).join("\n")}
+uniform sampler2D uFan;
 uniform vec4 uCoverA[ ${n} ];
-uniform vec4 uCoverB[ ${n} ];
+uniform vec3 uCoverB[ ${n} ];
 uniform vec4 uCoverCrop[ ${n} ];
 uniform float uCoverOn;`,
         )
@@ -573,34 +583,12 @@ uniform float uCoverOn;`,
         mats: [mats.front, mats.back, mats.strip, mats.stripBack],
       };
   }, [mats, coverUniforms]);
+  const artSince = useRef(0);
   useEffect(() => {
-    const cleanups: (() => void)[] = [];
-    pouchCover.panels.forEach((p, k) => {
-      const tex = arts?.[p.card] ?? null;
-      coverUniforms[`uArt${k}`].value = tex;
-      const el = tex?.image as HTMLVideoElement | undefined;
-      if (!el) return;
-      const fit = () => {
-        const vw = el.videoWidth;
-        const vh = el.videoHeight;
-        if (!vw || !vh) return;
-        // Cover: fill the panel, anchored on its focus (the texture's v runs up).
-        const crop = coverCrop(p, vw, vh);
-        (coverUniforms.uCoverCrop.value as THREE.Vector4[])[k].set(
-          crop.fx,
-          crop.fy,
-          crop.ox,
-          1 - crop.oy - crop.fy,
-        );
-      };
-      fit();
-      el.addEventListener("loadedmetadata", fit);
-      cleanups.push(() => el.removeEventListener("loadedmetadata", fit));
-    });
-    return () => cleanups.forEach((c) => c());
-  }, [arts, coverUniforms]);
-  /** Per panel: seconds since its loop first ran, or -1 before it has. */
-  const artSince = useRef(pouchCover.panels.map(() => -1));
+    coverUniforms.uFan.value = fan;
+    coverUniforms.uCoverOn.value = 0;
+    artSince.current = 0;
+  }, [fan, coverUniforms]);
 
   useEffect(() => {
     if (!textures) return;
@@ -699,7 +687,8 @@ uniform float uCoverOn;`,
     // scene as they are: it has to count as visible for that moment.
     const shown = scene.visible;
     scene.visible = true;
-    const linked = precompile(gl, group, camera, scene).catch(() => {});
+    gl.compile(group, camera, scene);
+    const linked = linksSettled(gl);
     scene.visible = shown;
     standIns.current = { group, linked };
     return () => {
@@ -710,7 +699,7 @@ uniform float uCoverOn;`,
   }, [textures, env, mats, geo, gl, camera, scene]);
   useEffect(() => {
     const made = standIns.current;
-    if (!arts || !made) return;
+    if (!fan || !made) return;
     const ghosts = made.group;
     let alive = true;
     let timer: ReturnType<typeof setTimeout>;
@@ -733,7 +722,7 @@ uniform float uCoverOn;`,
       clearTimeout(timer);
       scene.remove(ghosts);
     };
-  }, [arts, textures, env, mats, geo, camera, scene, rig, invalidate]);
+  }, [fan, textures, env, mats, geo, camera, scene, rig, invalidate]);
 
   useEffect(() => {
     rig.objects.pack = root.current;
@@ -782,7 +771,11 @@ uniform float uCoverOn;`,
       edge: edgeLevel,
     };
     const l = last.current;
+    // A put-away asks for the lid as it let go (see TearRig.relid).
+    const relid = t.relid;
+    t.relid = false;
     const changed =
+      relid ||
       l.p !== p ||
       l.mouth !== t.mouth ||
       l.recoil !== t.recoil ||
@@ -794,10 +787,11 @@ uniform float uCoverOn;`,
       deformSheet(geo.back, st);
       updateSheetEdge(geo.frontEdge, geo.front, st);
       updateSheetEdge(geo.backEdge, geo.back, st);
-      if (p < 0.999 && baked.current) {
+      if ((p < 0.999 || relid) && baked.current) {
         // Replay: the lid is back on the pouch, under the grid's generous bound
         // again (the bake fitted the bound to the lid in flight). Without it the
         // raycaster skips the lid on the pack, so an edge-on lid ignores presses.
+        // A put-away's lid is drawn again first, from where its hand now is.
         baked.current = false;
         stripGroup.current?.position.set(0, 0, 0);
         stripGroup.current?.rotation.set(0, 0, 0);
@@ -811,7 +805,8 @@ uniform float uCoverOn;`,
           baked.current = true;
           // A slow frame may separate the ribbon after the flight clock starts.
           // Begin from the actual separation pose, never partway down the path.
-          flightStart.current = t.flight;
+          // A put-away's lid flies the whole path back, from its far end.
+          flightStart.current = relid || rig.resealing ? 0 : t.flight;
         }
       }
       updateStripEdge(geo.stripEdge, geo.strip, st, baked.current);
@@ -890,21 +885,14 @@ uniform float uCoverOn;`,
       }
     }
 
-    // Each panel hands over from its printed poster to the live loop the
-    // first time its video runs, and keeps it from then on (a pause holds its
-    // frame; reduced motion never plays them, so the posters stay).
-    const live = coverUniforms.uCoverB.value as THREE.Vector4[];
-    pouchCover.panels.forEach((panel, k) => {
-      const since = artSince.current;
-      const el = arts?.[panel.card]?.image as HTMLVideoElement | undefined;
-      if (since[k] < 0 && el && !el.paused && el.readyState >= 2) since[k] = 0;
-      if (since[k] >= 0 && live[k].w < 1) {
-        since[k] += dt;
-        live[k].w = smooth(since[k] / ART_FADE);
-        coverUniforms.uCoverOn.value = 1;
-        moving = true;
-      }
-    });
+    // The studio is already awake for the sealed pack's sway. Cross-fade
+    // only after the loop has a decoded frame. A pause keeps that frame.
+    const video = fan?.image as HTMLVideoElement | undefined;
+    if (video && !video.paused && video.readyState >= 2 && artSince.current < ART_FADE) {
+      artSince.current += dt;
+      coverUniforms.uCoverOn.value = smooth(artSince.current / ART_FADE);
+      moving = true;
+    }
 
     if (moving) invalidate();
   });
@@ -917,6 +905,7 @@ uniform float uCoverOn;`,
         <group
           ref={withdrawGroup}
           onPointerDown={onBodyDown}
+          onPointerLeave={onBodyLeave}
           onPointerMove={onBodyMove}
           onPointerUp={onBodyUp}
           onPointerCancel={onBodyCancel}
@@ -935,6 +924,7 @@ uniform float uCoverOn;`,
         <group
           ref={stripGroup}
           onPointerDown={onBodyDown}
+          onPointerLeave={onBodyLeave}
           onPointerMove={onBodyMove}
           onPointerUp={onBodyUp}
           onPointerCancel={onBodyCancel}
