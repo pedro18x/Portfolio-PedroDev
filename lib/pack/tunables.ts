@@ -378,6 +378,8 @@ export const TIMING = {
   fanStagger: 0.05,
   pickup: 0.32,
   putBack: 0.32,
+  /** Fraction of the return when the card lies flat and the landing sounds. */
+  putBackContact: 0.625,
   flip: 0.34,
   /** A hovered card's lift; its neighbours' spread takes 0.04 s longer, as a reaction. */
   hover: 0.17,
@@ -443,8 +445,12 @@ export const EASE = {
   out: "power3.out",
   inOut: "power2.inOut",
   fan: "power1.inOut",
-  /** A turn answers the press: it leaves at speed and lands softly. */
-  flip: "power2.out",
+  /** An immediate lift, then acceleration across the gap and a soft landing. */
+  travel: (t: number) => 1 - (1 - t) ** 3 * (1 + 2.4 * t),
+  /** Bring the wide hand up from below once its returning card is almost flat. */
+  rejoin: (t: number) => t ** 4 * (5 - 4 * t),
+  /** Build speed into the edge-on part of the turn and brake as the print comes into view. */
+  flip: (t: number) => 1 - (1 - t) ** 2 * (1 + 1.55 * t),
 };
 
 /**

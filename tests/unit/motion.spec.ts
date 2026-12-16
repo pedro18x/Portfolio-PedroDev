@@ -15,7 +15,7 @@ import {
   stackPose,
   wideDealPose,
 } from "../../lib/pack/layout";
-import { CAMERA, CARD, PACK, TEAR, TIMING } from "../../lib/pack/tunables";
+import { CAMERA, CARD, EASE, PACK, TEAR, TIMING } from "../../lib/pack/tunables";
 
 test.describe("motion continuity", () => {
   test("a ribbon column crossing the tear front has no positional jump", () => {
@@ -59,6 +59,35 @@ test.describe("motion continuity", () => {
     expect(a.hand.x).toBeGreaterThan(before);
     expect(a.hand.x - before).toBeLessThan(0.001);
     expect(a.velocity.x).toBeGreaterThan(0);
+  });
+
+  test("card moves respond immediately, build speed and land without reversing", () => {
+    for (const [ease, duration] of [
+      [EASE.travel, TIMING.pickup],
+      [EASE.travel, TIMING.putBack],
+      [EASE.flip, TIMING.flip],
+    ] as const) {
+      const frame = 1 / (30 * duration);
+      const first = ease(frame);
+      expect(ease(0)).toBe(0);
+      expect(first).toBeGreaterThan(0);
+      expect(first).toBeLessThan(0.15);
+      expect(ease(2 * frame) - first).toBeGreaterThan(first);
+      for (let i = 1; i <= 60; i++) expect(ease(i / 60)).toBeGreaterThan(ease((i - 1) / 60));
+      expect(ease(1)).toBe(1);
+      expect(1 - ease(1 - frame)).toBeLessThan(first);
+    }
+    // The wide hand must still be below the returning card when the
+    // stacking order changes, or a neighbour pops in front of the print.
+    const contact = TIMING.putBackContact;
+    expect(EASE.travel(contact)).toBeGreaterThan(0.8);
+    expect(EASE.rejoin(contact)).toBeLessThan(0.4);
+    expect(EASE.rejoin(0)).toBe(0);
+    expect(EASE.rejoin(1)).toBe(1);
+
+    // Keep both faces readable for comparable portions of the turn.
+    expect(EASE.flip(0.4)).toBeLessThan(0.5);
+    expect(EASE.flip(0.55)).toBeGreaterThan(0.5);
   });
 
   test("the opening fits the frame and the wide deal spreads continuously into the hand", () => {

@@ -471,10 +471,10 @@ export function scorePutAway(
   tl.call(() => playHit(MIX.wholeAgain), undefined, marks.whole);
 }
 
-/** A card put back: it leaves at once, and lands when it is home (the flight is all but done there). */
-export function scorePutBack(tl: Scorable, duration: number): void {
+/** A card put back sounds as it leaves and as it comes flat in the hand. */
+export function scorePutBack(tl: Scorable, landAt: number): void {
   tl.call(() => playHit(MIX.leave), undefined, 0);
-  tl.call(landing(MIX.land, MIX.landClick), undefined, duration * 0.58);
+  tl.call(landing(MIX.land, MIX.landClick), undefined, landAt);
 }
 
 /**

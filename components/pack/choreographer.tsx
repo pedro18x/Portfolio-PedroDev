@@ -890,26 +890,22 @@ export function Choreographer({
               : skipped
                 ? d(0.5)
                 : 0;
-        if (fromInspect !== null) scorePutBack(timeline, dur);
+        const landing = dur * TIMING.putBackContact;
+        const rejoin = isMobile(vp) ? "power1.inOut" : EASE.rejoin;
+        if (fromInspect !== null) scorePutBack(timeline, landing);
         rig.cards.forEach((c, i) => {
           const { z, ...target } = handPose(vp, i, state.focus);
           const returning = fromInspect === i;
-          // Every card leaves on frame one. On a put back the depth settles in
-          // the first half, so the returned card slips under its neighbour
-          // while both are still moving, never at rest.
-          timeline.to(c, { ...target, duration: dur, ease: EASE.out }, 0);
-          timeline.to(
-            c,
-            {
-              z,
-              duration: fromInspect !== null ? dur * 0.5 : dur,
-              ease: returning ? "power2.inOut" : EASE.out,
-            },
-            0,
-          );
-          const turn = returning ? dur * 0.6 : dur;
-          timeline.to(rig.flip[i], { v: 0, duration: turn, ease: EASE.inOut }, 0);
-          timeline.to(rig.grab[i], { v: 0, duration: turn, ease: EASE.inOut }, 0);
+          // Set the stacking order while the other cards are still below
+          // the returning one. They slide up around it as it turns face-up.
+          const travel = fromInspect === null ? EASE.out : returning ? EASE.travel : rejoin;
+          const depth = fromInspect !== null ? landing : dur;
+          timeline.to(c, { ...target, duration: dur, ease: travel }, 0);
+          timeline.to(c, { z, duration: depth, ease: returning ? "sine.inOut" : EASE.out }, 0);
+          const turn = returning ? landing : dur;
+          const ease = returning ? EASE.flip : EASE.inOut;
+          timeline.to(rig.flip[i], { v: 0, duration: turn, ease }, 0);
+          timeline.to(rig.grab[i], { v: 0, duration: turn, ease }, 0);
           timeline.to(rig.lift[i], { v: 0, duration: d(0.2) }, 0);
           rig.cardTilt[i].tx = 0;
           rig.cardTilt[i].ty = 0;
@@ -951,38 +947,14 @@ export function Choreographer({
           );
           if (i === state.index) {
             if (!sameCard) {
-              const ip = inspectPose(vp);
-              // Lift on a slight arc: the card rises first, then slides into place.
-              // A capped move (a key) eases out more gently over a lower arc,
-              // so its first frame does not carry most of the rise.
-              const paced = dur < pace;
-              timeline.to(
-                c,
-                {
-                  x: ip.x,
-                  y: ip.y,
-                  s: ip.s,
-                  rx: 0,
-                  ry: 0,
-                  duration: dur,
-                  ease: paced ? "power2.out" : "power4.out",
-                },
-                0,
-              );
-              timeline.to(
-                c,
-                { z: ip.z + 1.2 * (dur / pace), duration: dur * 0.45, ease: "power2.out" },
-                0,
-              );
-              timeline.to(c, { z: ip.z, duration: dur * 0.55, ease: "power2.inOut" }, dur * 0.45);
-              // The roll settles a touch past level on a pointer's pick; a
-              // capped pick eases it out like the rest of its move, so its
-              // first frame carries no more of the roll than of the rise.
-              timeline.to(
-                c,
-                { rz: 0, duration: dur, ease: paced ? "power2.out" : "back.out(1.3)" },
-                0,
-              );
+              // Clear the fan before travelling far sideways. Let the rise
+              // crest just past halfway so the card settles as it levels out.
+              const rise = dur * 0.54;
+              const height = reducedMotion ? 0 : 0.75 * (dur / pace);
+              const { z, ...targetPose } = inspectPose(vp);
+              timeline.to(c, { ...targetPose, duration: dur, ease: EASE.travel }, 0);
+              timeline.to(c, { z: z + height, duration: rise, ease: "power1.out" }, 0);
+              timeline.to(c, { z, duration: dur - rise, ease: "sine.inOut" }, rise);
             } else {
               // Turned while still lifting or stepping in: it finishes the move
               // as it turns instead of stopping where it was (a no-op at rest).
@@ -1009,7 +981,7 @@ export function Choreographer({
             const settle = sameCard ? d(TIMING.flip) : dur;
             timeline.to(
               c,
-              { ...recededPose(vp, i, state.index), duration: settle, ease: EASE.out },
+              { ...recededPose(vp, i, state.index), duration: settle, ease: EASE.travel },
               0,
             );
             timeline.to(rig.flip[i], { v: 0, duration: settle, ease: EASE.inOut }, 0);
