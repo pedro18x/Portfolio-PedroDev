@@ -362,11 +362,18 @@ export const TIMING = {
   /** Flight of the detached strip out of frame: up and out along the pull. */
   flight: 0.55,
   mouth: 0.46,
-  rise: 0.72,
+  /** How far the cards rise in pouch cm. The falling wrapper does the rest. */
+  liftOut: 3.1,
+  riseDelay: 0.24,
+  rise: 0.56,
   riseStagger: 0.03,
-  withdraw: 0.6,
-  /** Clear of the wrapper, the stack comes down into the frame over this plus 0.2 s, then fans. */
-  stackPause: 0.26,
+  dropAfterRise: 0.24,
+  withdraw: 0.8,
+  /** Seconds the empty wrapper keeps falling after the stack breaks free. */
+  dropTail: { wide: 0.2, phone: 0.14 },
+  wideDeal: 0.94,
+  /** The riffle starts mid-deal on desktop and at the end of the phone's small fan. */
+  riffleAt: 0.45,
   fan: 0.62,
   fanStagger: 0.05,
   pickup: 0.32,
@@ -435,7 +442,7 @@ export const PUT_AWAY = {
 export const EASE = {
   out: "power3.out",
   inOut: "power2.inOut",
-  fan: "power3.out",
+  fan: "power1.inOut",
   /** A turn answers the press: it leaves at speed and lands softly. */
   flip: "power2.out",
 };

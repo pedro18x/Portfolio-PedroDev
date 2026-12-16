@@ -285,6 +285,35 @@ export function handPose(vp: Viewport, i: number, focus: number): Pose {
 }
 
 /**
+ * Deal straight to the wide hand. The front card leads the travel slightly,
+ * but the stack turns and changes depth together so no two faces cross.
+ * Bias the clock in the middle only: all five start and land together.
+ */
+export function wideDealPose(from: Pose, to: Pose, pack: Pose, i: number, t: number): Pose {
+  const travel = t + (i - 2) * 0.14 * t * (1 - t);
+  const slide = 1 - (1 - travel * travel) ** 3;
+  const turn = 1 - (1 - t * t) ** 5;
+  return gatherPose(from, to, pack, slide, turn, 0, turn);
+}
+
+/**
+ * On a phone, echo the small fan printed on the wrapper before focusing in.
+ * Keep the whole silhouette in frame on a phone. Depth follows the final
+ * hand's stacking order so the faces never trade places as they spread.
+ */
+export function openingFanPose(vp: Viewport, i: number, slot: number): Pose {
+  const d = i - 2;
+  const width = Math.min(worldHeight() * 0.345, vp.width * worldPerPx(vp) * 0.39);
+  return pose({
+    x: d * width * 0.23,
+    y: 1.3 - d * d * width * 0.047,
+    z: 0.8 + (slot - 2) * 0.09,
+    rz: deg(-d * 10),
+    s: width / CARD.width,
+  });
+}
+
+/**
  * A hovered card's lift (world units) along its own up axis: in the fan it
  * slides out along its length, the way a card is drawn from a hand, not
  * straight up across its own edges.

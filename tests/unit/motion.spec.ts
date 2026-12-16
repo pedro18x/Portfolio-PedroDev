@@ -4,8 +4,18 @@ import { createPouchGeometry, deformStrip } from "../../lib/pack/pouch-geometry"
 import { createRig, handRest } from "../../lib/pack/rig";
 import { applyEntrance, finishEntrance, primeEntrance } from "../../lib/pack/entrance";
 import { followTearHand } from "../../lib/pack/tear-motion";
-import { packPose } from "../../lib/pack/layout";
-import { CAMERA, PACK, TEAR } from "../../lib/pack/tunables";
+import {
+  depthOrder,
+  gatherPose,
+  handPose,
+  isMobile,
+  openingFanPose,
+  packPose,
+  packUp,
+  stackPose,
+  wideDealPose,
+} from "../../lib/pack/layout";
+import { CAMERA, CARD, PACK, TEAR, TIMING } from "../../lib/pack/tunables";
 
 test.describe("motion continuity", () => {
   test("a ribbon column crossing the tear front has no positional jump", () => {
@@ -49,6 +59,64 @@ test.describe("motion continuity", () => {
     expect(a.hand.x).toBeGreaterThan(before);
     expect(a.hand.x - before).toBeLessThan(0.001);
     expect(a.velocity.x).toBeGreaterThan(0);
+  });
+
+  test("the opening fits the frame and the wide deal spreads continuously into the hand", () => {
+    for (const vp of [
+      { width: 1440, height: 900 },
+      { width: 768, height: 1024 },
+      { width: 390, height: 844 },
+      { width: 320, height: 568 },
+      { width: 844, height: 390 },
+    ]) {
+      const pack = packPose(vp);
+      const up = packUp(pack);
+      const hand = Array.from({ length: 5 }, (_, i) => handPose(vp, i, 2));
+      const slots = depthOrder(hand, pack);
+      const stack = slots.map((slot) => {
+        const p = stackPose(slot, pack);
+        for (const axis of ["x", "y", "z"] as const) p[axis] += up[axis] * TIMING.liftOut * pack.s;
+        return p;
+      });
+      const mobile = isMobile(vp);
+      const fan = mobile ? slots.map((slot, i) => openingFanPose(vp, i, slot)) : hand;
+      let lastSpan = 0;
+      const camera = new THREE.PerspectiveCamera(CAMERA.fov, vp.width / vp.height, 1, 120);
+      camera.position.z = CAMERA.distance;
+      camera.updateMatrixWorld();
+      let extent = 0;
+      for (let frame = 0; frame <= 20; frame++) {
+        const u = frame / 20;
+        const poses = stack.map((p, i) =>
+          mobile ? gatherPose(p, fan[i], pack, u, u, 0) : wideDealPose(p, fan[i], pack, i, u),
+        );
+        expect(depthOrder(poses, pack)).toEqual(slots);
+        if (!mobile) {
+          const span = poses[4].x - poses[0].x;
+          expect(span).toBeGreaterThan(lastSpan);
+          lastSpan = span;
+          if (u === 1) {
+            poses.forEach((pose, i) => {
+              for (const key of Object.keys(pose) as (keyof typeof pose)[])
+                expect(pose[key]).toBeCloseTo(hand[i][key], 8);
+            });
+          }
+        }
+        for (const p of poses) {
+          const turn = new THREE.Euler(p.rx, p.ry, p.rz);
+          for (const x of [-1, 1])
+            for (const y of [-1, 1]) {
+              const corner = new THREE.Vector3((x * CARD.width) / 2, (y * CARD.height) / 2, 0)
+                .multiplyScalar(p.s)
+                .applyEuler(turn)
+                .add(new THREE.Vector3(p.x, p.y, p.z))
+                .project(camera);
+              extent = Math.max(extent, Math.abs(corner.x), Math.abs(corner.y));
+            }
+        }
+      }
+      expect(extent, `${vp.width}×${vp.height}: outermost corner`).toBeLessThan(1);
+    }
   });
 
   test("the first frame contains the whole pack and the camera hands over without a jump", () => {
