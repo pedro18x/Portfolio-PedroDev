@@ -750,6 +750,8 @@ export function Choreographer({
                 ),
               )
             : TIMING.autoTear;
+        // Accelerate the release and deal together. Leave the spring,
+        // spin return and a drag's measured velocity in real time.
         timeline.addLabel("run", runAt);
         // The seam keeps ticking under the timeline's hand until the strip lets go.
         timeline.call(
@@ -775,6 +777,7 @@ export function Choreographer({
         timeline.call(
           () => {
             t.autoRun = false;
+            timeline.timeScale(TIMING.openingRate);
           },
           undefined,
           "free",
