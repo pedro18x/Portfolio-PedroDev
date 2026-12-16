@@ -69,19 +69,19 @@ export const ENTRANCE = {
    * Seconds from the first live frame. The weight and light settle during
    * the turn so there is no separate wait for the invitation.
    */
-  beats: { material: 0, light: 0, reveal: 0, sway: 0.58, weight: 0.26, invite: 0.74, ready: 1.1 },
+  beats: { material: 0, light: 0, reveal: 0, sway: 0.5, weight: 0.21, invite: 0.61, ready: 0.94 },
   /** How long the pull-back (reveal) and the settle (weight) take, from their beats. */
-  revealDuration: 1.08,
-  weightDuration: 0.64,
+  revealDuration: 0.92,
+  weightDuration: 0.61,
   /** The highlight travels with the turn. */
-  lightDuration: 1.04,
+  lightDuration: 0.92,
   /** The drift of the first beat: a slow move that eases in at the cut, under the still's push-in. */
   driftDuration: 0.55,
   /**
    * A camera arc during the pull-back. Both ends meet their authored framing
    * exactly. Negative yaw swings toward the front, with the turn.
    */
-  arc: { yaw: -10, lift: 0.055 },
+  arc: { yaw: -5, lift: 0.04 },
   /**
    * The shot's start, per composition. `target` is the point on the pack the
    * camera looks at (pack-local cm; +x is the pack's right, +y its top).
@@ -362,15 +362,24 @@ export const TIMING = {
   /** Flight of the detached strip out of frame: up and out along the pull. */
   flight: 0.55,
   mouth: 0.46,
-  rise: 0.72,
+  /** How far the cards rise in pouch cm. The falling wrapper does the rest. */
+  liftOut: 3.1,
+  riseDelay: 0.24,
+  rise: 0.56,
   riseStagger: 0.03,
-  withdraw: 0.6,
-  /** Clear of the wrapper, the stack comes down into the frame over this plus 0.2 s, then fans. */
-  stackPause: 0.26,
+  dropAfterRise: 0.24,
+  withdraw: 0.8,
+  /** Seconds the empty wrapper keeps falling after the stack breaks free. */
+  dropTail: { wide: 0.2, phone: 0.14 },
+  wideDeal: 0.94,
+  /** The riffle starts mid-deal on desktop and at the end of the phone's small fan. */
+  riffleAt: 0.45,
   fan: 0.62,
   fanStagger: 0.05,
   pickup: 0.32,
   putBack: 0.32,
+  /** Fraction of the return when the card lies flat and the landing sounds. */
+  putBackContact: 0.625,
   flip: 0.34,
   /** A hovered card's lift; its neighbours' spread takes 0.04 s longer, as a reaction. */
   hover: 0.17,
@@ -435,9 +444,13 @@ export const PUT_AWAY = {
 export const EASE = {
   out: "power3.out",
   inOut: "power2.inOut",
-  fan: "power3.out",
-  /** A turn answers the press: it leaves at speed and lands softly. */
-  flip: "power2.out",
+  fan: "power1.inOut",
+  /** An immediate lift, then acceleration across the gap and a soft landing. */
+  travel: (t: number) => 1 - (1 - t) ** 3 * (1 + 2.4 * t),
+  /** Bring the wide hand up from below once its returning card is almost flat. */
+  rejoin: (t: number) => t ** 4 * (5 - 4 * t),
+  /** Build speed into the edge-on part of the turn and brake as the print comes into view. */
+  flip: (t: number) => 1 - (1 - t) ** 2 * (1 + 1.55 * t),
 };
 
 /**

@@ -8,10 +8,14 @@ import {
   gatherPose,
   handPose,
   inspectPose,
+  isMobile,
   liftAlong,
+  openingFanPose,
   packPose,
+  packUp,
   recededPose,
   stackPose,
+  wideDealPose,
   zoomPose,
   type Pose,
   type Viewport,
@@ -29,17 +33,7 @@ import {
 } from "@/lib/pack/entrance";
 import { planPutAway, type PutAway } from "@/lib/pack/put-away";
 import type { PackEvent, PackState } from "@/lib/pack/state";
-import {
-  CARD,
-  EASE,
-  ENTRANCE,
-  IDLE,
-  PACK,
-  PUT_AWAY,
-  SPIN,
-  TEAR,
-  TIMING,
-} from "@/lib/pack/tunables";
+import { EASE, ENTRANCE, IDLE, PACK, PUT_AWAY, SPIN, TEAR, TIMING } from "@/lib/pack/tunables";
 import {
   resetSeam,
   scoreOpening,
@@ -98,13 +92,6 @@ interface PutAwayRun {
 }
 
 const euler = new THREE.Euler();
-const upVec = new THREE.Vector3();
-/** World direction of the pack's own +y for a pose: the way out of the mouth. */
-function localUp(p: Pose): { x: number; y: number; z: number } {
-  euler.set(p.rx, p.ry, p.rz);
-  upVec.set(0, 1, 0).applyEuler(euler);
-  return { x: upVec.x, y: upVec.y, z: upVec.z };
-}
 
 /**
  * Brings a turned pack back to the front: the scene slerps the spin home
@@ -807,11 +794,11 @@ export function Choreographer({
             );
         });
         // The stack slides up through the mouth along the pouch's own axis, top card first.
-        timeline.addLabel("rise", resume ? Math.max(freeAt + 0.24, settleLeft) : "free+=0.24");
-        const up = localUp(pack);
+        timeline.addLabel("rise", Math.max(freeAt + TIMING.riseDelay, resume ? settleLeft : 0));
+        const up = packUp(pack);
+        const outBy = TIMING.liftOut * pack.s;
         rig.cards.forEach((c, i) => {
           const sp = stackPose(slot[i], pack);
-          const outBy = CARD.height * sp.s * 0.42 + (tearY - (sp.y - pack.y) / pack.s) * pack.s;
           const at = `rise+=${TIMING.riseStagger * (front - slot[i])}`;
           timeline.to(
             c,
@@ -826,68 +813,58 @@ export function Choreographer({
             at,
           );
         });
-        // The empty wrapper slides down off the stack and drops away, starting
-        // while the stack eases through the end of its rise, so neither stops.
-        timeline.addLabel("drop", `rise+=${TIMING.rise - 0.2}`);
-        timeline.to(rig, { withdraw: 1, duration: TIMING.withdraw, ease: "power2.in" }, "drop");
-        // Hidden only once it has left the frame: its shadow ignores opacity,
-        // so a fade in view would leave the shadow sliding on alone.
+        // Split the separation between the stack and the foil. The top card
+        // stays in frame as the wrapper accelerates off its lower edge.
+        timeline.addLabel("drop", `rise+=${TIMING.dropAfterRise}`);
+        timeline.to(rig, { withdraw: 1, duration: TIMING.withdraw, ease: "power1.in" }, "drop");
         timeline.set(rig, { pouchOpacity: 0 }, `drop+=${TIMING.withdraw}`);
-        // Risen clear of the falling wrapper, the stack is on its own: take
-        // over its exact world transform so nothing jumps, then straighten it
-        // and bring it forward. It goes while the wrapper is still leaving the
-        // frame (every card has finished its rise by then), so the stack never
-        // waits on a still frame.
-        timeline.addLabel("stack", `drop+=${TIMING.withdraw - 0.15}`);
-        timeline.call(releaseStack, undefined, "stack");
-        // Risen clear, the stack sits high, partly above the frame: it comes
-        // down to the hand's centre while it straightens, and fans from there.
-        const centre = handPose(vp, 2, 2);
-        const descent = 0.2 + TIMING.stackPause;
-        rig.cards.forEach((c, i) => {
-          const sp = stackPose(i, pack);
-          timeline.to(
-            c,
-            {
-              z: 0.8 + (slot[i] - 2) * 0.09,
-              rx: 0,
-              ry: 0,
-              rz: (i - 2) * 0.015,
-              s: sp.s * 1.04,
-              duration: 0.38,
-              ease: EASE.out,
+
+        // The wide hand opens directly out of the falling wrapper. A phone
+        // shows the whole fan first, then brings its centre card forward.
+        const mobile = isMobile(vp);
+        const tail = mobile ? TIMING.dropTail.phone : TIMING.dropTail.wide;
+        timeline.addLabel("stack", `drop+=${TIMING.withdraw - tail}`);
+        const spread = { u: 0 };
+        const fan = rig.cards.map((_, i) =>
+          mobile ? openingFanPose(vp, i, slot[i]) : handPose(vp, i, 2),
+        );
+        let released: Pose[] | undefined;
+        timeline.to(
+          spread,
+          {
+            u: 1,
+            duration: mobile ? TIMING.riffleAt : TIMING.wideDeal,
+            ease: mobile ? "sine.inOut" : "none",
+            onUpdate: () => {
+              if (!released) {
+                releaseStack();
+                released = rig.cards.map((c) => ({ ...c }));
+              }
+              released.forEach((from, i) =>
+                set(
+                  rig.cards[i],
+                  mobile
+                    ? gatherPose(from, fan[i], pack, spread.u, spread.u, 0)
+                    : wideDealPose(from, fan[i], pack, i, spread.u),
+                ),
+              );
+              invalidate();
             },
-            "stack",
-          );
-          timeline.to(
-            c,
-            { x: centre.x, y: centre.y, duration: descent, ease: "power2.inOut" },
-            "stack",
-          );
-        });
-        // The fan takes over the descent before the stack lands, so the stack
-        // never settles to a stop first: a card's fan replaces the rest of its
-        // descent (the timeline's overwrite). The front of the stack deals
-        // first, so every card still on the stack when it lands is hidden
-        // behind one that is already moving or already in place.
-        timeline.addLabel("fan", `stack+=${descent - 0.08}`);
-        rig.cards.forEach((c, i) => {
-          const hp = handPose(vp, i, 2);
-          const at = TIMING.fanStagger * (front - slot[i]);
-          // A card whose place in the hand is the centre keeps its descent
-          // to the end instead of creeping the last millimetres out.
-          const xy = hp.x !== centre.x || hp.y !== centre.y ? { x: hp.x, y: hp.y } : {};
-          timeline.to(
-            c,
-            { ...xy, s: hp.s, rx: hp.rx, ry: hp.ry, duration: TIMING.fan, ease: EASE.fan },
-            `fan+=${at}`,
-          );
-          // Depth moves for every card at once, on one ease: in parallel
-          // cards any crossing would swap a whole overlap in one frame.
-          timeline.to(c, { z: hp.z, duration: TIMING.fan, ease: EASE.fan }, "fan");
-          // The rotation settles a touch past its mark, like a card laid down by hand.
-          timeline.to(c, { rz: hp.rz, duration: TIMING.fan, ease: "back.out(1.15)" }, `fan+=${at}`);
-        });
+          },
+          "stack",
+        );
+
+        // The riffle follows the fastest part of the wide deal. On a phone
+        // it cues the move from the compact fan into the focused hand.
+        timeline.addLabel("fan", `stack+=${TIMING.riffleAt}`);
+        if (mobile)
+          rig.cards.forEach((c, i) => {
+            const { z, rz, ...target } = handPose(vp, i, 2);
+            const at = `fan+=${TIMING.fanStagger * (front - slot[i])}`;
+            timeline.to(c, { ...target, duration: TIMING.fan, ease: EASE.fan }, at);
+            timeline.to(c, { z, duration: TIMING.fan, ease: EASE.fan }, "fan");
+            timeline.to(c, { rz, duration: TIMING.fan, ease: "back.out(1.15)" }, at);
+          });
         scoreOpening(
           timeline,
           { free: "free", rise: "rise", drop: "drop", fan: "fan" },
@@ -913,26 +890,22 @@ export function Choreographer({
               : skipped
                 ? d(0.5)
                 : 0;
-        if (fromInspect !== null) scorePutBack(timeline, dur);
+        const landing = dur * TIMING.putBackContact;
+        const rejoin = isMobile(vp) ? "power1.inOut" : EASE.rejoin;
+        if (fromInspect !== null) scorePutBack(timeline, landing);
         rig.cards.forEach((c, i) => {
           const { z, ...target } = handPose(vp, i, state.focus);
           const returning = fromInspect === i;
-          // Every card leaves on frame one. On a put back the depth settles in
-          // the first half, so the returned card slips under its neighbour
-          // while both are still moving, never at rest.
-          timeline.to(c, { ...target, duration: dur, ease: EASE.out }, 0);
-          timeline.to(
-            c,
-            {
-              z,
-              duration: fromInspect !== null ? dur * 0.5 : dur,
-              ease: returning ? "power2.inOut" : EASE.out,
-            },
-            0,
-          );
-          const turn = returning ? dur * 0.6 : dur;
-          timeline.to(rig.flip[i], { v: 0, duration: turn, ease: EASE.inOut }, 0);
-          timeline.to(rig.grab[i], { v: 0, duration: turn, ease: EASE.inOut }, 0);
+          // Set the stacking order while the other cards are still below
+          // the returning one. They slide up around it as it turns face-up.
+          const travel = fromInspect === null ? EASE.out : returning ? EASE.travel : rejoin;
+          const depth = fromInspect !== null ? landing : dur;
+          timeline.to(c, { ...target, duration: dur, ease: travel }, 0);
+          timeline.to(c, { z, duration: depth, ease: returning ? "sine.inOut" : EASE.out }, 0);
+          const turn = returning ? landing : dur;
+          const ease = returning ? EASE.flip : EASE.inOut;
+          timeline.to(rig.flip[i], { v: 0, duration: turn, ease }, 0);
+          timeline.to(rig.grab[i], { v: 0, duration: turn, ease }, 0);
           timeline.to(rig.lift[i], { v: 0, duration: d(0.2) }, 0);
           rig.cardTilt[i].tx = 0;
           rig.cardTilt[i].ty = 0;
@@ -974,38 +947,14 @@ export function Choreographer({
           );
           if (i === state.index) {
             if (!sameCard) {
-              const ip = inspectPose(vp);
-              // Lift on a slight arc: the card rises first, then slides into place.
-              // A capped move (a key) eases out more gently over a lower arc,
-              // so its first frame does not carry most of the rise.
-              const paced = dur < pace;
-              timeline.to(
-                c,
-                {
-                  x: ip.x,
-                  y: ip.y,
-                  s: ip.s,
-                  rx: 0,
-                  ry: 0,
-                  duration: dur,
-                  ease: paced ? "power2.out" : "power4.out",
-                },
-                0,
-              );
-              timeline.to(
-                c,
-                { z: ip.z + 1.2 * (dur / pace), duration: dur * 0.45, ease: "power2.out" },
-                0,
-              );
-              timeline.to(c, { z: ip.z, duration: dur * 0.55, ease: "power2.inOut" }, dur * 0.45);
-              // The roll settles a touch past level on a pointer's pick; a
-              // capped pick eases it out like the rest of its move, so its
-              // first frame carries no more of the roll than of the rise.
-              timeline.to(
-                c,
-                { rz: 0, duration: dur, ease: paced ? "power2.out" : "back.out(1.3)" },
-                0,
-              );
+              // Clear the fan before travelling far sideways. Let the rise
+              // crest just past halfway so the card settles as it levels out.
+              const rise = dur * 0.54;
+              const height = reducedMotion ? 0 : 0.75 * (dur / pace);
+              const { z, ...targetPose } = inspectPose(vp);
+              timeline.to(c, { ...targetPose, duration: dur, ease: EASE.travel }, 0);
+              timeline.to(c, { z: z + height, duration: rise, ease: "power1.out" }, 0);
+              timeline.to(c, { z, duration: dur - rise, ease: "sine.inOut" }, rise);
             } else {
               // Turned while still lifting or stepping in: it finishes the move
               // as it turns instead of stopping where it was (a no-op at rest).
@@ -1032,7 +981,7 @@ export function Choreographer({
             const settle = sameCard ? d(TIMING.flip) : dur;
             timeline.to(
               c,
-              { ...recededPose(vp, i, state.index), duration: settle, ease: EASE.out },
+              { ...recededPose(vp, i, state.index), duration: settle, ease: EASE.travel },
               0,
             );
             timeline.to(rig.flip[i], { v: 0, duration: settle, ease: EASE.inOut }, 0);

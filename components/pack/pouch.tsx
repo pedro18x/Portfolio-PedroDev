@@ -518,6 +518,8 @@ export function Pouch({
   }, []);
   useEffect(() => () => Object.values(mats).forEach((m) => m.dispose()), [mats]);
 
+  const sealSweep = useRef({ value: 0 });
+
   // The cover plays the small fan loop, one slice per panel. It is
   // drawn inside the panels' printed mask (the film map's blue channel, so
   // chips, edges and the seal stay on top), over the printed posters.
@@ -573,7 +575,26 @@ uniform float uCoverOn;`,
     m.needsUpdate = true;
     mats.back.onBeforeCompile = (shader) => filmPatch(shader, true);
     mats.back.customProgramCacheKey = () => "pouch-back-film";
-    mats.strip.onBeforeCompile = (shader) => filmPatch(shader, false);
+    // A single reflection travels along the pressed ribs in the direction
+    // of the tear. It stays on the crimp, clear of the printed instruction.
+    mats.strip.onBeforeCompile = (shader) => {
+      filmPatch(shader, false);
+      shader.uniforms.uSealSweep = sealSweep.current;
+      shader.fragmentShader = shader.fragmentShader
+        .replace("#include <common>", "#include <common>\nuniform float uSealSweep;")
+        .replace(
+          "#include <opaque_fragment>",
+          `
+#ifdef USE_MAP
+  float crimp = smoothstep(${(1 - PACK.sealHeight / PACK.height).toFixed(3)}, 0.95, vMapUv.y);
+  float distanceToLight = abs(vMapUv.x - 0.45 * (vMapUv.y - 0.965) - (2.25 * uSealSweep - 1.0));
+  float sheen = 1.0 - smoothstep(0.0, 0.2, distanceToLight);
+  float ridge = smoothstep(-0.16, 0.16, normal.x);
+  outgoingLight += vec3(0.68, 0.84, 1.0) * crimp * sheen * sheen * (0.095 + 0.55 * ridge);
+#endif
+#include <opaque_fragment>`,
+        );
+    };
     mats.strip.customProgramCacheKey = () => "pouch-strip-film";
     mats.back.needsUpdate = true;
     mats.strip.needsUpdate = true;
@@ -744,6 +765,7 @@ uniform float uCoverOn;`,
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
     const t = rig.tear;
+    sealSweep.current.value = rig.preroll ? rig.entrance.g : 0;
     let moving = false;
 
     // Carry velocity through moves, release and a re-grab of a returning strip.

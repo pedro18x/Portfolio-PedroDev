@@ -16,6 +16,7 @@ import {
 } from "uisfx";
 import { BACK_RATE, gainFor, MASTER, MIX, riffleRate, type Hit } from "./sound-levels";
 import type { PackState } from "./state";
+import { MOBILE_MAX_WIDTH, TIMING } from "./tunables";
 
 export const SOUND = {
   /** "zen": paper folds, soft brush, warm wood. Dev: `?sound=<pack>` auditions another. */
@@ -470,10 +471,10 @@ export function scorePutAway(
   tl.call(() => playHit(MIX.wholeAgain), undefined, marks.whole);
 }
 
-/** A card put back: it leaves at once, and lands when it is home (the flight is all but done there). */
-export function scorePutBack(tl: Scorable, duration: number): void {
+/** A card put back sounds as it leaves and as it comes flat in the hand. */
+export function scorePutBack(tl: Scorable, landAt: number): void {
   tl.call(() => playHit(MIX.leave), undefined, 0);
-  tl.call(landing(MIX.land, MIX.landClick), undefined, duration * 0.58);
+  tl.call(landing(MIX.land, MIX.landClick), undefined, landAt);
 }
 
 /**
@@ -486,14 +487,16 @@ export function previewOpening(putAway: Parameters<typeof scorePutAway>[1]): voi
   for (let i = 1; i < SEAM.steps; i++)
     setTimeout(() => tearProgress(i / SEAM.steps), (run * i) / SEAM.steps);
   const tl: Scorable = {
-    call: (fn, _p, at) => setTimeout(fn, run + Number(at ?? 0) * 1000),
+    call: (fn, _p, at) => setTimeout(fn, run + (Number(at ?? 0) * 1000) / TIMING.openingRate),
   };
-  // The opening's labels from `free`: rise 0.24, drop 0.76, fan 1.59 s.
+  const drop = TIMING.riseDelay + TIMING.dropAfterRise;
+  const tail = window.innerWidth < MOBILE_MAX_WIDTH ? TIMING.dropTail.phone : TIMING.dropTail.wide;
+  const fan = drop + TIMING.withdraw - tail + TIMING.riffleAt;
   tl.call(() => playHit(hitFor("seal")), undefined, 0);
-  tl.call(() => playHit(hitFor("rise")), undefined, 0.24);
-  tl.call(() => playHit(MIX.fall, { retrigger: "overlap" }), undefined, 0.98);
-  tl.call(landing(MIX.settle, MIX.settleClick), undefined, 1.54);
-  riffle(tl, 1.59, 0.05, 5, true);
+  tl.call(() => playHit(hitFor("rise")), undefined, TIMING.riseDelay);
+  tl.call(() => playHit(MIX.fall, { retrigger: "overlap" }), undefined, drop + 0.22);
+  tl.call(landing(MIX.settle, MIX.settleClick), undefined, fan - 0.05);
+  riffle(tl, fan, TIMING.fanStagger, 5, true);
   setTimeout(() => {
     const fake: Scorable = { call: (fn, _p, at) => setTimeout(fn, Number(at ?? 0) * 1000) };
     scorePutAway(fake, putAway, 5);
