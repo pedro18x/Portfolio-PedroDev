@@ -254,7 +254,7 @@ export function cubicBezier(x1: number, y1: number, x2: number, y2: number): (x:
  * Start the turn gently under the poster's ongoing push-in, then glide
  * to rest as the pack becomes interactive.
  */
-const revealEase = cubicBezier(0.34, 0, 0.14, 1);
+const revealEase = cubicBezier(0.24, 0, 0.28, 1);
 
 export interface EntranceHooks {
   onUpdate: () => void;
@@ -297,7 +297,7 @@ export function buildEntrance(
   // while the camera is still closing in and lands in one move. The resting
   // sway fades in under it (its own beat), so the pack never comes to a dead
   // stop.
-  timeline.to(e, { w: 1, duration: ENTRANCE.weightDuration, ease: "power2.out" }, "weight");
+  timeline.to(e, { w: 1, duration: ENTRANCE.weightDuration, ease: "sine.inOut" }, "weight");
   rig.idle.v = 0;
   timeline.to(
     rig.idle,
