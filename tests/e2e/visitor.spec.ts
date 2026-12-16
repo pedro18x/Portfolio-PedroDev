@@ -44,29 +44,30 @@ test("artwork pauses for reduced motion and the text view, then resumes", async 
       return el;
     }) as typeof document.createElement;
   });
-  const playingCount = () =>
+  const playing = () =>
     page.evaluate(() => {
       const videos = (window as unknown as { visitorVideos: HTMLVideoElement[] }).visitorVideos;
-      const active = videos.filter((v) => v.querySelector("source"));
-      return active.length === 5 ? active.filter((v) => !v.paused).length : null;
+      return videos
+        .filter((v) => !v.paused && v.readyState >= 2)
+        .map((v) => new URL(v.currentSrc).pathname);
     });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/?card=learning");
   await expect(page.getByRole("button", { name: "Turn back" })).toBeAttached();
-  await expect.poll(playingCount, { timeout: 30000 }).toBe(0);
+  await expect.poll(playing, { timeout: 30000 }).toEqual([]);
   await page.emulateMedia({ reducedMotion: "no-preference" });
   // Reading the reverse and the list should both leave all loops asleep.
-  await expect.poll(playingCount).toBe(0);
+  await expect.poll(playing).toEqual([]);
   await page.getByRole("button", { name: "Turn back" }).click();
-  await expect.poll(playingCount).toBe(1);
+  await expect.poll(playing).toEqual([expect.stringMatching(/lecture(-60)?\.(mp4|webm)$/)]);
   await page.getByRole("button", { name: "Put back", exact: true }).click();
-  await expect.poll(playingCount).toBeGreaterThan(1);
+  await expect.poll(playing).toEqual(["/art/cover-fan.mp4"]);
   await page.getByRole("button", { name: "View as a list" }).click();
-  await expect.poll(playingCount).toBe(0);
+  await expect.poll(playing).toEqual([]);
   await page.getByRole("button", { name: "Back to the pack" }).click();
-  await expect.poll(playingCount).toBeGreaterThan(1);
+  await expect.poll(playing).toEqual(["/art/cover-fan.mp4"]);
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await expect.poll(playingCount).toBe(0);
+  await expect.poll(playing).toEqual([]);
 });
 
 test("contact explains sending, validates, and preserves a failed message", async ({ page }) => {
@@ -98,11 +99,13 @@ test("contact explains sending, validates, and preserves a failed message", asyn
   expect(requests).toBe(1);
 });
 
-test("the sealed fan uses one small loop and the card fronts wait", async ({ page }) => {
+test("the pack and hand share one loop until a card is picked up", async ({ page }) => {
   const media = new Set<string>();
+  const illustrations = new Set<string>();
   page.on("request", (request) => {
     const path = new URL(request.url()).pathname;
     if (/^\/art\/.*\.(mp4|webm|jpg)$/.test(path)) media.add(path);
+    if (path.startsWith("/backs/") && path !== "/backs/kite.webp") illustrations.add(path);
   });
   await page.goto("/");
   await expect(page.locator('main[data-phase="sealed"][data-textures="ready"]')).toBeVisible({
@@ -111,9 +114,17 @@ test("the sealed fan uses one small loop and the card fronts wait", async ({ pag
   await expect(page.locator(".pack-status a")).toHaveCount(0);
   await expect.poll(() => [...media]).toEqual(["/art/cover-fan.mp4"]);
   await page.getByRole("button", { name: "Open the pack" }).click();
+  await expect(page.locator('main[data-phase="hand"]')).toBeVisible({ timeout: 15000 });
+  expect([...media]).toEqual(["/art/cover-fan.mp4"]);
+  expect([...illustrations]).toEqual([]);
+  await page.keyboard.press("Enter");
   await expect
-    .poll(() => [...media].some((path) => path.includes("trail.") || path.includes("trail-60.")))
-    .toBe(true);
+    .poll(() => [...illustrations])
+    .toEqual([expect.stringMatching(/^\/backs\/interests(-m)?\.webp$/)]);
+  await expect
+    .poll(() => [...media])
+    .toContainEqual(expect.stringMatching(/^\/art\/trail(-60)?\.(mp4|webm)$/));
+  expect([...media].every((path) => /^\/art\/(cover-fan|trail)[.-]/.test(path))).toBe(true);
 });
 
 test("a paper visit loads no hidden scene and returns to its own card", async ({ page }) => {

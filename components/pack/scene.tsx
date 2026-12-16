@@ -191,6 +191,7 @@ function HandProxies({
           <mesh
             key={card.id}
             geometry={geometry}
+            visible={false}
             material={material}
             position={[p.x, p.y, p.z + 2.4]}
             rotation={[p.rx, p.ry, p.rz]}
@@ -209,8 +210,6 @@ function HandProxies({
   );
 }
 
-/** Milliseconds between one loop's first start and the next on a phone. */
-const VIDEO_STAGGER_MS = 220;
 const GITHUB_INDEX = cards.findIndex((c) => c.id === "github");
 const INTERESTS_INDEX = cards.findIndex((c) => c.id === "interests");
 const cellWorld = new THREE.Vector3();
@@ -785,6 +784,40 @@ function KeyLight({
   blurSamples: number;
 }) {
   const ref = useRef<THREE.DirectionalLight>(null);
+  // A new frame of video changes no silhouette. After Three has updated
+  // world matrices, reuse the blurred shadow until a card actually moves.
+  // While the foil is on stage its deforming seam needs a fresh pass.
+  const scene = useThree((s) => s.scene);
+  const size = useThree((s) => s.size);
+  useEffect(() => {
+    const light = ref.current;
+    if (!light) return;
+    const shadow = light.shadow;
+    const previous = scene.onBeforeRender;
+    const poses = rig.cards.map(() => new THREE.Matrix4());
+    let radius = -1;
+    scene.onBeforeRender = function (...args) {
+      previous.apply(this, args);
+      if (rig.pouchOpacity > 0 || rig.bend.some((b) => b.d !== 0)) {
+        shadow.autoUpdate = true;
+        radius = -1;
+        return;
+      }
+      shadow.autoUpdate = false;
+      if (radius !== shadow.radius || !shadow.map) shadow.needsUpdate = true;
+      radius = shadow.radius;
+      rig.objects.cardFlipGroups.forEach((group, i) => {
+        if (group && !poses[i].equals(group.matrixWorld)) {
+          poses[i].copy(group.matrixWorld);
+          shadow.needsUpdate = true;
+        }
+      });
+    };
+    return () => {
+      shadow.autoUpdate = true;
+      scene.onBeforeRender = previous;
+    };
+  }, [scene, rig, size]);
   useEffect(() => {
     rig.objects.keyLight = ref.current;
     return () => {
@@ -897,8 +930,12 @@ function SceneContent({
   // Keep the first warm-up draw, then skip the stack (including its
   // shadow passes) when it is completely enclosed in opaque foil.
   useFrame(() => {
-    if (!warmed.current || !cardsGroup.current) return;
-    cardsGroup.current.visible = state.phase !== "sealed" || rig.resealing || rig.pouchOpacity < 1;
+    const group = cardsGroup.current;
+    if (!group || state.phase === "loading") return;
+    if (state.phase === "arriving") group.visible = false;
+    else if (state.phase !== "sealed" || rig.resealing || rig.pouchOpacity < 1)
+      group.visible = true;
+    else if (warmed.current) group.visible = false;
   });
   useLayoutEffect(() => {
     if (announced.current) return;
@@ -970,9 +1007,7 @@ function SceneContent({
   // programs; linked at render time that froze the resting sway for about
   // 90 ms. While the cards are still inside the sealed pack (unseen), hide
   // them, let two frames apply the new maps, link in the background, then
-  // show them one card every other frame: each card's first draw uploads its
-  // loop's first frame (about 7 ms), and all five in one frame still dropped
-  // two frames of the sway (measured 33 ms).
+  // show one more card every other frame to spread out the first uploads.
   useLayoutEffect(() => {
     const g = cardsGroup.current;
     if (!textures.cards || !g) return;
@@ -1032,70 +1067,57 @@ function SceneContent({
     [flatFace, bodies],
   );
 
-  // One decoder for the printed fan, the full artwork only when the
-  // cards come out. A card being read holds its last frame. This also
-  // lets a stationary reverse sleep instead of rendering five hidden loops.
-  const videosBegun = useRef(new Set<number>());
+  // The strip already contains every illustration in card order. Keep it
+  // running through the tear and the hand, then decode just the selected
+  // card at full resolution. Reading, reduced motion and hidden tabs sleep.
   const face = state.phase === "inspecting" && state.side === "front" ? state.index : -1;
-  const mobile = isMobile(size);
-  const centre = state.phase === "hand" && mobile ? state.focus : -1;
+  const showFan = ["sealed", "tearing", "opening", "hand"].includes(state.phase);
   useEffect(() => {
     const art = textures.cards;
     if (!art) return;
     const fan = art.fan.image as HTMLVideoElement;
-    const starting: ReturnType<typeof setTimeout>[] = [];
     const connection = (navigator as Navigator & { connection?: { saveData?: boolean } })
       .connection;
     const onVisibility = () => {
-      starting.forEach(clearTimeout);
-      starting.length = 0;
       const hidden = document.hidden || reducedMotion || covered || connection?.saveData;
-      if (!hidden && (state.phase === "sealed" || state.phase === "tearing")) {
-        fan.play().catch(() => {});
-      } else fan.pause();
-      let waiting = 0;
-      // Prioritise the middle card. A phone needs only its focused
-      // animation and immediate neighbours. The outer slivers keep the
-      // stills already used by the print.
-      const order = [2, 1, 3, 0, 4];
-      if (centre >= 0) order.sort((a, b) => Math.abs(a - centre) - Math.abs(b - centre));
-      for (const i of order) {
-        const v = art.videos[i].image as HTMLVideoElement;
-        const visible =
-          face === i ||
-          ((state.phase === "opening" || state.phase === "hand") &&
-            (!mobile || Math.abs((centre < 0 ? 2 : centre) - i) <= 1));
-        if (hidden || !visible) {
-          v.pause();
-          continue;
-        }
-        const start = () => {
-          videosBegun.current.add(i);
-          v.play().catch(() => {});
-        };
-        if (lowPower && !videosBegun.current.has(i) && waiting++ > 0)
-          starting.push(setTimeout(start, (waiting - 1) * VIDEO_STAGGER_MS));
-        else start();
-      }
+      if (hidden || !showFan) fan.pause();
+      else fan.play().catch(() => {});
+      art.videos.forEach((texture, i) => {
+        const video = texture.image as HTMLVideoElement;
+        if (hidden || i !== face) video.pause();
+        else video.play().catch(() => {});
+      });
       if (!hidden) invalidate();
     };
     onVisibility();
     document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      starting.forEach(clearTimeout);
-      document.removeEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [textures.cards, showFan, face, reducedMotion, covered, invalidate]);
+
+  // Only one subscription to the shared video, even with five cards.
+  const playing = showFan ? textures.cards?.fan : textures.cards?.videos[face];
+  useEffect(() => {
+    const video = playing?.image as HTMLVideoElement | undefined;
+    if (!video || typeof video.requestVideoFrameCallback !== "function") return;
+    let request = 0;
+    const onFrame = () => {
+      if (!video.paused && video.readyState >= 2) invalidate();
+      request = video.requestVideoFrameCallback(onFrame);
     };
-  }, [
-    textures.cards,
-    state.phase,
-    face,
-    centre,
-    mobile,
-    reducedMotion,
-    covered,
-    invalidate,
-    lowPower,
-  ]);
+    request = video.requestVideoFrameCallback(onFrame);
+    return () => video.cancelVideoFrameCallback(request);
+  }, [playing, invalidate]);
+
+  useFrame(() => {
+    const v = playing?.image as HTMLVideoElement | undefined;
+    if (v && typeof v.requestVideoFrameCallback !== "function" && !v.paused && v.readyState >= 2)
+      invalidate();
+  });
+
+  const picked = state.phase === "inspecting" ? state.index : -1;
+  useEffect(() => {
+    if (picked >= 0) textures.cards?.illustrate(picked);
+  }, [picked, textures.cards]);
 
   // Seen large without a playing loop (reduced motion, autoplay blocked
   // or a slow connection), sharpen only this card's small poster.
@@ -2468,6 +2490,7 @@ function SceneContent({
             onPointerUp={onCardUp}
             onPointerCancel={onCardCancel}
             onPointerLeave={onCardLeave}
+            interactive={state.phase === "inspecting"}
             onTop={
               (state.phase === "inspecting" || state.phase === "unfolded") && state.index === i
             }

@@ -3,7 +3,7 @@
 import { useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
-import type { Card } from "@/lib/cards";
+import { SET_SIZE, type Card } from "@/lib/cards";
 import type { CardBody } from "@/lib/pack/card-geometry";
 import { lightByFacing } from "@/lib/pack/card-light";
 import { cubicBezier } from "@/lib/pack/entrance";
@@ -27,6 +27,7 @@ const PRINT_SWAP_REDUCED_MS = 100;
 
 interface CardMeshProps {
   index: number;
+  interactive: boolean;
   card: Card;
   rig: Rig;
   textures: CardTextures | null;
@@ -228,6 +229,7 @@ function fitVideo(tex: THREE.Texture, win: { x: number; y: number; w: number; h:
 
 export function CardMesh({
   index,
+  interactive,
   card,
   rig,
   textures,
@@ -365,24 +367,25 @@ export function CardMesh({
     const art = mats.art;
     const win = artWindow(card);
     const video = textures.videos[index];
-    const el = video.image as HTMLVideoElement;
     fitVideo(video, win);
     const poster = textures.posters[index];
     if (poster) fitVideo(poster, win);
     art.color.set("#ffffff");
     art.alphaMap = textures.artMasks[index];
-    // The poster holds the window until the video can show a frame.
-    const showVideo = () => {
-      art.map = video;
-      art.needsUpdate = true;
-      invalidate();
-    };
-    if (el.readyState >= 2) showVideo();
-    else {
-      art.map = poster;
-      art.needsUpdate = true;
-      el.addEventListener("loadeddata", showVideo, { once: true });
+    // The same crop in the shared strip. The alpha mask still samples
+    // the original uv, so the art stays inside the printed window.
+    const uv = body.front.getAttribute("uv");
+    const slice =
+      body.front.getAttribute("uv1") ??
+      new THREE.BufferAttribute(new Float32Array(uv.count * 2), 2);
+    for (let i = 0; i < uv.count; i++) {
+      slice.setXY(
+        i,
+        (index + uv.getX(i) * video.repeat.x + video.offset.x) / SET_SIZE,
+        uv.getY(i) * video.repeat.y + video.offset.y,
+      );
     }
+    body.front.setAttribute("uv1", slice);
     const masks = textures.masks[index];
     // The list takes one small copy of this frame, with the exact same UV
     // crop and printed cutout. No WebGL readback or extra video decoder.
@@ -392,21 +395,21 @@ export function CardMesh({
       const { width, height } = canvas;
       ctx.clearRect(0, 0, width, height);
       ctx.imageSmoothingQuality = "high";
-      const frame = el.readyState >= 2 ? video : poster;
+      const frame = art.map;
+      const strip = frame === textures.fan;
       if (frame) {
-        const { repeat, offset } = frame;
+        const { repeat, offset } = video;
         ctx.drawImage(
           frame.image as HTMLVideoElement | HTMLImageElement,
-          (-offset.x * width) / repeat.x,
+          (-(offset.x + (strip ? index : 0)) * width) / repeat.x,
           ((offset.y + repeat.y - 1) * height) / repeat.y,
-          width / repeat.x,
+          ((strip ? SET_SIZE : 1) * width) / repeat.x,
           height / repeat.y,
         );
       }
       ctx.drawImage(textures.fronts[index].image, 0, 0, width, height);
     };
     const cleanup = () => {
-      el.removeEventListener("loadeddata", showVideo);
       rig.objects.printCard[index] = null;
     };
     if (mats.foil) {
@@ -430,7 +433,7 @@ export function CardMesh({
     // first unfold never links on its click frame.
     if (veil.current && !rig.cardsInPack) gl.compile(veil.current, camera, scene);
     return cleanup;
-  }, [textures, mats, veilMat, index, card, invalidate, gl, camera, scene, rig]);
+  }, [textures, mats, veilMat, index, card, body, gl, camera, scene, rig]);
 
   useEffect(() => {
     mats.front.envMap = env;
@@ -441,27 +444,33 @@ export function CardMesh({
     }
   }, [env, mats]);
 
-  // A decoded art frame wakes the demand renderer. Do not render the entire
-  // studio at display refresh rate between identical video frames. Playback
-  // remains owned by SceneContent; gestures and timelines invalidate normally.
+  // A paused strip still supplies the last frame while the large loop
+  // loads. A late full-size download must never take over a returned card.
   useEffect(() => {
-    const video = textures?.videos[index]?.image as HTMLVideoElement | undefined;
-    if (!video || typeof video.requestVideoFrameCallback !== "function") return;
-    let request = 0;
-    const onFrame = () => {
-      if (!video.paused && video.readyState >= 2) invalidate();
-      request = video.requestVideoFrameCallback(onFrame);
-    };
-    request = video.requestVideoFrameCallback(onFrame);
-    return () => video.cancelVideoFrameCallback(request);
-  }, [textures, index, invalidate]);
-
-  // Older engines keep the original rendering path.
-  useFrame(() => {
-    const v = textures?.videos[index]?.image as HTMLVideoElement | undefined;
-    if (v && typeof v.requestVideoFrameCallback !== "function" && !v.paused && v.readyState >= 2)
+    if (!textures) return;
+    const { fan, videos, posters } = textures;
+    const strip = fan.image as HTMLVideoElement;
+    const large = videos[index].image as HTMLVideoElement;
+    const update = () => {
+      const next =
+        onTop && large.readyState >= 2
+          ? videos[index]
+          : strip.readyState >= 2 && !(onTop && reducedMotion)
+            ? fan
+            : posters[index];
+      if (mats.art.map === next) return;
+      mats.art.map = next;
+      mats.art.needsUpdate = true;
       invalidate();
-  });
+    };
+    update();
+    strip.addEventListener("loadeddata", update);
+    large.addEventListener("loadeddata", update);
+    return () => {
+      strip.removeEventListener("loadeddata", update);
+      large.removeEventListener("loadeddata", update);
+    };
+  }, [textures, index, onTop, reducedMotion, mats, invalidate]);
 
   useEffect(() => {
     rig.objects.cards[index] = poseGroup.current;
@@ -564,6 +573,9 @@ export function CardMesh({
     // resets it: all three carry the same value.
     <group
       ref={poseGroup}
+      // In the hand the flat hit planes own input. Returning false tells
+      // Three to skip the entire bent-card subtree for this ray.
+      raycast={() => interactive}
       renderOrder={onTop ? 1 : 0}
       onPointerDown={(e) => onPointerDown(index, e)}
       onPointerMove={(e) => onPointerMove(index, e)}

@@ -35,7 +35,7 @@ npm run dev
 
 ## Wrapper artwork
 
-The five panels on the sealed pack share one small video. Full-size loops start as cards come out and pause while you read the back or the text view. If the artwork changes, rebuild the wrapper loop in card order with FFmpeg.
+The pack and the open hand share one small video. Picking up a card loads its full-size loop and its reverse illustration. Video pauses while you read the back or the text view. If the artwork changes, rebuild the wrapper loop in card order with FFmpeg.
 
 ```bash
 ffmpeg -i public/art/desk.webm -i public/art/lecture.webm -i public/art/trail.webm \

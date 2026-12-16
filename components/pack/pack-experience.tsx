@@ -918,9 +918,9 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
     };
   }, [dealing, listOpen, listLeaving, rig, listPick]);
 
-  // "Open the pack" shows at the invitation beat, half a second before the
+  // "Open the pack" shows at the invitation beat, just before the
   // opening shot lands, and the reducer opens only a sealed pack: a press in
-  // that half second is kept and carried out once the pack is at rest.
+  // that interval is kept and carried out once the pack is at rest.
   const openQueued = useRef(false);
   useEffect(() => {
     if (state.phase === "sealed" && openQueued.current) {

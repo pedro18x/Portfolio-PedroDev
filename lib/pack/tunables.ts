@@ -69,14 +69,14 @@ export const ENTRANCE = {
    * Seconds from the first live frame. The weight and light settle during
    * the turn so there is no separate wait for the invitation.
    */
-  beats: { material: 0, light: 0, reveal: 0, sway: 1.14, weight: 0.54, invite: 1.62, ready: 2.12 },
+  beats: { material: 0, light: 0, reveal: 0, sway: 0.58, weight: 0.26, invite: 0.74, ready: 1.1 },
   /** How long the pull-back (reveal) and the settle (weight) take, from their beats. */
-  revealDuration: 2.1,
-  weightDuration: 1.12,
-  /** Long enough that the highlight travels across the film as the pack turns (at 1 s it flashed once). */
-  lightDuration: 1.28,
+  revealDuration: 1.08,
+  weightDuration: 0.64,
+  /** The highlight travels with the turn. */
+  lightDuration: 1.04,
   /** The drift of the first beat: a slow move that eases in at the cut, under the still's push-in. */
-  driftDuration: 1.06,
+  driftDuration: 0.55,
   /**
    * A camera arc during the pull-back. Both ends meet their authored framing
    * exactly. Negative yaw swings toward the front, with the turn.
@@ -142,7 +142,7 @@ export const ENTRANCE = {
   /** Shadow softness (VSM radius drive) at frame one and just before the settle. */
   shadow: { start: 0.85, lifted: 0.45 },
   /** A press or a key during the sequence finishes it from where it is. */
-  earlySettle: 0.32,
+  earlySettle: 0.2,
   /**
    * The still's push-in. The page shows the shot's first frame while the
    * scene loads (0.3 s on a fast laptop, seconds on a phone), and a frozen
@@ -171,7 +171,7 @@ export const ENTRANCE = {
    * and the pack only turned after 1.8 s: the opening read as lag (Pedro,
    * 2026-12-14: "the entrance animation feels a bit laggy").
    */
-  appear: { duration: 0.58, fade: 0.2, blur: 12, ease: [0.4, 0, 0.2, 1] as const },
+  appear: { duration: 0.32, fade: 0.14, blur: 8, ease: [0.4, 0, 0.2, 1] as const },
 };
 
 /**
@@ -352,7 +352,9 @@ export const FORM = {
 /** Choreography timings in seconds (GSAP). */
 export const TIMING = {
   /** Automatic tear (tap, button, keyboard): the hand crosses the seam. */
-  autoTear: 0.62,
+  autoTear: 0.44,
+  /** Keep the stack, fan and sound cues together as the pack opens. */
+  openingRate: 1.45,
   /** After a drag commits: the rest of the seam rips. */
   tearRun: 0.24,
   /** The pouch's recoil after the strip lets go. */
@@ -367,14 +369,14 @@ export const TIMING = {
   stackPause: 0.26,
   fan: 0.62,
   fanStagger: 0.05,
-  pickup: 0.48,
-  putBack: 0.48,
-  flip: 0.45,
+  pickup: 0.32,
+  putBack: 0.32,
+  flip: 0.34,
   /** A hovered card's lift; its neighbours' spread takes 0.04 s longer, as a reaction. */
-  hover: 0.24,
+  hover: 0.17,
   /** A card losing hover sinks back faster than the next one rises (exits beat entrances). */
-  hoverOut: 0.16,
-  step: 0.48,
+  hoverOut: 0.12,
+  step: 0.32,
   /** The chosen card flying into the camera until its paper is the page. */
   unfold: 0.5,
   /** Cap on any move a key started: keys should not wait on pointer-paced motion. */

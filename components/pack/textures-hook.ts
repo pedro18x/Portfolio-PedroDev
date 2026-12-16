@@ -44,6 +44,8 @@ export interface CardTextures {
   artMasks: THREE.CanvasTexture[];
   fronts: THREE.CanvasTexture[];
   backs: THREE.CanvasTexture[];
+  /** Fetch the illustration on pickup, while the front is still showing. */
+  illustrate: (index: number) => void;
   /** The On GitHub reverse with the earlier half year; null on every other card. */
   backsEarlier: (THREE.CanvasTexture | null)[];
   blanks: THREE.CanvasTexture[];
@@ -106,11 +108,11 @@ const refreshPeriod = () =>
     const tick = (now: number) => {
       if (last) gaps.push(now - last);
       last = now;
-      if (gaps.length < 24) requestAnimationFrame(tick);
+      if (gaps.length < 10) requestAnimationFrame(tick);
       else done();
     };
     requestAnimationFrame(tick);
-    setTimeout(done, 1500);
+    setTimeout(done, 500);
   });
 
 /**
@@ -130,18 +132,17 @@ export function usePackTextures(
   const [pouch, setPouch] = useState<PouchTextures | null>(null);
   const [cardTex, setCardTex] = useState<CardTextures | null>(null);
   const mayDraw = useRef(cardsMayDraw);
-  mayDraw.current = cardsMayDraw;
+  const resume = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    mayDraw.current = cardsMayDraw;
+    if (cardsMayDraw) resume.current?.();
+  }, [cardsMayDraw]);
 
   useEffect(() => {
     let alive = true;
     let pouchMade: PouchTextures | null = null;
     let cardsMade: CardTextures | null = null;
     let kite: THREE.Texture | null = null;
-    const untilCardsMayDraw = () =>
-      new Promise<void>((resolve) => {
-        const check = () => (mayDraw.current || !alive ? resolve() : setTimeout(check, 80));
-        check();
-      });
     const dpr = textureDpr();
     const aniso = gl.capabilities.getMaxAnisotropy();
     const wrap = (c: HTMLCanvasElement, srgb = true) => {
@@ -186,10 +187,13 @@ export function usePackTextures(
       // slot, each uploaded as it is drawn so no single frame pays for all of them.
       // The cover posters are already decoded. Use them until the cards
       // actually come out, including when a browser blocks autoplay.
-      await untilCardsMayDraw();
+      if (!mayDraw.current)
+        await new Promise<void>((resolve) => {
+          resume.current = resolve;
+        });
+      resume.current = null;
       if (!alive) return;
       const small = dpr <= 1.5 ? "-m" : "";
-      const scenes = cards.map((c) => image(`${reverseScene(c)}${small}.webp`));
       // A slow decorative image must not hold up a deep link to any card.
       image("/backs/kite.webp").then((sail) => {
         if (!alive || !sail) return;
@@ -228,37 +232,37 @@ export function usePackTextures(
       blanks.push(blank);
       await idle();
       if (!alive) return bail();
-      // A reverse prints its text and its action at once; its scene lands in
-      // the same canvas when it has loaded, so a slow connection waits for
-      // the words alone.
-      const reverse = async (c: (typeof cards)[number], range: 0 | 1 = 0) => {
-        const loading = scenes[cards.indexOf(c)];
-        const ready = await Promise.race([
-          loading,
-          new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 40)),
-        ]);
+      // Text, links and both calendar ranges are immediately usable. The
+      // decorative scene is shared between ranges and never gates a turn.
+      const reverse = (c: (typeof cards)[number], range: 0 | 1 = 0) => {
         const face = drawCardBack(c, fonts, dpr, false, github, range);
-        drawBackScene(face, c, fonts, ready ?? null);
-        const t = made(wrap(face));
-        t.userData.hasScene = !!ready;
-        if (ready === undefined)
-          loading.then((img) => {
-            if (!alive || !img) return;
-            drawBackScene(face, c, fonts, img);
+        drawBackScene(face, c, fonts, null);
+        return made(wrap(face));
+      };
+      const requested = new Set<number>();
+      const illustrate = (index: number) => {
+        if (requested.has(index)) return;
+        requested.add(index);
+        const card = cards[index];
+        image(`${reverseScene(card)}${small}.webp`).then((img) => {
+          if (!alive || !img) return;
+          for (const t of [backs[index], backsEarlier[index]]) {
+            if (!t) continue;
+            drawBackScene(t.image, card, fonts, img);
             t.userData.hasScene = true;
             t.needsUpdate = true;
-            invalidate();
-          });
-        return t;
+          }
+          invalidate();
+        });
       };
       for (const c of cards) {
         fronts.push(made(wrap(drawCardFront(c, fonts, dpr))));
         await idle();
         if (!alive) return bail();
-        backs.push(await reverse(c));
+        backs.push(reverse(c));
         await idle();
         if (!alive) return bail();
-        backsEarlier.push(c.id === "github" && github ? await reverse(c, 1) : null);
+        backsEarlier.push(c.id === "github" && github ? reverse(c, 1) : null);
         if (c !== cards[0]) blanks.push(blank);
         artMasks.push(wrap(drawArtMask(c), false));
         const m = drawFinishMasks(c);
@@ -279,7 +283,7 @@ export function usePackTextures(
       // evenly when every frame is held for two refreshes; at one refresh a
       // frame, a video whose clock sits near the screen's skips and doubles
       // frames. So the 60 fps cut goes to screens of 100 Hz and up, and the
-      // 30 fps one to the rest and to phones (five decoders run at once).
+      // 30 fps one to the rest and to phones.
       // Preview switch: ?loops=30 or ?loops=60 forces one cut, to compare them.
       const forced = new URLSearchParams(window.location.search).get("loops");
       const quick = (await period) < 10 && !window.matchMedia("(pointer: coarse)").matches;
@@ -303,6 +307,9 @@ export function usePackTextures(
         return t;
       };
       const fan = loop();
+      // The hand shares this exact GPU texture. Each front supplies its
+      // own slice on uv1, leaving uv free for the print and cutout.
+      fan.channel = 1;
       fan.image.src = "/art/cover-fan.mp4";
       const videos = cards.map((c) => {
         const t = loop();
@@ -344,6 +351,7 @@ export function usePackTextures(
         fronts,
         backs,
         backsEarlier,
+        illustrate,
         blanks,
         kite,
         masks,
@@ -356,6 +364,7 @@ export function usePackTextures(
     })();
     return () => {
       alive = false;
+      resume.current?.();
       kite?.dispose();
       if (pouchMade) Object.values(pouchMade).forEach((t) => t.dispose());
       if (cardsMade) {

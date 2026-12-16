@@ -875,6 +875,7 @@ uniform float uCoverOn;`,
     // at half the print's alpha at any opacity, so a fade never pops at 50%
     // (alphaTest stays above 0, so no program changes).
     const o = rig.pouchOpacity;
+    if (root.current) root.current.visible = o > 0;
     for (const m of [mats.front, mats.back, mats.inner, mats.strip, mats.stripBack]) {
       if (m.opacity !== o) {
         m.opacity = o;
@@ -902,14 +903,21 @@ uniform float uCoverOn;`,
   return (
     <>
       <group ref={root}>
-        <group
-          ref={withdrawGroup}
-          onPointerDown={onBodyDown}
-          onPointerLeave={onBodyLeave}
-          onPointerMove={onBodyMove}
-          onPointerUp={onBodyUp}
-          onPointerCancel={onBodyCancel}
-        >
+        <group ref={withdrawGroup}>
+          {/* A spin needs the sealed silhouette, never a triangle or UV.
+              A thin box catches both faces and the edge during a turn.
+              The separate tear plane sits closer on a front-facing pack. */}
+          <mesh
+            visible={false}
+            material={mats.hit}
+            onPointerDown={onBodyDown}
+            onPointerLeave={onBodyLeave}
+            onPointerMove={onBodyMove}
+            onPointerUp={onBodyUp}
+            onPointerCancel={onBodyCancel}
+          >
+            <boxGeometry args={[W, H, 0.6]} />
+          </mesh>
           <mesh geometry={geo.front.geo} material={mats.front} castShadow receiveShadow />
           <mesh geometry={geo.front.geo} material={mats.inner} receiveShadow />
           <mesh geometry={geo.back.geo} material={mats.back} castShadow receiveShadow />
@@ -917,18 +925,7 @@ uniform float uCoverOn;`,
           <mesh geometry={geo.frontEdge.geo} material={mats.edge} renderOrder={2} />
           <mesh geometry={geo.backEdge.geo} material={mats.edge} renderOrder={2} />
         </group>
-        {/* The lid itself spins the pack and opens it on a tap, like the body:
-            edge-on, the hit plane below stands in front of the face and
-            projects beside the lid. Facing the camera, the plane is nearer and
-            takes the press first. */}
-        <group
-          ref={stripGroup}
-          onPointerDown={onBodyDown}
-          onPointerLeave={onBodyLeave}
-          onPointerMove={onBodyMove}
-          onPointerUp={onBodyUp}
-          onPointerCancel={onBodyCancel}
-        >
+        <group ref={stripGroup}>
           <mesh geometry={geo.strip.geo} material={mats.strip} castShadow receiveShadow />
           <mesh geometry={geo.strip.geo} material={mats.inner} receiveShadow />
           <mesh geometry={geo.strip.geo} material={mats.stripBack} receiveShadow />
@@ -936,6 +933,7 @@ uniform float uCoverOn;`,
         </group>
         {/* Generous invisible hit target over the lid. */}
         <mesh
+          visible={false}
           material={mats.hit}
           position={[0, hitY - 0.15, 0.5]}
           onPointerDown={onStripDown}
