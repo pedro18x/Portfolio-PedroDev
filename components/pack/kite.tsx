@@ -315,7 +315,7 @@ export function Kite({ rig, index, sail, reducedMotion, covered }: KiteProps) {
   const bows = useRef<(THREE.Group | null)[]>([]);
   /** Drawn once while still inside the sealed pack, so the first turn to this reverse builds nothing. */
   const drawn = useRef(false);
-  const flight = useMemo(() => createKite(), []);
+  const flight = useMemo(() => createKite(true), []);
   /** Whether the reverse showed on the last frame, and the card's bearing then. */
   const shown = useRef({ up: false, bearing: 0, sway: 0, since: 0 });
   /** Whether the shadow's sheet lies flat (it only needs laying again while the card bends). */
@@ -397,7 +397,11 @@ export function Kite({ rig, index, sail, reducedMotion, covered }: KiteProps) {
       was.bearing = bearing;
       stepKite(
         flight,
-        { lead: rig.kite.lead, sway: was.sway * Math.min(1, Math.max(0, was.since - 0.5) / 0.5) },
+        {
+          lead: rig.kite.lead,
+          openSky: true,
+          sway: was.sway * Math.min(1, Math.max(0, was.since - 0.5) / 0.5),
+        },
         dt,
       );
       invalidate();
@@ -452,7 +456,7 @@ export function Kite({ rig, index, sail, reducedMotion, covered }: KiteProps) {
     }
     if (shadow.current) {
       // The key light is up and to the right.
-      shadow.current.position.set(px(k.x - 10), py(k.y + 15), 0.006);
+      shadow.current.position.set(px(k.x + 7), py(k.y + 16), 0.006);
       shadow.current.rotation.z = -k.a;
       shadow.current.scale.x = Math.cos(Math.max(-0.5, Math.min(0.5, k.slip * 0.0017)));
       if (bend.d !== 0 || !shadeFlat.current) {

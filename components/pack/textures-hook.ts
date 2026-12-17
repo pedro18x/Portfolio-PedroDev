@@ -126,6 +126,7 @@ export function usePackTextures(
   github: GithubSnapshot | null,
   /** False while the pack is entering: the cards' textures wait so the entrance keeps its frames. */
   cardsMayDraw: boolean,
+  souvenir: boolean,
 ): PackTextures {
   const gl = useThree((s) => s.gl);
   const invalidate = useThree((s) => s.invalidate);
@@ -168,7 +169,7 @@ export function usePackTextures(
       // with them.
       const [fonts, first] = await Promise.all([loadFonts(), requestFirstImages()]);
       if (!alive) return;
-      const front = drawPouch(fonts, dpr, true, first.covers, first.print, first.over);
+      const front = drawPouch(fonts, dpr, true, first.covers, first.print, first.over, souvenir);
       const back = drawPouch(fonts, dpr, false, [], first.backPrint);
       pouchMade = {
         map: wrap(front.map),
@@ -386,7 +387,7 @@ export function usePackTextures(
         cardsMade.backsEarlier.forEach((t) => t?.dispose());
       }
     };
-  }, [gl, invalidate, github]);
+  }, [gl, invalidate, github, souvenir]);
 
   return { pouch, cards: cardTex };
 }

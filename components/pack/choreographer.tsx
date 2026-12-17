@@ -89,6 +89,16 @@ declare global {
 
 const set = (dst: Pose, src: Pose) => Object.assign(dst, src);
 
+/** Keep a strip of table to the right of the print for the kite and its shadow. */
+function heldCard(vp: Viewport, state: Extract<PackState, { phase: "inspecting" }>) {
+  const target = inspectPose(vp);
+  if (isMobile(vp) && state.side === "back" && cards[state.index].id === "interests") {
+    target.s *= 0.82;
+    target.x -= CARD.width * target.s * 0.06;
+  }
+  return target;
+}
+
 /**
  * A put-away in flight (lib/pack/put-away.ts): its plan, how far through it
  * is in seconds, and what it says along the way (its score, and the word to
@@ -188,6 +198,11 @@ export function Choreographer({
     if (state.phase === "inspecting" && cards[state.index].id !== "work")
       rig.lastPick = state.index;
     rig.reach.v = 0;
+    if (rig.souvenir && from?.phase === "sealed" && rig.transfer > 0) {
+      rig.transfer = 0;
+      rig.cards.forEach((c, i) => set(c, stackPose(i, packPose(vp))));
+      resealed.current?.();
+    }
     // Every move that turns a card starts from the nearest equivalent turn,
     // and any landing still running is stopped first (it would write its old
     // value back for a frame): see nearestTurn.
@@ -419,6 +434,35 @@ export function Choreographer({
       }
 
       case "sealed": {
+        if (rig.souvenir && from?.phase === "loading" && !reducedMotion) {
+          // Only 03 was taken out. The other prints stay registered while
+          // the sunset slips back in at a slight angle, corner first.
+          restRig();
+          set(rig.pack, pack);
+          rig.cardsInPack = true;
+          rig.pouchOpacity = 1;
+          rig.withdraw = 0;
+          const slip = { u: 1 };
+          const place = () => {
+            rig.transfer = slip.u;
+            rig.cards.forEach((c, i) => {
+              if (!slip.u) {
+                set(c, stackPose(i, pack));
+                return;
+              }
+              const u = i === 2 ? slip.u : 0;
+              const target = givePose(pack, i, u);
+              target.rz += u * 0.19;
+              target.x -= u * 0.52 * pack.s;
+              set(c, target);
+            });
+            invalidate();
+          };
+          place();
+          timeline.to(slip, { u: 0, duration: 0.84, ease: "power2.inOut", onUpdate: place }, 0.1);
+          timeline.call(() => resealed.current?.());
+          break;
+        }
         if (flying && from?.phase === "sealed") {
           // The same phase again (a setting changed under it): the put-away
           // plays on from where it was.
@@ -960,14 +1004,18 @@ export function Choreographer({
               // crest just past halfway so the card settles as it levels out.
               const rise = dur * 0.54;
               const height = reducedMotion ? 0 : 0.75 * (dur / pace);
-              const { z, ...targetPose } = inspectPose(vp);
+              const { z, ...targetPose } = heldCard(vp, state);
               timeline.to(c, { ...targetPose, duration: dur, ease: EASE.travel }, 0);
               timeline.to(c, { z: z + height, duration: rise, ease: "power1.out" }, 0);
               timeline.to(c, { z, duration: dur - rise, ease: "sine.inOut" }, rise);
             } else {
               // Turned while still lifting or stepping in: it finishes the move
               // as it turns instead of stopping where it was (a no-op at rest).
-              timeline.to(c, { ...inspectPose(vp), duration: d(TIMING.flip), ease: EASE.out }, 0);
+              timeline.to(
+                c,
+                { ...heldCard(vp, state), duration: d(TIMING.flip), ease: EASE.out },
+                0,
+              );
             }
             // A dragged turn is the scene's own snap, already under way.
             if (!(flipOnly && state.via === "gesture")) {
@@ -1100,7 +1148,7 @@ export function Choreographer({
         break;
       case "inspecting":
         rig.cards.forEach((c, i) =>
-          set(c, i === state.index ? inspectPose(vp) : recededPose(vp, i, state.index)),
+          set(c, i === state.index ? heldCard(vp, state) : recededPose(vp, i, state.index)),
         );
         break;
     }

@@ -1096,6 +1096,7 @@ export function drawPouch(
   print: HTMLImageElement | null = null,
   /** The part of the print that lies over the fan (the thumb holding the cards), with alpha. */
   over: HTMLImageElement | null = null,
+  souvenir = false,
 ): PouchPrint {
   const w = PACK.width * 100 * dpr;
   const h = PACK.height * 100 * dpr;
@@ -1300,6 +1301,34 @@ export function drawPouch(
     thin.globalCompositeOperation = "multiply";
     thin.drawImage(maskC, 0, 0, PW, PH);
     thin.restore();
+  }
+  if (printed && souvenir) {
+    // The string catches on the cuff. Print it into the map so it follows
+    // every crease and disappears behind the foil when the pack is turned.
+    colour.save();
+    colour.strokeStyle = "#32163d";
+    colour.lineWidth = 2.2;
+    colour.stroke(
+      new Path2D(
+        "M302 595 C353 577 401 534 467 526 C479 524 491 520 483 530 C472 545 501 568 478 602 Q452 625 466 660",
+      ),
+    );
+    for (const [x, y, scale, turn] of [
+      [475, 540, 2.35, -0.4],
+      [484, 591, 1.12, 0.3],
+      [463, 639, 0.92, -0.3],
+    ]) {
+      colour.save();
+      colour.translate(x, y);
+      colour.rotate(turn);
+      colour.scale(scale, scale);
+      colour.fillStyle = "#35143d";
+      colour.fill(new Path2D("M0 0L-12 -6L-10 1L-14 6L0 2L12 7L10 0L12 -6Z"));
+      colour.fillStyle = "#834177";
+      colour.fill(new Path2D("M0 0L-12 -6L-4 0L-12 4ZM0 1L11 -4L8 1L9 5Z"));
+      colour.restore();
+    }
+    colour.restore();
   }
   if (printed && !print) {
     // The name and the role, then a hairline and the foot row.

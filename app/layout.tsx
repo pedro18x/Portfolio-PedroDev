@@ -77,7 +77,7 @@ export default function RootLayout({
         <script
           dangerouslySetInnerHTML={{
             __html:
-              "try{if(/[?&]card=/.test(location.search)||sessionStorage.getItem('pack-opened')==='1')document.documentElement.dataset.packSkip='1'}catch(e){}",
+              "try{if(/[?&](card=|return=kite)/.test(location.search)||sessionStorage.getItem('pack-opened')==='1')document.documentElement.dataset.packSkip='1'}catch(e){}",
           }}
         />
         <script

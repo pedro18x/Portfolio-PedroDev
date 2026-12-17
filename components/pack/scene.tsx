@@ -910,6 +910,7 @@ function SceneContent({
   const textures = usePackTextures(
     github,
     !willArrive || (state.phase !== "loading" && state.phase !== "arriving"),
+    rig.souvenir,
   );
   const [afterReady, setAfterReady] = useState(false);
   const studios = useStudios(afterReady, generation);
@@ -933,7 +934,7 @@ function SceneContent({
     const group = cardsGroup.current;
     if (!group || state.phase === "loading") return;
     if (state.phase === "arriving") group.visible = false;
-    else if (state.phase !== "sealed" || rig.resealing || rig.pouchOpacity < 1)
+    else if (state.phase !== "sealed" || rig.transfer > 0 || rig.resealing || rig.pouchOpacity < 1)
       group.visible = true;
     else if (warmed.current) group.visible = false;
   });
@@ -1011,7 +1012,12 @@ function SceneContent({
   useLayoutEffect(() => {
     const g = cardsGroup.current;
     if (!textures.cards || !g) return;
-    if (!rig.cardsInPack || !announced.current || stateRef.current.phase !== "sealed") {
+    if (
+      rig.souvenir ||
+      !rig.cardsInPack ||
+      !announced.current ||
+      stateRef.current.phase !== "sealed"
+    ) {
       warmed.current = true;
       return;
     }

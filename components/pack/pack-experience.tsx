@@ -57,6 +57,8 @@ import {
 } from "@/lib/pack/sound";
 import { BACK_RATE, MIX } from "@/lib/pack/sound-levels";
 import { ArrowLeft, ArrowRight } from "lucide-react";
+import { SendHalf } from "./send-half";
+import { SoundToggle } from "./sound-toggle";
 import { Identity, MiniPrint } from "./collection-tools";
 import { dealList, COPY_START, RETURN_MS } from "./list-transition";
 import { SceneBoundary } from "./scene-boundary";
@@ -197,51 +199,6 @@ function holdFade(
     effect.updateTiming(timing);
     held.set(effect.target, timing);
   }
-}
-
-/**
- * The sound toggle: a speaker, its waves drawn while sound is on and a
- * stroke across it while off; the two cross-fade (see .pack-sound in the CSS).
- */
-/** The sound switch: the same on the stage, the pages and the list. */
-function SoundToggle({ on, onToggle }: { on: boolean; onToggle: () => void }) {
-  return (
-    <button
-      type="button"
-      aria-label="Sound"
-      title={on ? "Mute sound" : "Enable sound"}
-      aria-pressed={on}
-      // -mr: the 44 px target's icon lines up with the column's edge, like the mark.
-      className="pack-sound pointer-events-auto press -mr-[13px] flex min-h-11 min-w-11 items-center justify-center text-[#6a6e69]"
-      data-on={on ? "1" : "0"}
-      onClick={onToggle}
-    >
-      <SoundIcon />
-    </button>
-  );
-}
-
-function SoundIcon() {
-  return (
-    <svg
-      width="18"
-      height="18"
-      viewBox="0 0 18 18"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.4"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M2.75 7h2.5l3.5-3v10l-3.5-3h-2.5a.75.75 0 0 1-.75-.75v-2.5A.75.75 0 0 1 2.75 7Z" />
-      <g className="pack-sound-waves">
-        <path d="M11.5 6.5a3.5 3.5 0 0 1 0 5" />
-        <path d="M13.5 4.5a6.4 6.4 0 0 1 0 9" />
-      </g>
-      <path className="pack-sound-off" d="M11.75 6.75l4 4.5m0-4.5-4 4.5" />
-    </svg>
-  );
 }
 
 const FALLBACK_INTRO = "This browser can't show the pack in 3D, so here are the cards as text.";
@@ -389,7 +346,8 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
     const wanted = params.get("card");
     const wantedIndex = wanted ? cards.findIndex((c) => c.id === wanted) : -1;
     const devScene = devState === "hold" || devState?.startsWith("beat:") === true;
-    const returning = wantedIndex >= 0 || readSessionOpened();
+    rig.souvenir = params.get("return") === "kite";
+    const returning = rig.souvenir || wantedIndex >= 0 || readSessionOpened();
     const plan = !initialRoute && (!devState || devScene) && !returning && !mq.matches;
     arrivePlanRef.current = plan;
     setArrivePlan(plan);
@@ -503,6 +461,10 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
         if (kind === "back") dispatch({ type: "PICK", index, side: "back" });
         return;
       }
+      if (rig.souvenir) {
+        setSealing(!matchMedia("(prefers-reduced-motion:reduce)").matches);
+        return;
+      }
       if (wantedIndex >= 0) {
         dispatch({ type: "PICK", index: wantedIndex, side: "back" });
         return;
@@ -545,7 +507,9 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
     if (isDetailRoute(window.location.pathname)) return;
     const url = new URL(window.location.href);
     const wanted = state.phase === "inspecting" ? cards[state.index].id : null;
-    if (url.searchParams.get("card") === wanted) return;
+    const returning = url.searchParams.get("return") === "kite";
+    if (url.searchParams.get("card") === wanted && !returning) return;
+    if (returning) url.searchParams.delete("return");
     if (wanted) url.searchParams.set("card", wanted);
     else url.searchParams.delete("card");
     window.history.replaceState(keptListMarks(), "", url.pathname + url.search);
@@ -1285,6 +1249,8 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
     }
     return "";
   }
+  const sendHalf =
+    state.phase === "inspecting" && state.side === "back" && current?.id === "interests";
   const hint = stageHint();
   // The hint changes in place through the blur crossfade, never a hard swap.
   const hintM = useMorphedValue(hint);
@@ -1820,7 +1786,12 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
             in its place (the range waits for it, see the CSS). In the phone
             hand its line stays reserved, so the row above it does not drop
             once the swipe hint has gone. */}
-        {(hintM.text || (narrow && state.phase === "hand")) && (
+        {sendHalf && (
+          <div data-row="hint" className="pointer-events-auto">
+            <SendHalf />
+          </div>
+        )}
+        {!sendHalf && (hintM.text || (narrow && state.phase === "hand")) && (
           <p data-row="hint" className="pack-hint pack-fade-in" aria-hidden="true">
             <span
               className={`morphable${hintM.morphing ? " morphing" : ""}${hintM.leaving ? " leaving" : ""}`}
@@ -2275,6 +2246,7 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
                       {row.text && <p>{row.text}</p>}
                     </div>
                   ))}
+                  {card.id === "interests" && <SendHalf />}
                   {card.primaryAction && (
                     <p>
                       <a

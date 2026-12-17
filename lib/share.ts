@@ -21,6 +21,8 @@ export function shareMetadata(
   title: string,
   url: string,
   description: string = site.description,
+  image = shareImage,
+  alt = shareAlt,
 ): Pick<Metadata, "openGraph" | "twitter"> {
   return {
     openGraph: {
@@ -28,7 +30,7 @@ export function shareMetadata(
       description,
       url,
       siteName: site.name,
-      images: [{ url: shareImage, width: 1200, height: 630, alt: shareAlt }],
+      images: [{ url: image, width: 1200, height: 630, alt }],
       locale: "en_US",
       type: "website",
     },
@@ -36,7 +38,7 @@ export function shareMetadata(
       card: "summary_large_image",
       title,
       description,
-      images: [{ url: shareImage, alt: shareAlt }],
+      images: [{ url: image, alt }],
     },
   };
 }
