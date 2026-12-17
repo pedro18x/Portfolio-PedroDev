@@ -1,6 +1,8 @@
 import { expect, test } from "@playwright/test";
 import * as THREE from "three";
 import { createPouchGeometry, deformStrip } from "../../lib/pack/pouch-geometry";
+import { COAST, openingAt, pullSeal, sealRelease } from "../../lib/pack/opening";
+import { planPutAway } from "../../lib/pack/put-away";
 import { createRig, handRest } from "../../lib/pack/rig";
 import { applyEntrance, finishEntrance, primeEntrance } from "../../lib/pack/entrance";
 import { followTearHand } from "../../lib/pack/tear-motion";
@@ -20,6 +22,68 @@ import {
 import { CAMERA, CARD, EASE, PACK, TEAR, TIMING } from "../../lib/pack/tunables";
 
 test.describe("motion continuity", () => {
+  test("the strip leaves at the edge for an automatic pull and a drag", () => {
+    const run = TIMING.autoTear;
+    for (const edge of [0.15, 0.4, 0.79]) {
+      const crossing = sealRelease(run, edge, true) - 2 / TEAR.handFollow;
+      expect(pullSeal(crossing / run)).toBeCloseTo(edge, 6);
+      expect(sealRelease(run, edge, false)).toBeCloseTo(run * edge + 2 / TEAR.handFollow, 6);
+    }
+  });
+
+  test("the kite coasts through the aligned print at continuous speed", () => {
+    expect(openingAt(0)).toBe(0);
+    expect(openingAt(COAST.clear)).toBeCloseTo(0.225, 6);
+    expect(openingAt(COAST.riffle)).toBeCloseTo(0.735, 6);
+    expect(openingAt(COAST.duration)).toBe(1);
+    const dt = 0.0001;
+    for (const t of [COAST.aligned, COAST.gather]) {
+      const before = (openingAt(t) - openingAt(t - dt)) / dt;
+      const after = (openingAt(t + dt) - openingAt(t)) / dt;
+      expect(before).toBeCloseTo(after, 3);
+    }
+    for (const fps of [30, 60, 120]) {
+      let aligned = 0;
+      for (let i = 1; i / fps < COAST.duration; i++) {
+        const u = openingAt(i / fps);
+        if (u >= 0.5 && u <= 0.58) aligned++;
+        expect(u).toBeGreaterThan(openingAt((i - 1) / fps));
+      }
+      expect(aligned / fps).toBeGreaterThanOrEqual(0.4);
+    }
+  });
+
+  test("the fan closes face up and keeps its stacking order as the pouch catches it", () => {
+    for (const vp of [
+      { width: 375, height: 812 },
+      { width: 1280, height: 800 },
+    ]) {
+      const pack = packPose(vp);
+      const from = Array.from({ length: 5 }, (_, i) => handPose(vp, i, 1.75));
+      const order = depthOrder(from, pack);
+      const rig = createRig(5);
+      const close = planPutAway(rig, vp, from);
+      close.begin();
+      for (const [i, card] of rig.cards.entries()) {
+        expect(card.x).toBeCloseTo(from[i].x);
+        expect(card.y).toBeCloseTo(from[i].y);
+      }
+      for (let frame = 1; frame < close.marks.landed * 60; frame++) {
+        close.apply(frame / 60);
+        expect(rig.transfer).toBe(0);
+        expect(depthOrder(rig.cards, pack)).toEqual(order);
+      }
+      close.apply(close.marks.landed);
+      expect(rig.withdraw).toBe(0);
+      for (const [i, card] of rig.cards.entries()) {
+        const home = stackPose(order[i], pack);
+        for (const key of Object.keys(home) as (keyof typeof home)[]) {
+          expect(card[key]).toBeCloseTo(home[key], 6);
+        }
+      }
+    }
+  });
+
   test("a ribbon column crossing the tear front has no positional jump", () => {
     const geo = createPouchGeometry();
     try {

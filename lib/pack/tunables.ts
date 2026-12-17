@@ -341,8 +341,8 @@ export const FORM = {
 /** Choreography timings in seconds (GSAP). */
 export const TIMING = {
   /** Automatic tear (tap, button, keyboard): the hand crosses the seam. */
-  autoTear: 0.44,
-  /** Keep the stack, fan and sound cues together as the pack opens. */
+  autoTear: 0.31,
+  /** Playback rate of the compact deal when the panorama is unavailable. */
   openingRate: 1.45,
   /** After a drag commits: the rest of the seam rips. */
   tearRun: 0.24,
@@ -360,13 +360,8 @@ export const TIMING = {
   withdraw: 0.8,
   /** Seconds the empty wrapper keeps falling after the stack breaks free. */
   dropTail: { wide: 0.2, phone: 0.14 },
-  /** Extraction, spread and deal in timeline seconds before openingRate. */
-  coast: 2.87,
-  /** More time in the fully printed sky, while the kite still travels. */
-  horizon: 0.32,
-  /** Fractions of the extraction path. The return uses the same path backwards. */
-  sleeveAt: 0.036,
-  sleeveFall: 0.207,
+  /** Wall-clock seconds for the printed opening, measured from stack lift. */
+  coast: { riseDelay: 0.055, drop: 0.035, spread: 0.8, sky: 0.46, deal: 0.8 },
   wideDeal: 0.94,
   /** The riffle starts mid-deal on desktop and at the end of the phone's small fan. */
   riffleAt: 0.45,
@@ -392,7 +387,7 @@ export const TIMING = {
 };
 
 /**
- * The put-away: the opening run backward in about half its time. The hand
+ * The put-away takes a shorter path than the opening. The hand
  * closes into a stack above the pack's place, the open wrapper comes up
  * under it, the stack slides in through the mouth and the pack gives as it
  * lands, the lid flies back and the seam closes from its far end. Seconds
@@ -405,29 +400,29 @@ export const PUT_AWAY = {
    * even when that frame is late) and are within a few percent of home by
    * the time the wrapper's mouth reaches them.
    */
-  gather: 0.4,
-  stagger: 0.02,
+  gather: 0.46,
+  stagger: 0.016,
   /** The hand squares to the pack's tilt over this, as one body. */
-  turn: 0.34,
+  turn: 0.47,
   /** A card held turned comes back to its face over this; cards set aside and dimmed come back to full over `show`. */
   face: 0.34,
   show: 0.2,
   /** How far above its place in the pack the stack gathers, pack cm: its lower edge clear of the mouth until the wrapper has straightened. */
   above: 3.4,
   /** The stack slides in through the mouth, gathering pace (its way in goes as time to `slidePower`): it lands, it does not park. */
-  slideAt: 0.42,
-  slide: 0.46,
+  slideAt: 0.395,
+  slide: 0.425,
   slidePower: 1.7,
   /** The pack gives under the stack as it lands: a sink (pack heights) and a nod (degrees), in and back out (s). */
   give: { sink: 0.02, nod: 1.3, in: 0.1, out: 0.44 },
   /** The mouth closes behind the stack. */
-  mouthAt: 0.74,
+  mouthAt: 0.66,
   mouth: 0.26,
   /** The lid flies back in along the path it left by, and lands as the mouth shuts. */
-  lidAt: 0.7,
+  lidAt: 0.62,
   lid: 0.3,
   /** The seam closes from its far end: the strip lies back down to the corner it was pinched at. */
-  zip: 0.46,
+  zip: 0.37,
   /** The film's shiver as the seam closes (0..1 of the tear's own recoil), in and back out (s). */
   shiver: { level: 0.4, in: 0.07, out: 0.4 },
   /** What is left of it takes this long at most when the pack is opened before it ends. */

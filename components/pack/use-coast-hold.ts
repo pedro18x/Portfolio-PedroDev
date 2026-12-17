@@ -96,7 +96,7 @@ export function useCoastHold(rig: Rig, active: boolean, timeline: RefObject<gsap
       grip.id !== -1 &&
       !grip.held &&
       rig.transfer >= 0.528 &&
-      rig.transfer < 0.615 &&
+      rig.transfer <= 0.58 &&
       !timeline.current?.paused()
     ) {
       grip.held = true;

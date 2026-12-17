@@ -81,8 +81,11 @@ function makeFlight() {
     py = y + 79 * ca;
     for (let i = 1; i <= 36; i++) {
       const u = i / 36;
-      const wave = 6.3 * u - wind * (t * 12 + breeze.time * 5);
-      const dx = -u * (46 + 66 * wind) + 17 * Math.sin(wave) * (1 + wind);
+      // Fade the moving tail back into its printed curve. Multiplying
+      // elapsed time by the fading wind would rewind a long hold at speed.
+      const wave = 6.3 * u;
+      const moving = Math.sin(wave - t * 12 - breeze.time * 5);
+      const dx = -u * (46 + 66 * wind) + 17 * ((1 - wind) * Math.sin(wave) + 2 * wind * moving);
       const dy = 79 + u * 126 + 12 * Math.sin(u * 5);
       const tx = x + ca * dx - sa * dy;
       const ty = y + sa * dx + ca * dy;

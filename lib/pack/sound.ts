@@ -16,7 +16,8 @@ import {
 } from "uisfx";
 import { BACK_RATE, gainFor, MASTER, MIX, riffleRate, type Hit } from "./sound-levels";
 import type { PackState } from "./state";
-import { MOBILE_MAX_WIDTH, TIMING } from "./tunables";
+import { COAST, sealRelease } from "./opening";
+import { PACK, TEAR, TIMING } from "./tunables";
 
 export const SOUND = {
   /** "zen": paper folds, soft brush, warm wood. Dev: `?sound=<pack>` auditions another. */
@@ -416,19 +417,18 @@ const landing = (wood: Hit, click: Hit) => () => {
 
 /**
  * The opening, from the choreographer's labels: the seal gives at `free`, the
- * stack rises at `rise`, the empty wrapper falls away under it from `drop`,
+ * stack rises at `rise`, the empty wrapper falls away under it at `fall`,
  * the stack lands as the fan takes it, and the cards riffle out from `fan`.
  */
 export function scoreOpening(
   tl: Scorable,
-  labels: { free: string; rise: string; drop: string; fan: string },
+  labels: { free: string; rise: string; fall: string; fan: string },
   fanStagger: number,
   count: number,
 ): void {
   tl.call(() => playHit(hitFor("seal")), undefined, labels.free);
   tl.call(() => playHit(hitFor("rise")), undefined, labels.rise);
-  // The wrapper eases into its fall: it is seen to go a little after it starts.
-  tl.call(() => playHit(MIX.fall, { retrigger: "overlap" }), undefined, `${labels.drop}+=0.22`);
+  tl.call(() => playHit(MIX.fall, { retrigger: "overlap" }), undefined, labels.fall);
   tl.call(landing(MIX.settle, MIX.settleClick), undefined, `${labels.fan}-=0.05`);
   riffle(tl, labels.fan, fanStagger, count, true);
 }
@@ -483,18 +483,20 @@ export function scorePutBack(tl: Scorable, landAt: number): void {
  */
 export function previewOpening(putAway: Parameters<typeof scorePutAway>[1]): void {
   resetSeam();
-  const run = 620;
-  for (let i = 1; i < SEAM.steps; i++)
-    setTimeout(() => tearProgress(i / SEAM.steps), (run * i) / SEAM.steps);
+  const edge = PACK.width / (PACK.width / 2 + TEAR.handEnd.x);
+  const run = sealRelease(TIMING.autoTear, edge, true) * 1000;
+  for (let i = 1; i < SEAM.steps; i++) {
+    const at = sealRelease(TIMING.autoTear, (edge * i) / SEAM.steps, true);
+    setTimeout(() => tearProgress(i / SEAM.steps), at * 1000);
+  }
   const tl: Scorable = {
-    call: (fn, _p, at) => setTimeout(fn, run + (Number(at ?? 0) * 1000) / TIMING.openingRate),
+    call: (fn, _p, at) => setTimeout(fn, run + Number(at ?? 0) * 1000),
   };
-  const drop = TIMING.riseDelay + TIMING.dropAfterRise;
-  const tail = window.innerWidth < MOBILE_MAX_WIDTH ? TIMING.dropTail.phone : TIMING.dropTail.wide;
-  const fan = drop + TIMING.withdraw - tail + TIMING.riffleAt;
+  const rise = TIMING.coast.riseDelay;
+  const fan = rise + COAST.riffle;
   tl.call(() => playHit(hitFor("seal")), undefined, 0);
-  tl.call(() => playHit(hitFor("rise")), undefined, TIMING.riseDelay);
-  tl.call(() => playHit(MIX.fall, { retrigger: "overlap" }), undefined, drop + 0.22);
+  tl.call(() => playHit(hitFor("rise")), undefined, rise);
+  tl.call(() => playHit(MIX.fall, { retrigger: "overlap" }), undefined, rise + COAST.fall);
   tl.call(landing(MIX.settle, MIX.settleClick), undefined, fan - 0.05);
   riffle(tl, fan, TIMING.fanStagger, 5, true);
   setTimeout(() => {

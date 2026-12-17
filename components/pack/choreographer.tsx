@@ -32,6 +32,7 @@ import {
   settleEntrance,
   type EntranceBeat,
 } from "@/lib/pack/entrance";
+import { COAST, openingAt, pullSeal, sealRelease } from "@/lib/pack/opening";
 import { planPutAway, type PutAway } from "@/lib/pack/put-away";
 import type { PackEvent, PackState } from "@/lib/pack/state";
 import { cards } from "@/lib/cards";
@@ -476,8 +477,8 @@ export function Choreographer({
         }
         const settling = from?.phase === "arriving" || resume;
         const replay = !!from && from.phase !== "loading" && from.phase !== "tearing" && !settling;
-        // The put-away proper, from the hand or an open card: the opening run
-        // backward (lib/pack/put-away.ts). Reduced motion keeps its short
+        // The put-away proper, from the hand or an open card: one deck
+        // sliding home (lib/pack/put-away.ts). Reduced motion keeps its short
         // fade in place, below.
         const reseal =
           replay &&
@@ -808,8 +809,9 @@ export function Choreographer({
                 ),
               )
             : TIMING.autoTear;
-        // Accelerate the release and deal together. Leave the spring,
-        // spin return and a drag's measured velocity in real time.
+        // Freeze the choice before moving. A late print must never switch
+        // the choreography halfway through an opening.
+        const coast = rig.coastReady;
         timeline.addLabel("run", runAt);
         // The seam keeps ticking under the timeline's hand until the strip lets go.
         timeline.call(
@@ -819,23 +821,19 @@ export function Choreographer({
           undefined,
           "run",
         );
-        // A tap, a button or a key starts the hand at speed; a drag carries its pace.
         const auto = p0 <= 0.02;
         timeline.to(
           t.handTarget,
-          { ...handEnd, duration: run, ease: auto ? "sine.out" : "none" },
+          { ...handEnd, duration: run, ease: auto ? pullSeal : "none" },
           "run",
         );
-        // The lid comes free where the hand crosses the pack's edge (p = 1),
-        // not where its run ends past it. The inverse of the run's ease
-        // (sine.out, or linear after a drag), plus the hand's ~22 ms follow lag.
+        // Release at the edge, while the hand is still travelling past it.
         const k = Math.min(1, Math.max(0, (PACK.width / 2 - handFrom) / Math.max(1e-3, remaining)));
-        const atEdge = auto ? (2 * Math.asin(k)) / Math.PI : k;
-        timeline.addLabel("free", `run+=${Math.min(run, run * atEdge + 0.022)}`);
+        timeline.addLabel("free", runAt + sealRelease(run, k, auto));
         timeline.call(
           () => {
             t.autoRun = false;
-            timeline.timeScale(TIMING.openingRate);
+            if (!coast) timeline.timeScale(TIMING.openingRate);
           },
           undefined,
           "free",
@@ -852,22 +850,25 @@ export function Choreographer({
         timeline.to(t, { edge: 0.3, duration: 0.5, ease: "power2.out" }, "free+=0.1");
         timeline.to(t, { flight: 1, duration: TIMING.flight, ease: "none" }, "free");
         timeline.to(t, { mouth: 1, duration: TIMING.mouth, ease: "power2.out" }, "free+=0.05");
-        // Freeze the choice before moving. A late print must never switch
-        // the choreography halfway through an opening.
-        const coast = rig.coastReady;
-        const fall = coast ? TIMING.coast * TIMING.sleeveFall : TIMING.withdraw;
+        const fall = coast ? COAST.clear - TIMING.coast.drop : TIMING.withdraw;
         const freeAt = timeline.labels.free;
         timeline.addLabel(
           "rise",
-          Math.max(freeAt + (coast ? 0.14 : TIMING.riseDelay), resume ? settleLeft : 0),
+          Math.max(
+            freeAt + (coast ? TIMING.coast.riseDelay : TIMING.riseDelay),
+            resume ? settleLeft : 0,
+          ),
         );
         // Split the separation between the stack and the foil. The top card
         // stays in frame as the wrapper accelerates off its lower edge.
-        timeline.addLabel(
+        timeline.addLabel("drop", `rise+=${coast ? TIMING.coast.drop : TIMING.dropAfterRise}`);
+        // The pouch already squares withdrawal to get falling distance.
+        // Squaring it twice left almost all the travel for the last two frames.
+        timeline.to(
+          rig,
+          { withdraw: 1, duration: fall, ease: coast ? "none" : "power1.in" },
           "drop",
-          `rise+=${coast ? TIMING.coast * TIMING.sleeveAt : TIMING.dropAfterRise}`,
         );
-        timeline.to(rig, { withdraw: 1, duration: fall, ease: "power1.in" }, "drop");
         timeline.set(rig, { pouchOpacity: 0 }, `drop+=${fall}`);
 
         // The coast goes straight to the final hand. Only the quick deal
@@ -879,7 +880,7 @@ export function Choreographer({
         );
         if (coast) {
           const start = timeline.labels.rise;
-          const duration = TIMING.coast + TIMING.horizon;
+          const duration = COAST.duration;
           timeline.to(
             spread,
             {
@@ -888,13 +889,8 @@ export function Choreographer({
               ease: "none",
               onUpdate: () => {
                 const seconds = spread.u * duration;
-                const sky = THREE.MathUtils.clamp(
-                  (seconds - 0.45 * TIMING.coast) / (0.16 * TIMING.coast + TIMING.horizon),
-                  0,
-                  1,
-                );
-                rig.transfer = (seconds - sky * TIMING.horizon) / TIMING.coast;
-                rig.cardsInPack = rig.transfer < TIMING.sleeveAt + TIMING.sleeveFall;
+                rig.transfer = openingAt(seconds);
+                rig.cardsInPack = seconds < COAST.clear;
                 const frame = vpRef.current;
                 rig.cards.forEach((c, i) =>
                   set(
@@ -913,7 +909,7 @@ export function Choreographer({
             },
             start,
           );
-          timeline.addLabel("fan", start + TIMING.horizon + TIMING.coast * 0.773);
+          timeline.addLabel("fan", start + COAST.riffle);
         } else {
           const tail = mobile ? TIMING.dropTail.phone : TIMING.dropTail.wide;
           timeline.addLabel("stack", `drop+=${fall - tail}`);
@@ -955,9 +951,10 @@ export function Choreographer({
             timeline.to(c, { z, duration: TIMING.fan, ease: EASE.fan }, "fan");
             timeline.to(c, { rz, duration: TIMING.fan, ease: "back.out(1.15)" }, at);
           });
+        timeline.addLabel("fall", coast ? timeline.labels.rise + COAST.fall : "drop+=0.22");
         scoreOpening(
           timeline,
-          { free: "free", rise: "rise", drop: "drop", fan: "fan" },
+          { free: "free", rise: "rise", fall: "fall", fan: "fan" },
           TIMING.fanStagger,
           rig.cards.length,
         );

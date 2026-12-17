@@ -173,7 +173,7 @@ export const portraitCoast = (vp: Viewport) => vp.width <= vp.height * 1.02;
 
 /**
  * The pack, the uncut landscape and the hand share the same five cards.
- * u runs both ways. First slide a tight stack up the tilted pouch's axis.
+ * First slide a tight stack up the tilted pouch's axis.
  * The corners don't leave the stack until its foot is through the mouth.
  * Collect the four corners behind 03 as they roll over, then let the centre
  * turn on top of the printed faces. There is always paper under the turn.
@@ -187,17 +187,25 @@ export function coastPose(vp: Viewport, pack: Pose, i: number, u: number, to: Po
   const order = [0, 2, 4, 3, 1][i];
   const inside = stackPose(order, pack);
   const up = packUp(pack);
-  const lift = 1 - (1 - Math.min(1, u / 0.285)) ** 2;
+  // Load the lift for two frames. The stock is still going up when it
+  // starts to unfold, carrying the last of the pull into the outer leaves.
+  const t = Math.min(1, u / 0.32);
+  const lift = 1 - (1 - t) ** 3 * (1 + 3 * t);
   const rise = lift * pack.s * 2.88;
-  const free = easeSpan(u, 0.233, 0.474);
+  const free = easeSpan(u, 0.225, 0.474);
   const lag = (4 - order) * 0.008;
   const open = easeSpan(u, 0.225 + lag, 0.473 + lag);
   const swing = Math.sin(open * Math.PI);
   const breathe = easeSpan(u, 0.41, 0.665);
-  const gather = easeSpan(u, 0.581 + lag * 0.4, 0.76 + lag * 0.4);
-  const deal = easeSpan(u, 0.78 + lag, 0.966 + lag);
-  const roll =
-    d === 0 ? easeSpan(u, 0.752, 0.923) : easeSpan(u, 0.661 + i * 0.01, 0.786 + i * 0.01);
+  // The corners peel through the centre in sequence. Start carrying
+  // them out to the hand before they finish folding in. The first two
+  // faces have landed by the time the figure turns edge-on.
+  const gather = easeSpan(u, 0.58 + i * 0.006, 0.793 + i * 0.006);
+  const turnAt = 0.642 + i * 0.018;
+  const roll = d === 0 ? easeSpan(u, 0.74, 0.93) : easeSpan(u, turnAt, turnAt + 0.149);
+  const start = d === 0 ? 0.724 : turnAt + 0.046;
+  const slide = Math.max(0, Math.min(1, (u - start) / (0.96 + 0.01 * i - start)));
+  const deal = 1 - (1 - slide) ** 3 * (1 + 3 * slide);
   const arc = Math.sin(roll * Math.PI);
 
   const target = portrait
@@ -216,6 +224,10 @@ export function coastPose(vp: Viewport, pack: Pose, i: number, u: number, to: Po
   const scale = width / CARD.width;
   const tuck = Math.min(to.s, scale * (portrait ? 1.18 : 1.045));
   const palm = tuck * CARD.width;
+  // On the ribbon the outside leaf pivots toward its neighbour. Keep
+  // the thin edge against paper as the face disappears.
+  const fold = portrait ? 0.245 : 0.395;
+  const hinge = !portrait && leaf === 2 ? -side * 0.195 * palm * arc : 0;
   const packWeight = 1 - free;
   // Keep the leaves in parallel planes as the deck tilts. In world
   // coordinates, a raised corner would cut through the centre print.
@@ -227,7 +239,8 @@ export function coastPose(vp: Viewport, pack: Pose, i: number, u: number, to: Po
   const flare = Math.sin(deal * Math.PI);
   return pose({
     x:
-      mix(mix((inside.x + up.x * rise) * packWeight + fanX, d * 0.201 * palm, gather), to.x, deal) +
+      mix(mix((inside.x + up.x * rise) * packWeight + fanX, d * fold * palm, gather), to.x, deal) +
+      hinge +
       (d === 0 ? -0.094 * palm * arc : d * 0.036 * palm * flare),
     y:
       mix(

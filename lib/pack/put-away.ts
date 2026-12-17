@@ -1,16 +1,19 @@
 /**
- * The put-away (PUT_AWAY in tunables.ts): the opening run backward. The hand
- * turns into one horizon as the open wrapper rises. The two outer pairs
- * fold behind the figure. When the centre lands, the sleeve gives and the
- * seam closes from its far end to the corner it was pinched at.
- *
- * One function of time places everything. So the move can be finished from
- * wherever it stands at any pace (the pack opened again before it ended),
- * and no beat depends on a value another one left behind.
+ * The hand closes as a single deck, face up. The wrapper catches the
+ * falling stack and its seal follows. The move is a function of time so
+ * a visitor can reopen the pack at any point, including mid-zip.
  */
-import { coastPose, packPose, stackPose, type Pose, type Viewport } from "./layout";
+import {
+  depthOrder,
+  gatherPose,
+  packPose,
+  packUp,
+  stackPose,
+  type Pose,
+  type Viewport,
+} from "./layout";
 import { handRest, tearY, type Rig, type Vec3 } from "./rig";
-import { PACK, PUT_AWAY, TEAR, TIMING } from "./tunables";
+import { PACK, PUT_AWAY, TEAR } from "./tunables";
 
 const W = PACK.width;
 /** The seam counts as torn from this far along it (the corner the hand pinches is not seam). */
@@ -95,7 +98,11 @@ export function planPutAway(rig: Rig, vp: Viewport, from: Pose[]): PutAway {
   const P = PUT_AWAY;
   const pack = packPose(vp);
 
-  const home = from.map((_, i) => stackPose(i, pack));
+  // Preserve the actual order, including a phone fan between two cards.
+  // Rotate their common plane while they close, so corners never cross.
+  const slots = depthOrder(from, pack);
+  const up = packUp(pack);
+  const home = slots.map((slot) => stackPose(slot, pack));
   const flip = rig.flip.map((f) => f.v);
   const grab = rig.grab.map((g) => g.v);
   const fade = rig.opacity.map((o) => o.v);
@@ -107,22 +114,24 @@ export function planPutAway(rig: Rig, vp: Viewport, from: Pose[]): PutAway {
   const apply = (time: number): void => {
     const t = rig.tear;
     rig.resealing = time < whole;
-    // The wrapper comes up from below the frame, quick at first and slowing
-    // into its place: the way it fell, backward.
-    const fall = span(landed - time, TIMING.sleeveAt * landed, TIMING.sleeveFall * landed);
-    rig.withdraw = fall * fall;
+    // Pouch distance is already quadratic in withdrawal. It brakes
+    // just as the falling stack accelerates through the mouth.
+    rig.withdraw = 1 - span(time, P.slideAt, P.slide);
     rig.pouchOpacity = 1;
-
-    // Reverse the turn, then fold down as the foil rises to meet 03.
-    const progress = 1 - span(time, 0, landed);
-    rig.transfer = time > 0 ? progress : 0;
+    rig.transfer = 0;
+    const turn = inOut2(span(time, 0, P.turn));
+    const slide = span(time, P.slideAt, P.slide) ** P.slidePower;
+    const above = P.above * pack.s * (1 - slide);
     const faced = 1 - inOut2(span(time, 0, P.face));
     const shown = out3(span(time, 0, P.show));
     for (let i = 0; i < from.length; i++) {
-      Object.assign(
-        rig.cards[i],
-        progress <= 0 ? home[i] : coastPose(vp, pack, i, progress, from[i]),
-      );
+      const u = span(time, slots[i] * P.stagger, P.gather);
+      const collect = 1 - (1 - u) ** 3 * (1 + 3 * u);
+      const card = rig.cards[i];
+      Object.assign(card, gatherPose(from[i], home[i], pack, collect, turn, 0, turn));
+      card.x += up.x * above * collect;
+      card.y += up.y * above * collect;
+      card.z += up.z * above * collect;
       // A card held turned, or set aside and dimmed, comes back as it travels.
       rig.flip[i].v = flip[i] * faced;
       rig.grab[i].v = grab[i] * faced;
