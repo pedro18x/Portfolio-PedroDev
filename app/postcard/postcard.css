@@ -47,7 +47,7 @@
   pointer-events: none;
   user-select: none;
 }
-.flight-print:active .flight-invitation {
+.flight-paper[data-drawing] + .flight-invitation {
   visibility: hidden;
 }
 .flight-tools {

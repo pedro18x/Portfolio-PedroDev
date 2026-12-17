@@ -162,6 +162,8 @@ export function Sky({
     if (readOnly || pen.current || e.button !== 0 || !e.isPrimary) return;
     if (playing) onEnd();
     e.currentTarget.setPointerCapture(e.pointerId);
+    // Touch browsers can clear :active as soon as the finger moves.
+    e.currentTarget.dataset.drawing = "";
     const rect = e.currentTarget.getBoundingClientRect();
     pen.current = { id: e.pointerId, points: [point(e, rect)], rect };
   }
@@ -181,6 +183,7 @@ export function Sky({
     if (!drag || drag.id !== e.pointerId) return;
     if (e.type === "pointerup") move(e);
     pen.current = null;
+    delete e.currentTarget.dataset.drawing;
     if (e.type !== "pointerup") {
       showPrint(e.currentTarget, lines);
       const last = lines[lines.length - 1];

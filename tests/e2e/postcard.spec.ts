@@ -11,6 +11,8 @@ async function draw(page: Page, touch: boolean) {
     x: box.x + box.width * (0.17 + i / 60),
     y: box.y + box.height * (0.32 + 0.13 * Math.cos(i * 0.25)),
   }));
+  const cue = page.getByText("Drag to draw", { exact: true });
+  await expect(cue).toBeVisible();
   if (touch) {
     const session = await page.context().newCDPSession(page);
     await session.send("Input.dispatchTouchEvent", {
@@ -19,12 +21,14 @@ async function draw(page: Page, touch: boolean) {
     });
     for (const point of points.slice(1))
       await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [point] });
+    await expect(cue).toBeHidden();
     await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
     await session.detach();
   } else {
     await page.mouse.move(points[0].x, points[0].y);
     await page.mouse.down();
     for (const p of points.slice(1)) await page.mouse.move(p.x, p.y);
+    await expect(cue).toBeHidden();
     await page.mouse.up();
   }
   await expect(replay(page)).toBeVisible();
