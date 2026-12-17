@@ -1475,7 +1475,12 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
       img = restStill.current;
       if (!img) turn();
       else if (img.complete && img.naturalWidth > 0) decoded();
-      else img.addEventListener("load", decoded, { once: true });
+      else {
+        img.addEventListener("load", decoded, { once: true });
+        // The resting print is normally hidden. Request it only if the
+        // entrance has actually outlasted the opening shot.
+        img.loading = "eager";
+      }
     };
     // When the push-in has run out on its own clock, which starts with the
     // image (STILL_READY_JS), not at the first paint.
@@ -1615,6 +1620,7 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
                     ref={restStill}
                     className="pack-poster-still"
                     src="/pack-rest.webp"
+                    loading="lazy"
                     alt=""
                     decoding="async"
                     // Low: React would otherwise preload it at the head's
@@ -1628,6 +1634,7 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
                   <img
                     className="pack-poster-still pack-poster-solid"
                     src="/pack-rest.webp"
+                    loading="lazy"
                     alt=""
                     decoding="async"
                     fetchPriority="low"

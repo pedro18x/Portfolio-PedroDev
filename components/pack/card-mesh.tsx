@@ -33,6 +33,7 @@ interface CardMeshProps {
   card: Card;
   rig: Rig;
   textures: CardTextures | null;
+  landscape?: THREE.Texture;
   /** 1 shows the earlier half year on the On GitHub reverse. */
   backRange: 0 | 1;
   detail: PrintDetail | null;
@@ -235,6 +236,7 @@ export function CardMesh({
   card,
   rig,
   textures,
+  landscape,
   backRange,
   detail,
   reducedMotion,
@@ -453,12 +455,18 @@ export function CardMesh({
     const { fan, videos, posters } = textures;
     const large = videos[index];
     const update = () => {
+      const poster = posters[index];
+      // Hold the exact frame the visitor picked up until a sharper
+      // replacement is ready. A small poster would jump back to frame one.
+      const sharp = poster && (poster.image as HTMLImageElement).width > 420;
       const next =
         onTop && large.ready
           ? large.texture
-          : fan.ready && !(onTop && (reducedMotion || !large.video))
-            ? fan.texture
-            : (posters[index] ?? (fan.ready ? fan.texture : null));
+          : onTop && poster && (sharp || reducedMotion)
+            ? poster
+            : fan.ready
+              ? fan.texture
+              : poster;
       if (mats.art.map === next) return;
       mats.art.map = next;
       mats.art.needsUpdate = true;
@@ -467,9 +475,11 @@ export function CardMesh({
     update();
     fan.events.addEventListener("loadeddata", update);
     large.events.addEventListener("loadeddata", update);
+    large.events.addEventListener("posterready", update);
     return () => {
       fan.events.removeEventListener("loadeddata", update);
       large.events.removeEventListener("loadeddata", update);
+      large.events.removeEventListener("posterready", update);
     };
   }, [textures, index, onTop, reducedMotion, mats, invalidate]);
 
@@ -516,17 +526,15 @@ export function CardMesh({
       }
       if (mats.foil) mats.foil.opacity = o;
     }
-    if (!textures) return;
-    const coast =
-      rig.transfer > 0 && Math.cos(rig.cards[index].ry) < 0 ? textures.coast?.[index] : null;
-    if (coast) {
+    if (landscape && rig.transfer > 0 && Math.cos(rig.cards[index].ry) < 0) {
       // The same reverse mesh turns from landscape into a normal card.
       // Never crossfade this temporary print into the calendar or its veil.
-      mats.back.map = coast;
+      mats.back.map = landscape;
       if (inkLayer.current) inkLayer.current.visible = false;
       if (veil.current) veil.current.visible = false;
       return;
     }
+    if (!textures) return;
     // A slow or missing illustration must never leave objects floating on
     // bare paper. A late image invalidates the scene when it lands.
     if (inkLayer.current) inkLayer.current.visible = !!textures.backs[index].userData.hasScene;

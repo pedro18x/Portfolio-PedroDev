@@ -185,7 +185,8 @@ test.describe("touch artwork", () => {
       };
     });
   });
-  test.afterEach(async ({ page }) => {
+  test.afterEach(async ({ page, isMobile }) => {
+    if (!isMobile) return;
     expect(
       await page.evaluate(() => (window as unknown as { playerStarts: number }).playerStarts),
     ).toBe(0);

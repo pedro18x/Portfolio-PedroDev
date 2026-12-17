@@ -58,6 +58,7 @@ export function MiniPrint({ card }: { card: Card }) {
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         src={artSrc(card.artAsset).small}
+        loading="lazy"
         fetchPriority="low"
         alt=""
         width={96}

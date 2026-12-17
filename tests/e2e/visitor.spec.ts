@@ -121,7 +121,10 @@ test("contact explains sending, validates, and preserves a failed message", asyn
   expect(requests).toBe(1);
 });
 
-test("the pack and hand share one loop until a card is picked up", async ({ page, isMobile }) => {
+test("the sealed pack sleeps and the hand shares one loop until pickup", async ({
+  page,
+  isMobile,
+}) => {
   const media = new Set<string>();
   const illustrations = new Set<string>();
   page.on("request", (request) => {
@@ -134,8 +137,7 @@ test("the pack and hand share one loop until a card is picked up", async ({ page
     timeout: 30000,
   });
   await expect(page.locator(".pack-status a")).toHaveCount(0);
-  if (isMobile) expect([...media]).toEqual([]);
-  else await expect.poll(() => [...media]).toEqual(["/art/cover-fan.mp4"]);
+  expect([...media]).toEqual([]);
   await page.getByRole("button", { name: "Open the pack" }).click();
   await expect(page.locator('main[data-phase="hand"]')).toBeVisible({ timeout: 15000 });
   expect([...media]).toEqual(["/art/cover-fan.mp4"]);

@@ -1,8 +1,7 @@
 /**
  * The two foil prints and a small poster for each card.
- * Requested once, all together, as soon as the page's own code runs (the
- * scene's code downloads alongside), so none of them waits in line behind
- * another or behind the scene. The prints come at the canvas's density: the
+ * Give the two prints needed for the entrance priority over the card art.
+ * The prints come at the canvas's density: the
  * smaller "-m" set serves every canvas drawn at 1.5x or less (phones,
  * 1x desktops), the full set only 2x screens.
  * No three.js here: this runs in the first load.
@@ -17,7 +16,7 @@ export interface FirstImages {
   posters: Promise<(HTMLImageElement | null)[]>;
 }
 
-const image = (src: string) =>
+const image = (src: string, priority: "high" | "low") =>
   new Promise<HTMLImageElement | null>((resolve) => {
     const img = new Image();
     // A stalled wrapper or cover request must not hold a card link on the
@@ -30,6 +29,7 @@ const image = (src: string) =>
     const deadline = setTimeout(() => finish(null), 5000);
     img.onload = () => finish(img);
     img.onerror = () => finish(null);
+    img.fetchPriority = priority;
     img.src = src;
   });
 
@@ -39,10 +39,12 @@ export function requestFirstImages(): Promise<FirstImages> {
   pending ??= (() => {
     const m = textureDpr() <= 1.5 ? "-m" : "";
     const prints = Promise.all([
-      image(`/pack-print-front${m}.webp`),
-      image(`/pack-print-back${m}.webp`),
+      image(`/pack-print-front${m}.webp`, "high"),
+      image(`/pack-print-back${m}.webp`, "high"),
     ]);
-    const posters = Promise.all(cards.map((c) => image(artSrc(c.artAsset)[m ? "small" : "cover"])));
+    const posters = Promise.all(
+      cards.map((c) => image(artSrc(c.artAsset)[m ? "small" : "cover"], "low")),
+    );
     return prints.then(([print, backPrint]) => ({ print, backPrint, posters }));
   })();
   return pending;

@@ -912,12 +912,12 @@ function SceneContent({
     !willArrive || (state.phase !== "loading" && state.phase !== "arriving"),
     rig.souvenir,
   );
-  useEffect(() => {
-    rig.coastReady = !!textures.cards?.coast;
+  useLayoutEffect(() => {
+    rig.coastReady = !!textures.coast;
     return () => {
       rig.coastReady = false;
     };
-  }, [rig, textures.cards?.coast]);
+  }, [rig, textures.coast]);
   const [afterReady, setAfterReady] = useState(false);
   const studios = useStudios(afterReady, generation);
   const scene = useThree((s) => s.scene);
@@ -1079,14 +1079,11 @@ function SceneContent({
     [flatFace, bodies],
   );
 
-  // One decoder at a time. A phone can leave the strip asleep behind
-  // the sealed foil until the first pull. Back faces need no decoder.
+  // A single decoder while art can be seen. No need to play a loop
+  // behind the sealed pouch or while reading the reverse.
   const face = state.phase === "inspecting" && state.side === "front" ? state.index : -1;
-  const fan = textures.cards?.fan;
-  const showFan =
-    (state.phase === "sealed" && fan?.video) ||
-    ["tearing", "opening", "hand"].includes(state.phase);
-  const playing = showFan ? fan : textures.cards?.videos[face];
+  const showFan = ["tearing", "opening", "hand"].includes(state.phase);
+  const playing = showFan ? textures.cards?.fan : textures.cards?.videos[face];
   useEffect(() => {
     const connection = (navigator as Navigator & { connection?: { saveData?: boolean } })
       .connection;
@@ -1115,22 +1112,23 @@ function SceneContent({
   useEffect(() => {
     if (face < 0 || !textures.cards || covered) return;
     const t = textures.cards.posters[face];
-    const video = textures.cards.videos[face];
-    if (!t || (t.image as HTMLImageElement).width > 420 || video.ready) return;
+    const loop = textures.cards.videos[face];
+    if (!t || (t.image as HTMLImageElement).width > 420 || loop.ready) return;
     const img = new Image();
     const timer = setTimeout(
       () => {
-        if (video.ready) return;
+        if (loop.ready) return;
         img.onload = () => {
-          if (video.ready) return;
+          if (loop.ready) return;
           t.dispose();
           t.image = img;
           t.needsUpdate = true;
+          loop.events.dispatchEvent(new Event("posterready"));
           invalidate();
         };
         img.src = artSrc(cards[face].artAsset).poster;
       },
-      reducedMotion ? 0 : 600,
+      reducedMotion || (!loop.video && typeof VideoDecoder === "undefined") ? 0 : 600,
     );
     return () => {
       clearTimeout(timer);
@@ -2469,6 +2467,7 @@ function SceneContent({
             card={card}
             rig={rig}
             textures={textures.cards}
+            landscape={textures.coast?.[i]}
             detail={state.phase === "inspecting" && state.index === i ? printDetail : null}
             backRange={card.id === "github" ? calendarRange : 0}
             reducedMotion={reducedMotion}

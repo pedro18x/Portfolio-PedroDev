@@ -37,8 +37,6 @@ export interface PouchTextures {
 export interface CardTextures {
   /** Five small panels in one video frame, in collector order. */
   fan: ArtLoop;
-  /** One image and GPU allocation, five differently cropped views. */
-  coast: THREE.Texture[] | null;
   /** One looping, muted video per card (may still be loading). */
   videos: ArtLoop[];
   /** The poster frame of each video: the art until the video has a frame. */
@@ -67,6 +65,8 @@ export interface CardTextures {
 }
 
 export interface PackTextures {
+  /** One image and GPU allocation, five differently cropped views. */
+  coast: THREE.Texture[] | null;
   pouch: PouchTextures | null;
   cards: CardTextures | null;
 }
@@ -135,6 +135,7 @@ export function usePackTextures(
   const gl = useThree((s) => s.gl);
   const invalidate = useThree((s) => s.invalidate);
   const [pouch, setPouch] = useState<PouchTextures | null>(null);
+  const [landscape, setLandscape] = useState<THREE.Texture[] | null>(null);
   const [cardTex, setCardTex] = useState<CardTextures | null>(null);
   const mayDraw = useRef(cardsMayDraw);
   const resume = useRef<(() => void) | null>(null);
@@ -190,17 +191,8 @@ export function usePackTextures(
       setPouch(pouchMade);
       invalidate();
 
-      // Stage two: the cards, once the entrance is over, one texture per idle
-      // slot, each uploaded as it is drawn so no single frame pays for all of them.
-      // The small posters load in parallel. Use them until the cards
-      // actually come out, including when a browser blocks autoplay.
-      if (!mayDraw.current)
-        await new Promise<void>((resolve) => {
-          resume.current = resolve;
-        });
-      resume.current = null;
-      if (!alive) return;
-      const small = dpr <= 1.5 ? "-m" : "";
+      // A first tap can beat the card drawings. The reverse sheet is a
+      // single upload, independent of those drawings and ready during arrival.
       // Fetch only the print cut for this stage. A resize within one
       // composition is free. On rotation keep the last sheet until its
       // replacement is ready, and discard late responses from old sizes.
@@ -223,16 +215,25 @@ export function usePackTextures(
           return tile;
         });
         gl.initTexture(sheet);
-        if (cardsMade) {
-          cardsMade = { ...cardsMade, coast };
-          setCardTex(cardsMade);
-          invalidate();
-        }
+        setLandscape(coast);
+        invalidate();
       };
       void loadCoast();
       stopWatching = store.subscribe((state, last) => {
         if (state.size !== last.size) void loadCoast();
       });
+
+      // Stage two: the cards, once the entrance is over, one texture per idle
+      // slot, each uploaded as it is drawn so no single frame pays for all of them.
+      // The small posters load in parallel. Use them until the cards
+      // actually come out, including when a browser blocks autoplay.
+      if (!mayDraw.current)
+        await new Promise<void>((resolve) => {
+          resume.current = resolve;
+        });
+      resume.current = null;
+      if (!alive) return;
+      const small = dpr <= 1.5 ? "-m" : "";
       image("/backs/kite.webp").then((sail) => {
         if (!alive || !sail) return;
         kite = new THREE.Texture(sail);
@@ -355,7 +356,6 @@ export function usePackTextures(
       };
       const posters = images.map((img) => (img ? posterTexture(img) : null));
       cardsMade = {
-        coast,
         fan,
         videos,
         posters,
@@ -395,5 +395,5 @@ export function usePackTextures(
     };
   }, [gl, invalidate, github, souvenir, store]);
 
-  return { pouch, cards: cardTex };
+  return { pouch, cards: cardTex, coast: landscape };
 }

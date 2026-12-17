@@ -100,6 +100,12 @@ test("the first tap on the pack during the invitation opens it", async ({ page, 
   if (isMobile) await page.touchscreen.tap(width / 2, height / 2);
   else await page.mouse.click(width / 2, height / 2);
   await expect(page.locator('main[data-phase="opening"]')).toBeVisible();
+  // Only the complete landscape can be held. An early tap used to get
+  // the emergency deal while the unrelated card faces were still drawing.
+  await page.keyboard.down("Space");
+  await page.waitForTimeout(3800);
+  expect(await page.locator("main").getAttribute("data-phase")).toBe("opening");
+  await page.keyboard.up("Space");
   await expect(page.locator('main[data-phase="hand"]')).toBeVisible();
 });
 

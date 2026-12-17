@@ -71,7 +71,8 @@ export class ArtLoop {
     void video.play().catch(() => {});
     const native = typeof video.requestVideoFrameCallback === "function";
     const draw = () => {
-      if (!video.paused && this.ready) invalidate();
+      if (video.paused) return;
+      if (this.ready) invalidate();
       handle = native ? video.requestVideoFrameCallback(draw) : requestAnimationFrame(draw);
     };
     let handle = native ? video.requestVideoFrameCallback(draw) : requestAnimationFrame(draw);
