@@ -467,7 +467,7 @@ const CONTROLS_HALF_PX = 180;
  * Where the non-selected cards rest while one is inspected: small (.28 of
  * print scale against .9 for the lifted card), two either side of the
  * controls along the bottom edge with their top quarter peeking in, at 55%
- * opacity; below the edge where the controls span the screen.
+ * opacity. Phone neighbours travel out to either side of the selected card.
  */
 export function recededPose(vp: Viewport, i: number, selected: number): Pose {
   const m = metrics(vp);
@@ -476,6 +476,19 @@ export function recededPose(vp: Viewport, i: number, selected: number): Pose {
   const depth = (CAMERA.distance - z) / CAMERA.distance;
   const inspect = inspectPose(vp);
   const inspectDepth = (CAMERA.distance - inspect.z) / CAMERA.distance;
+  if (m.mobile) {
+    // Keep the cards in reading order and on the same horizontal rail.
+    // A later pick can then enter from the thumb's direction without
+    // crossing the controls, even when a flip interrupts a step.
+    const sign = Math.sign(i - selected);
+    const s = inspect.s * 0.82 * (depth / inspectDepth);
+    return pose({
+      x: sign * (vp.width * 0.5 * m.wpp * depth + CARD.width * s * 0.6),
+      y: inspect.y * (depth / inspectDepth),
+      z,
+      s,
+    });
+  }
   const s = inspect.s * (0.28 / 0.9) * (depth / inspectDepth);
   const apparentW = (CARD.width * s) / depth;
   const apparentH = (CARD.height * s) / depth;
@@ -484,12 +497,11 @@ export function recededPose(vp: Viewport, i: number, selected: number): Pose {
   const d = j - (n - 1) / 2;
   const spacing = Math.min(apparentW * 1.2, ((vp.width - 32) * m.wpp) / n);
   // The controls own the bottom centre: the others rest in two pairs either
-  // side of them. On a phone the row spans the screen, so they rest just
-  // below the edge instead.
-  const aside = !m.mobile && vp.width >= 900 && vp.height > SHORT_SCREEN_MAX_HEIGHT;
+  // side of them. When the tray cannot fit, park them below the edge.
+  const aside = vp.width >= 900 && vp.height > SHORT_SCREEN_MAX_HEIGHT;
   const clear = (CONTROLS_HALF_PX + 24) * m.wpp + apparentW / 2;
   const x = aside ? Math.sign(d) * (clear + (Math.abs(d) - 0.5) * spacing) : d * spacing;
-  const peek = m.mobile || !aside ? -0.04 : 0.26; // fraction of the card above the bottom edge
+  const peek = aside ? 0.26 : -0.04; // fraction of the card above the bottom edge
   return pose({
     x: x * depth,
     y: (-(vp.height / 2) * m.wpp - apparentH * (0.5 - peek)) * depth,
