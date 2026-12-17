@@ -51,8 +51,16 @@ function showPrint(svg: SVGSVGElement, lines: Flight) {
   }
 }
 
-// Follow the actual ink curve at a constant speed with soft starts and stops.
-// Between separate pen strokes the kite travels without leaving a mark.
+// Ease just the ends of a stroke. The middle follows the ink at a
+// steady pace, including around tight loops. The pen lifts between marks.
+function strokeProgress(t: number) {
+  const ramp = 0.13;
+  const end = Math.min(t, 1 - t);
+  if (end >= ramp) return (t - ramp / 2) / (1 - ramp);
+  const eased = (end * end) / (2 * ramp * (1 - ramp));
+  return t < 0.5 ? eased : 1 - eased;
+}
+
 function replay(svg: SVGSVGElement, lines: Flight, done: () => void) {
   const ink = svg.querySelector<SVGPathElement>("[data-ink]")!;
   const measure = svg.querySelector<SVGPathElement>("[data-measure]")!;
@@ -61,25 +69,30 @@ function replay(svg: SVGSVGElement, lines: Flight, done: () => void) {
     const d = inkPath(line);
     measure.setAttribute("d", d);
     const from = i ? lines[i - 1][lines[i - 1].length - 1] : line[0];
-    const travel = Math.min(160, distance(from, line[0]));
+    const gap = distance(from, line[0]);
+    const travel = gap ? clamp(65 + 0.45 * gap, 95, 330) : 0;
     const start = total + travel;
     const length = measure.getTotalLength();
-    total = start + length;
-    return { d, start, length, end: total, from, to: line[0], travel };
+    // Give punctuation time to register even beside a long flourish.
+    const write = Math.max(155, length * 1.08);
+    total = start + write;
+    return { d, start, length, write, end: total, from, to: line[0], travel, gap };
   });
   let id = 0,
     current = -1;
   const start = performance.now();
-  const duration = total < 30 ? 220 : clamp(total * 1.15, 1000, 4300);
+  const duration = clamp(total, parts.length === 1 && parts[0].length < 30 ? 220 : 540, 4300);
   function fly(now: number) {
     const t = clamp((now - start) / duration, 0, 1);
-    const pos = Math.min(total, total * (t - 0.052 * Math.sin(2 * Math.PI * t)));
+    const pos = total * t;
     const i = parts.findIndex((part) => part.end >= pos);
     const part = parts[i];
-    const progress = pos - part.start;
+    const elapsed = pos - part.start;
     if (current !== i) {
       current = i;
-      measure.setAttribute("d", part.d);
+      // A zero-length dash with a round cap would print the next dot
+      // while the sail is still in the air.
+      measure.removeAttribute("d");
       ink.setAttribute(
         "d",
         parts
@@ -88,17 +101,25 @@ function replay(svg: SVGSVGElement, lines: Flight, done: () => void) {
           .join(""),
       );
     }
-    let tip: Point;
-    if (progress < 0) {
-      const r = 1 + progress / part.travel;
-      tip = {
-        x: part.from.x + (part.to.x - part.from.x) * r,
-        y: part.from.y + (part.to.y - part.from.y) * r,
+    if (elapsed < 0) {
+      const r = 1 + elapsed / part.travel;
+      const glide = r * r * (3 - 2 * r);
+      const arc = 4 * glide * (1 - glide);
+      const dx = part.to.x - part.from.x;
+      const tip = {
+        x: part.from.x + dx * glide,
+        y: part.from.y + (part.to.y - part.from.y) * glide - Math.min(54, part.gap * 0.17) * arc,
       };
-    } else tip = measure.getPointAtLength(progress);
-    measure.style.strokeDasharray = Math.max(0, progress) + " " + (part.length + 1);
-    const before = measure.getPointAtLength(Math.max(0, progress - 16));
-    sailAt(svg, tip, 0, clamp(tip.x - before.x, -16, 16));
+      sailAt(svg, tip, 0, clamp(dx * 0.12, -18, 18) * arc);
+    } else {
+      if (!measure.hasAttribute("d")) measure.setAttribute("d", part.d);
+      const progress = part.length * strokeProgress(clamp(elapsed / part.write, 0, 1));
+      const tip = measure.getPointAtLength(progress);
+      const before = measure.getPointAtLength(Math.max(0, progress - 16));
+      const level = Math.min(1, (part.length - progress) / 16);
+      measure.style.strokeDasharray = progress + " " + (part.length + 1);
+      sailAt(svg, tip, 0, clamp(tip.x - before.x, -16, 16) * level);
+    }
     if (t < 1) id = requestAnimationFrame(fly);
     else done();
   }
@@ -131,12 +152,15 @@ export function Sky({
 }) {
   const [cursor, setCursor] = useState({ x: 504, y: 350 });
   const pen = useRef<Pen | null>(null);
+  const bank = useRef(0);
   useLayoutEffect(() => {
     const svg = paper.current!;
     if (readOnly && pen.current) {
       pen.current = null;
       delete svg.dataset.drawing;
     }
+    const tilt = bank.current;
+    bank.current = 0;
     showPrint(svg, lines);
     if (!lines.length) return;
     const motion = matchMedia("(prefers-reduced-motion: reduce)");
@@ -156,14 +180,15 @@ export function Sky({
     if (motion.matches) return sailAt(svg, tip, 1, 0, landing);
     let id = 0;
     const start = performance.now();
+    const duration = clamp(360 + distance(tip, landing) * 0.86, 480, 790);
     const lift = (now: number) => {
       if (pen.current) return;
-      const t = clamp((now - start) / 740, 0, 1);
+      const t = clamp((now - start) / duration, 0, 1);
       sailAt(
         svg,
         tip,
         (1 - Math.cos(Math.PI * (1 - (1 - t) ** 2))) / 2,
-        14 * Math.sin(Math.PI * t),
+        tilt * (1 - t) ** 4 + 14 * Math.sin(Math.PI * t) ** 2,
         landing,
       );
       if (t < 1) id = requestAnimationFrame(lift);
@@ -183,6 +208,7 @@ export function Sky({
     if (playing) onEnd();
     // Touch browsers can clear :active as soon as the finger moves.
     paper.current!.dataset.drawing = String(drag.id);
+    bank.current = 0;
     pen.current = drag;
   }
 
@@ -192,7 +218,8 @@ export function Sky({
     drag.points.push(p);
     if (drag.points.length > 1000) drag.points = drag.points.filter((_, i) => i % 2 === 0);
     showPrint(paper.current!, [...lines, drag.points]);
-    sailAt(paper.current!, p, 0, clamp((p.x - prev.x) * 0.9, -22, 22));
+    bank.current = clamp((p.x - prev.x) * 0.9, -22, 22);
+    sailAt(paper.current!, p, 0, bank.current);
   }
 
   function end(commit: boolean) {
@@ -202,6 +229,7 @@ export function Sky({
     const svg = paper.current!;
     delete svg.dataset.drawing;
     if (commit) return onStroke(drag.points);
+    bank.current = 0;
     showPrint(svg, lines);
     const tip = lines.at(-1)?.at(-1);
     if (tip) sailAt(svg, tip, 1, 0, openSky(lines, tip));
