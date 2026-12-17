@@ -109,6 +109,8 @@ export interface SceneProps {
   dispatch: Dispatch<PackEvent>;
   rig: Rig;
   reducedMotion: boolean;
+  /** Hold the artwork without stopping card manipulation or muting sound. */
+  artPaused: boolean;
   /** The text collection covers the scene without changing its phase. */
   covered: boolean;
   /** The calendar day currently shown (owned by the HTML layer). Weeks are columns of the shown range. */
@@ -882,6 +884,7 @@ function SceneContent({
   rig,
   reducedMotion,
   covered,
+  artPaused,
   github,
   calendar,
   calendarRange,
@@ -1087,7 +1090,7 @@ function SceneContent({
   useEffect(() => {
     const connection = (navigator as Navigator & { connection?: { saveData?: boolean } })
       .connection;
-    if (!playing || reducedMotion || covered || connection?.saveData) return;
+    if (!playing || reducedMotion || covered || artPaused || connection?.saveData) return;
     let stop: (() => void) | undefined;
     const onVisibility = () => {
       stop?.();
@@ -1100,7 +1103,7 @@ function SceneContent({
       document.removeEventListener("visibilitychange", onVisibility);
       stop?.();
     };
-  }, [playing, reducedMotion, covered, invalidate]);
+  }, [playing, reducedMotion, covered, artPaused, invalidate]);
 
   const picked = state.phase === "inspecting" ? state.index : -1;
   useEffect(() => {
@@ -2471,7 +2474,7 @@ function SceneContent({
             detail={state.phase === "inspecting" && state.index === i ? printDetail : null}
             backRange={card.id === "github" ? calendarRange : 0}
             reducedMotion={reducedMotion}
-            covered={covered}
+            covered={covered || artPaused}
             env={card.rarity === "special" ? (studios.special ?? studios.pouch) : null}
             body={bodies[i]}
             flat={flatFace}

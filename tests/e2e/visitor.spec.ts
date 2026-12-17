@@ -1,12 +1,13 @@
 import { expect, test } from "@playwright/test";
 
-test("an open card keeps only sound in the header and the list stays accessible from the fan", async ({
+test("an open card keeps its playback controls together and the list stays accessible from the fan", async ({
   page,
 }) => {
   await page.goto("/?card=interests");
   const header = page.locator(".pack-status");
   await expect(page.getByRole("button", { name: "Turn back", exact: true })).toBeVisible();
-  await expect(header.getByRole("button")).toHaveCount(1);
+  await expect(header.getByRole("button")).toHaveCount(2);
+  await expect(header.getByRole("button", { name: "Pause artwork" })).toBeVisible();
   await expect(header.getByRole("button", { name: "Sound" })).toBeVisible();
   await expect(header.getByRole("link")).toHaveCount(0);
   await expect(page.locator(".pack-backdrop")).toHaveCSS("opacity", "0");
@@ -75,6 +76,7 @@ test("artwork pauses for reduced motion and the text view, then resumes", async 
   await page.goto("/?card=learning");
   await expect(page.getByRole("button", { name: "Turn back" })).toBeAttached();
   await expect.poll(playing, { timeout: 30000 }).toEqual([]);
+  await expect(page.getByRole("button", { name: "Pause artwork" })).toHaveCount(0);
   await page.emulateMedia({ reducedMotion: "no-preference" });
   // Reading the reverse and the list should both leave all loops asleep.
   await expect.poll(playing).toEqual([]);
@@ -82,7 +84,13 @@ test("artwork pauses for reduced motion and the text view, then resumes", async 
   await expect
     .poll(playing)
     .toEqual([isMobile ? "frames" : expect.stringMatching(/lecture(-60)?\.(mp4|webm)$/)]);
+  await page.getByRole("button", { name: "Pause artwork" }).press("Space");
+  await expect.poll(playing).toEqual([]);
+  await expect(page.getByRole("button", { name: "Turn card", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Put back", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Resume artwork" })).toBeVisible();
+  await expect.poll(playing).toEqual([]);
+  await page.getByRole("button", { name: "Resume artwork" }).click();
   await expect.poll(playing).toEqual([isMobile ? "frames" : "/art/cover-fan.mp4"]);
   await page.getByRole("button", { name: "View as a list" }).click();
   await expect.poll(playing).toEqual([]);

@@ -56,7 +56,7 @@ import {
   warmAudio,
 } from "@/lib/pack/sound";
 import { BACK_RATE, MIX } from "@/lib/pack/sound-levels";
-import { ArrowLeft, ArrowRight } from "lucide-react";
+import { ArrowLeft, ArrowRight, Pause, Play } from "lucide-react";
 import { SendHalf } from "./send-half";
 import { SoundToggle } from "./sound-toggle";
 import { Identity, MiniPrint } from "./collection-tools";
@@ -220,6 +220,7 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
   const [webgl, setWebgl] = useState<"unknown" | "yes" | "no">("unknown");
   const [SceneView, setSceneView] = useState<SceneComponent | null>(null);
   const [reducedMotion, setReducedMotion] = useState(false);
+  const [artPaused, setArtPaused] = useState(false);
   const [landscape, setLandscape] = useState(false);
   const [narrow, setNarrow] = useState(false);
   /** A touch screen, whatever its width (a phone held sideways gets the wide layout). */
@@ -1676,6 +1677,7 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
                 rig={rig}
                 reducedMotion={reducedMotion}
                 covered={listOpen}
+                artPaused={artPaused}
                 calendar={calendar}
                 calendarRange={calendarRange}
                 onCalendar={onCalendar}
@@ -2136,6 +2138,23 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
                 Back to the pack
               </button>
             )}
+            {!listShown &&
+              !reducedMotion &&
+              (state.phase === "hand" || state.phase === "inspecting") && (
+                <button
+                  type="button"
+                  className="press flex min-h-11 min-w-11 items-center justify-center text-[#6a6e69]"
+                  aria-label={artPaused ? "Resume artwork" : "Pause artwork"}
+                  title={artPaused ? "Resume artwork" : "Pause artwork"}
+                  onClick={() => setArtPaused((paused) => !paused)}
+                >
+                  {artPaused ? (
+                    <Play size={16} strokeWidth={1.7} aria-hidden="true" />
+                  ) : (
+                    <Pause size={16} strokeWidth={1.7} aria-hidden="true" />
+                  )}
+                </button>
+              )}
             {soundToggle}
           </div>
         </div>
