@@ -2,14 +2,13 @@
 
 import Link from "next/link";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Heart, PenLine, RotateCcw, SkipForward, Undo2 } from "lucide-react";
+import { ArrowLeft, PenLine, RotateCcw, SkipForward, Undo2 } from "lucide-react";
 import { Identity } from "@/components/pack/collection-tools";
 import { ShareLink } from "@/components/pack/share-link";
 import {
   printFlight,
   decodeFlight,
   encodeFlight,
-  heart,
   MAX_STROKES,
   type Flight,
   type Point,
@@ -23,7 +22,7 @@ export function Postcard() {
   const [playing, setPlaying] = useState(false);
   const [notice, setNotice] = useState("");
   const endReplay = useCallback(() => setPlaying(false), []);
-  const actions = useRef<HTMLDivElement>(null);
+  const paper = useRef<SVGSVGElement>(null);
   const lines = useMemo(() => (received ? strokes : printFlight(strokes)), [received, strokes]);
   const empty = !lines.length;
   const full = lines.length === MAX_STROKES;
@@ -52,10 +51,10 @@ export function Postcard() {
     };
   }, []);
 
-  function draw(stroke: Point[], play = false) {
+  function draw(stroke: Point[]) {
     setStrokes([...strokes, stroke]);
     setNotice("");
-    setPlaying(play && !still);
+    setPlaying(false);
   }
 
   function fresh() {
@@ -64,9 +63,7 @@ export function Postcard() {
     setReceived(false);
     setPlaying(false);
     setNotice("");
-    requestAnimationFrame(() =>
-      actions.current?.querySelector("button")?.focus({ preventScroll: true }),
-    );
+    requestAnimationFrame(() => paper.current?.focus({ preventScroll: true }));
   }
 
   return (
@@ -86,6 +83,7 @@ export function Postcard() {
       <div className="flight-table">
         <div className="flight-print">
           <Sky
+            paper={paper}
             lines={lines}
             playing={playing}
             readOnly={received || full}
@@ -99,28 +97,16 @@ export function Postcard() {
           )}
         </div>
         <div className="flight-tools">
+          {empty && (
+            <span className="flight-keys" aria-hidden="true">
+              Arrows move · Space draws
+            </span>
+          )}
           <p className="flight-notice" role="status">
             {notice || (full && !received ? "Undo to draw more." : "")}
           </p>
-          <div ref={actions} className="flight-actions">
-            {empty ? (
-              <button
-                className="pack-pill"
-                type="button"
-                onClick={() => {
-                  draw(heart(), true);
-                  requestAnimationFrame(() =>
-                    actions.current
-                      ?.querySelector<HTMLButtonElement>(
-                        still ? "button:last-of-type" : "[data-replay]",
-                      )
-                      ?.focus({ preventScroll: true }),
-                  );
-                }}
-              >
-                <Heart size={16} aria-hidden /> Fly a heart
-              </button>
-            ) : (
+          <div className="flight-actions">
+            {!empty && (
               <>
                 {!received && (
                   <button

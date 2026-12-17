@@ -4,7 +4,7 @@
 
 ![Interests, the drawing cue and a received postcard](evidence/draw-with-the-kite.webp)
 
-The back of Interests opens a single postcard. Drag to draw, tap to leave a small heart, or choose “Fly a heart” with the keyboard. “Share replay” appears after the first mark. Reduced motion shows the finished drawing immediately.
+The back of Interests opens a single postcard. Drag to draw or tap to dot the paper. With the keyboard, move with the arrows and press Space to start or finish a stroke. “Share replay” appears after the first mark. Reduced motion shows the finished drawing immediately.
 
 The drawing lives in the link after `/postcard#`. Anyone with that link can view it. The print holds up to 32 strokes and 480 points. Undo works from the original pen samples. Existing `/kite` links still open the two printed halves.
 

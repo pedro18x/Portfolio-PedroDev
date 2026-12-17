@@ -1,5 +1,12 @@
-import { useLayoutEffect, useRef, type PointerEvent } from "react";
-import { distance, heart, inkPath, openSky, type Flight, type Point } from "@/lib/pack/flight";
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent,
+  type RefObject,
+} from "react";
+import { distance, inkPath, openSky, type Flight, type Point } from "@/lib/pack/flight";
 
 const home = { x: 724, y: 240 };
 const hand = "M146 856";
@@ -63,7 +70,7 @@ function replay(svg: SVGSVGElement, lines: Flight, done: () => void) {
   let id = 0,
     current = -1;
   const start = performance.now();
-  const duration = clamp(total * 1.15, 1000, 4300);
+  const duration = total < 30 ? 220 : clamp(total * 1.15, 1000, 4300);
   function fly(now: number) {
     const t = clamp((now - start) / duration, 0, 1);
     const pos = Math.min(total, total * (t - 0.052 * Math.sin(2 * Math.PI * t)));
@@ -99,23 +106,37 @@ function replay(svg: SVGSVGElement, lines: Flight, done: () => void) {
   return () => cancelAnimationFrame(id);
 }
 
+type Pen = { points: Point[] } & ({ id: "keyboard" } | { id: number; rect: DOMRect });
+const directions: Record<string, Point> = {
+  ArrowLeft: { x: -1, y: 0 },
+  ArrowRight: { x: 1, y: 0 },
+  ArrowUp: { x: 0, y: -1 },
+  ArrowDown: { x: 0, y: 1 },
+};
+
 export function Sky({
+  paper,
   lines,
   playing,
   readOnly,
   onStroke,
   onEnd,
 }: {
+  paper: RefObject<SVGSVGElement>;
   lines: Flight;
   playing: boolean;
   readOnly: boolean;
   onStroke: (line: Point[]) => void;
   onEnd: () => void;
 }) {
-  const paper = useRef<SVGSVGElement>(null);
-  const pen = useRef<{ id: number; points: Point[]; rect: DOMRect } | null>(null);
+  const [cursor, setCursor] = useState({ x: 504, y: 350 });
+  const pen = useRef<Pen | null>(null);
   useLayoutEffect(() => {
     const svg = paper.current!;
+    if (readOnly && pen.current) {
+      pen.current = null;
+      delete svg.dataset.drawing;
+    }
     showPrint(svg, lines);
     if (!lines.length) return;
     const motion = matchMedia("(prefers-reduced-motion: reduce)");
@@ -149,7 +170,7 @@ export function Sky({
     };
     id = requestAnimationFrame(lift);
     return () => cancelAnimationFrame(id);
-  }, [lines, playing, onEnd]);
+  }, [lines, playing, onEnd, paper, readOnly]);
 
   function point(e: PointerEvent, rect: DOMRect) {
     return {
@@ -158,57 +179,90 @@ export function Sky({
     };
   }
 
-  function begin(e: PointerEvent<SVGSVGElement>) {
-    if (readOnly || pen.current || e.button !== 0 || !e.isPrimary) return;
+  function start(drag: Pen) {
     if (playing) onEnd();
-    e.currentTarget.setPointerCapture(e.pointerId);
     // Touch browsers can clear :active as soon as the finger moves.
-    e.currentTarget.dataset.drawing = "";
-    const rect = e.currentTarget.getBoundingClientRect();
-    pen.current = { id: e.pointerId, points: [point(e, rect)], rect };
+    paper.current!.dataset.drawing = String(drag.id);
+    pen.current = drag;
   }
-  function move(e: PointerEvent<SVGSVGElement>) {
-    const drag = pen.current;
-    if (!drag || e.pointerId !== drag.id) return;
-    const p = point(e, drag.rect),
-      prev = drag.points[drag.points.length - 1];
+
+  function extend(drag: Pen, p: Point) {
+    const prev = drag.points[drag.points.length - 1];
     if (distance(p, prev) < (drag.points.length === 1 ? 10 : 4)) return;
     drag.points.push(p);
     if (drag.points.length > 1000) drag.points = drag.points.filter((_, i) => i % 2 === 0);
-    showPrint(e.currentTarget, [...lines, drag.points]);
-    sailAt(e.currentTarget, p, 0, clamp((p.x - prev.x) * 0.9, -22, 22));
+    showPrint(paper.current!, [...lines, drag.points]);
+    sailAt(paper.current!, p, 0, clamp((p.x - prev.x) * 0.9, -22, 22));
+  }
+
+  function end(commit: boolean) {
+    const drag = pen.current;
+    if (!drag) return;
+    pen.current = null;
+    const svg = paper.current!;
+    delete svg.dataset.drawing;
+    if (commit) return onStroke(drag.points);
+    showPrint(svg, lines);
+    const tip = lines.at(-1)?.at(-1);
+    if (tip) sailAt(svg, tip, 1, 0, openSky(lines, tip));
+  }
+
+  function begin(e: PointerEvent<SVGSVGElement>) {
+    if (readOnly || e.button !== 0 || !e.isPrimary) return;
+    if (pen.current?.id === "keyboard") end(false);
+    if (pen.current) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const rect = e.currentTarget.getBoundingClientRect();
+    start({ id: e.pointerId, points: [point(e, rect)], rect });
+  }
+  function move(e: PointerEvent<SVGSVGElement>) {
+    const drag = pen.current;
+    if (drag?.id === e.pointerId) extend(drag, point(e, drag.rect));
   }
   function finish(e: PointerEvent<SVGSVGElement>) {
-    const drag = pen.current;
-    if (!drag || drag.id !== e.pointerId) return;
+    if (pen.current?.id !== e.pointerId) return;
     if (e.type === "pointerup") move(e);
-    pen.current = null;
-    delete e.currentTarget.dataset.drawing;
-    if (e.type !== "pointerup") {
-      showPrint(e.currentTarget, lines);
-      const last = lines[lines.length - 1];
-      if (last)
-        sailAt(e.currentTarget, last[last.length - 1], 1, 0, openSky(lines, last[last.length - 1]));
-      return;
+    end(e.type === "pointerup");
+  }
+
+  function steer(e: KeyboardEvent<SVGSVGElement>) {
+    const drag = pen.current;
+    if (readOnly || e.metaKey || e.altKey || e.ctrlKey || (drag && drag.id !== "keyboard")) return;
+    const direction = directions[e.key];
+    if (direction) {
+      e.preventDefault();
+      const next = {
+        x: clamp(cursor.x + 24 * direction.x, 8, 1000),
+        y: clamp(cursor.y + 24 * direction.y, 8, 1092),
+      };
+      setCursor(next);
+      if (drag) extend(drag, next);
+    } else if (e.key === " " || e.key === "Enter") {
+      e.preventDefault();
+      if (e.repeat) return;
+      if (drag) end(true);
+      else start({ id: "keyboard", points: [cursor] });
+    } else if (e.key === "Escape" && drag) {
+      e.preventDefault();
+      end(false);
     }
-    const p = drag.points[0];
-    onStroke(
-      drag.points.length === 1
-        ? heart(clamp(p.x, 90, 918), clamp(p.y, 90, 1010), 4.5)
-        : drag.points,
-    );
   }
 
   return (
     <svg
       ref={paper}
       viewBox="0 0 1008 1100"
-      role="img"
+      role={readOnly ? "img" : "application"}
+      tabIndex={readOnly ? undefined : 0}
       aria-label={
-        lines.length
+        readOnly
           ? "A kite traces a drawing over Pedro and the lighthouse."
-          : "Pedro flies a yellow kite over the bay. Drag to draw, or tap for a small heart."
+          : "Draw with the kite. Drag to draw or tap to dot. Arrow keys move the pen. Space starts or finishes a stroke. Escape cancels it."
       }
+      onKeyDown={steer}
+      onBlur={() => {
+        if (pen.current?.id === "keyboard") end(true);
+      }}
       className="flight-paper"
       data-locked={readOnly || undefined}
       onPointerDown={begin}
@@ -265,6 +319,13 @@ export function Sky({
         ))}
         <image href="/backs/kite.webp" x="-61" y="-45" width="122" height="167" />
       </g>
+      {!readOnly && (
+        <g data-cursor="" transform={`translate(${cursor.x} ${cursor.y})`} aria-hidden="true">
+          <circle r="19" fill="none" stroke="#f9faf3" strokeWidth="11" />
+          <circle r="19" fill="none" stroke="#53204e" strokeWidth="5" />
+          <circle r="6" fill="#53204e" />
+        </g>
+      )}
     </svg>
   );
 }

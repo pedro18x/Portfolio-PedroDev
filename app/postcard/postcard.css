@@ -47,11 +47,41 @@
   pointer-events: none;
   user-select: none;
 }
+.flight-paper:focus-visible + .flight-invitation,
 .flight-paper[data-drawing] + .flight-invitation {
   visibility: hidden;
 }
 .flight-tools {
   position: relative;
+  min-width: min(100%, 200px);
+}
+.flight-keys {
+  display: none;
+  position: absolute;
+  inset: 0;
+  align-items: center;
+  justify-content: center;
+  color: #613b5b;
+  font-size: 14px;
+}
+.flight-paper:focus:not(:focus-visible) {
+  outline: none;
+}
+.flight-paper:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 4px;
+}
+.flight-paper [data-cursor] {
+  display: none;
+}
+.flight-paper:focus-visible [data-cursor] {
+  display: block;
+}
+.flight-paper[data-drawing="keyboard"] [data-cursor] circle:last-child {
+  r: 15px;
+}
+.flight-table:has(.flight-paper:focus-visible) .flight-keys {
+  display: flex;
 }
 .flight-notice {
   position: absolute;
@@ -85,6 +115,7 @@
   filter: drop-shadow(-5px 11px 7px #39143629);
 }
 .flight-actions {
+  min-height: 44px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -133,7 +164,18 @@
     justify-items: center;
   }
   .flight-print {
-    grid-area: 1/1/2/2;
+    display: contents;
+  }
+  .flight-invitation,
+  .flight-tools {
+    grid-area: 1/2;
+  }
+  .flight-invitation {
+    position: static;
+    transform: none;
+  }
+  .flight-paper {
+    grid-area: 1/1;
     width: min(40vw, (100dvh - 100px) * 1008/1100);
   }
 

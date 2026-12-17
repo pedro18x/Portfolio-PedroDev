@@ -1,9 +1,20 @@
 import { expect, test } from "@playwright/test";
-import { printFlight, decodeFlight, encodeFlight, heart, MAX_STROKES } from "../../lib/pack/flight";
+import {
+  printFlight,
+  decodeFlight,
+  encodeFlight,
+  inkPath,
+  MAX_STROKES,
+} from "../../lib/pack/flight";
 
 test("the print and its replay have identical curves, including separate strokes", () => {
   const flight = printFlight([
-    heart(),
+    [
+      { x: 90, y: 610 },
+      { x: 420, y: 98 },
+      { x: 648, y: 525 },
+      { x: 891, y: 208 },
+    ],
     [
       { x: 0, y: 0 },
       { x: 1008, y: 1100 },
@@ -14,6 +25,14 @@ test("the print and its replay have identical curves, including separate strokes
     { x: 0, y: 0 },
     { x: 1008, y: 1100 },
   ]);
+});
+
+test("a dot stays at the tapped point and travels in a six-character stroke", () => {
+  const dot = printFlight([[{ x: 236, y: 427 }]]);
+  expect(encodeFlight(dot)).toHaveLength(6);
+  expect(decodeFlight(encodeFlight(dot))).toEqual(dot);
+  expect(dot[0][0]).toEqual(dot[0][1]);
+  expect(inkPath(dot[0])).toContain("a3.5");
 });
 
 test("even a full postcard fits in a link and preserves each stroke's two ends", () => {

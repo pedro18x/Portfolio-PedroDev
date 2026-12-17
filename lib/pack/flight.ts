@@ -49,6 +49,8 @@ export function distance(a: Point, b: Point) {
 // Discard samples close to a straight line. Preserve corners, reversals and
 // both ends of every stroke, even when a very long drawing fills the link.
 function simplify(points: Point[], tolerance: number) {
+  // A tap uses two coincident endpoints in the existing link format.
+  if (points.length === 1) return [points[0], points[0]];
   const result = [points[0]];
   for (let i = 1; i < points.length - 1; i++) {
     const a = result[result.length - 1],
@@ -91,6 +93,10 @@ export function printFlight(strokes: Flight): Flight {
 export function inkPath(points: Point[]) {
   const first = points[0];
   let path = "M" + first.x + " " + first.y;
+  // The two round strokes overlap at the centre, leaving a solid spot of ink.
+  if (points.length === 2 && !distance(first, points[1])) {
+    return path + "m-3.5 0a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0 -7 0";
+  }
   for (let i = 1; i < points.length - 1; i++) {
     const a = points[i],
       b = points[i + 1];
@@ -98,20 +104,6 @@ export function inkPath(points: Point[]) {
   }
   const last = points[points.length - 1];
   return path + "L" + last.x + " " + last.y;
-}
-
-export function heart(cx = 438, cy = 358, scale = 14.6) {
-  const points: Point[] = [];
-  for (let i = 0; i <= 96; i++) {
-    const t = Math.PI * (1 - i / 48);
-    const x = 16 * Math.sin(t) ** 3;
-    const y = 3 + 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t);
-    points.push({
-      x: Math.round(cx + (x + 0.14 * y) * scale),
-      y: Math.round(cy - (y - 0.07 * x) * scale),
-    });
-  }
-  return points;
 }
 
 // Let the wind take the kite into open sky. Check the sail, bows and the
