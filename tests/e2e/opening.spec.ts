@@ -107,11 +107,7 @@ test.describe("opening the pack", () => {
   });
 });
 
-test("a held coast waits for Space to lift and hands focus back to the cards", async ({
-  page,
-  isMobile,
-}) => {
-  test.skip(isMobile, "Hardware keyboard");
+test("a held coast waits for Space to lift and hands focus back to the cards", async ({ page }) => {
   await loadSealed(page);
   await expect(page.locator('main[data-textures="ready"]')).toBeVisible();
   await page.getByRole("button", { name: "Open the pack" }).press("Enter");
@@ -124,5 +120,8 @@ test("a held coast waits for Space to lift and hands focus back to the cards", a
   await expect(page.locator('main[data-phase="opening"]')).toBeVisible();
   await page.keyboard.up("Space");
   await expect(page.locator('main[data-phase="hand"]')).toBeVisible({ timeout: 15000 });
-  await expect(page.getByRole("button", { name: /Pick up Interests/ })).toBeFocused();
+  // The narrow layout also has a visible Pick up pill. Focus belongs to
+  // the active item in the five-card keyboard list on both layouts.
+  const hand = page.getByRole("list", { name: "Cards", exact: true });
+  await expect(hand.getByRole("button", { name: /Pick up Interests/ })).toBeFocused();
 });
