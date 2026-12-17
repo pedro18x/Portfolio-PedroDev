@@ -245,7 +245,10 @@ test("the address bar follows the active card on both sides", async ({ page }) =
   await expect(page).toHaveURL(/\/\?card=learning$/);
   await page.getByRole("button", { name: "Turn card" }).click();
   await expect(page).toHaveURL(/\/\?card=learning$/);
-  await expect(page.locator(".pack-status button")).toHaveCount(1);
+  const header = page.locator(".pack-status");
+  await expect(header.getByRole("button")).toHaveCount(2);
+  await expect(header.getByRole("button", { name: "Pause artwork" })).toBeVisible();
+  await expect(header.getByRole("button", { name: "Sound" })).toBeVisible();
 });
 
 test("the cards at the bottom are shortcuts that keep the side", async ({ page, isMobile }) => {
