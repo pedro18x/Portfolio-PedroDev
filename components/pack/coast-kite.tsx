@@ -4,6 +4,7 @@ import { useFrame } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import type { Rig } from "@/lib/pack/rig";
+import { portraitCoast } from "@/lib/pack/layout";
 import { CARD } from "@/lib/pack/tunables";
 
 // One small, unlit mesh in the press's coordinates. The line and bows share
@@ -30,27 +31,38 @@ function makeFlight() {
     if (!ready) tones.setXYZ(n, color.r, color.g, color.b);
     n++;
   };
-  function thread(x: number, y: number, dx: number, dy: number, z: number, thickness: number) {
+  function thread(
+    x: number,
+    y: number,
+    dx: number,
+    dy: number,
+    z: number,
+    thickness: number,
+    color = ink,
+  ) {
     const r = thickness / Math.max(0.01, Math.hypot(dx, dy));
     const a = dy * r,
       b = -dx * r;
-    vertex(x - a, y - b, z, ink);
-    vertex(x + a, y + b, z, ink);
-    vertex(x + dx + a, y + dy + b, z, ink);
-    vertex(x - a, y - b, z, ink);
-    vertex(x + dx + a, y + dy + b, z, ink);
-    vertex(x + dx - a, y + dy - b, z, ink);
+    vertex(x - a, y - b, z, color);
+    vertex(x + a, y + b, z, color);
+    vertex(x + dx + a, y + dy + b, z, color);
+    vertex(x - a, y - b, z, color);
+    vertex(x + dx + a, y + dy + b, z, color);
+    vertex(x + dx - a, y + dy - b, z, color);
   }
 
-  function fly(t: number, breeze: Rig["wind"]) {
+  function fly(t: number, breeze: Rig["wind"], portrait: boolean) {
     n = 0;
     // The gust reaches the spine before the tail. Leave the hands and
     // the first length of line still, then draw the slack out of the curve.
-    const wind = span(t, 0.035, 0.45) * (1 - span(t, 0.605, 0.776));
-    const drift = Math.sin((t - 0.38) * 15 + breeze.time * 3) * wind;
-    const x = 396 + 122 * wind + drift * 28 + 248 * breeze.x;
-    const y = 206 - 342 * wind - 20 * drift + 104 * breeze.y;
-    const a = 0.27 + 0.17 * wind + 0.14 * drift + 0.45 * breeze.x;
+    // In the tall print the wind carries the kite into the upper right
+    // sky. Wide, the same gust takes it across the fold above the boat.
+    // Turn into the wind early enough to land before the stock rolls.
+    const wind = span(t, 0.26, 0.525) * (1 - span(t, 0.526, 0.765));
+    const drift = Math.sin((t - 0.38) * 16 + breeze.time * 2.65) * wind;
+    const x = 396 + (portrait ? 142 : 280) * wind + drift * 51 + 171 * breeze.x;
+    const y = 206 - (portrait ? 382 : 78) * wind - 15 * drift + (portrait ? 96 : 31) * breeze.y;
+    const a = 0.27 + 0.19 * wind + 0.16 * drift + 0.39 * breeze.x;
     const ca = Math.cos(a),
       sa = Math.sin(a);
     const z = 10 + 22 * wind;
@@ -61,7 +73,7 @@ function makeFlight() {
         sag = 2 * u * (1 - u);
       const tx = 201.67 + (x - 201.67) * u + sag * (16 + 28 * wind);
       const ty = 407.19 + (y - 407.19) * u + sag * (58 - 46 * wind);
-      thread(px, py, tx - px, ty - py, 1 + (z - 2) * u, 1.35);
+      thread(px, py, tx - px, ty - py, 1 + (z - 2) * u, 1.45, i > 14 ? warm : ink);
       px = tx;
       py = ty;
     }
@@ -75,7 +87,7 @@ function makeFlight() {
       const tx = x + ca * dx - sa * dy;
       const ty = y + sa * dx + ca * dy;
       const h = z - u * 6;
-      thread(px, py, tx - px, ty - py, h, 1.1);
+      thread(px, py, tx - px, ty - py, h, 1.1, i < 12 ? warm : ink);
       if (i % 8 === 4) {
         const angle = Math.atan2(ty - py, tx - px);
         const bx = Math.sin(angle) * 13,
@@ -135,11 +147,11 @@ export function CoastKite({ rig }: { rig: Rig }) {
   const mesh = useRef<THREE.Mesh>(null);
   const flight = useMemo(makeFlight, []);
   useEffect(() => () => flight.geometry.dispose(), [flight]);
-  useFrame(() => {
+  useFrame(({ size }) => {
     if (!mesh.current) return;
     const t = rig.transfer;
-    mesh.current.visible = t > 0 && t < 0.8 && Math.cos(rig.cards[2].ry) < 0;
-    if (mesh.current.visible) flight.fly(t, rig.wind);
+    mesh.current.visible = t > 0 && t < 0.847 && Math.cos(rig.cards[2].ry) < 0;
+    if (mesh.current.visible) flight.fly(t, rig.wind, portraitCoast(size));
   });
   return (
     <mesh

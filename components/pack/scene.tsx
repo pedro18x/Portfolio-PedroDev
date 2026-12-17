@@ -554,7 +554,7 @@ function FrameDriver({
     // camera as it opens, straightening again as the wrapper slides off.
     const t = rig.tear;
     const held = t.progress * (1 - smooth01(t.flight / 0.2));
-    const tip = (rig.coastReady ? 0.12 : 1) * t.mouth * (1 - smooth01(rig.withdraw / 0.7));
+    const tip = t.mouth * (1 - smooth01(rig.withdraw / 0.7));
     // The resting sway: gives way at once to a hand on the pack (a spin, a
     // grip on the seal) and drifts back in slowly once it lets go.
     const handled =
@@ -635,7 +635,7 @@ function FrameDriver({
         applyPose(g, p);
         // The hover's lift, along the card's own tilt (liftAlong).
         const up = liftAlong(p.rz, rig.lift[i].v);
-        g.position.x += up.x + rig.wind.pan;
+        g.position.x += up.x;
         g.position.y += up.y;
         if (flight?.single) {
           // A single print lifts from its measured row, independent of where

@@ -856,28 +856,30 @@ export function Choreographer({
         // Freeze the choice before moving. A late print must never switch
         // the choreography halfway through an opening.
         const coast = rig.coastReady;
+        const fall = coast ? TIMING.coast * TIMING.sleeveFall : TIMING.withdraw;
         const freeAt = timeline.labels.free;
-        timeline.addLabel("rise", Math.max(freeAt + TIMING.riseDelay, resume ? settleLeft : 0));
+        timeline.addLabel(
+          "rise",
+          Math.max(freeAt + (coast ? 0.14 : TIMING.riseDelay), resume ? settleLeft : 0),
+        );
         // Split the separation between the stack and the foil. The top card
         // stays in frame as the wrapper accelerates off its lower edge.
-        timeline.addLabel("drop", `rise+=${TIMING.dropAfterRise}`);
-        timeline.to(rig, { withdraw: 1, duration: TIMING.withdraw, ease: "power1.in" }, "drop");
-        timeline.set(rig, { pouchOpacity: 0 }, `drop+=${TIMING.withdraw}`);
+        timeline.addLabel(
+          "drop",
+          `rise+=${coast ? TIMING.coast * TIMING.sleeveAt : TIMING.dropAfterRise}`,
+        );
+        timeline.to(rig, { withdraw: 1, duration: fall, ease: "power1.in" }, "drop");
+        timeline.set(rig, { pouchOpacity: 0 }, `drop+=${fall}`);
 
-        // The wide hand opens directly out of the falling wrapper. A phone
-        // shows the whole fan first, then brings its centre card forward.
+        // The coast goes straight to the final hand. Only the quick deal
+        // without a print needs the phone's intermediate fan.
         const mobile = isMobile(vp);
-        const tail = mobile ? TIMING.dropTail.phone : TIMING.dropTail.wide;
-        timeline.addLabel("stack", `drop+=${TIMING.withdraw - tail}`);
         const spread = { u: 0 };
         const fan = rig.cards.map((_, i) =>
-          mobile ? openingFanPose(vp, i, slot[i]) : handPose(vp, i, 2),
+          mobile && !coast ? openingFanPose(vp, i, slot[i]) : handPose(vp, i, 2),
         );
-        let released: Pose[] | undefined;
         if (coast) {
           const start = timeline.labels.rise;
-          // Keep both the hinge and the turn brisk. Give the unobstructed
-          // horizon another third of a second, with the kite still climbing.
           const duration = TIMING.coast + TIMING.horizon;
           timeline.to(
             spread,
@@ -886,25 +888,37 @@ export function Choreographer({
               duration,
               ease: "none",
               onUpdate: () => {
-                rig.cardsInPack = false;
                 const seconds = spread.u * duration;
-                const elapsed = seconds - TIMING.coast * 0.44;
-                const linger = THREE.MathUtils.clamp(
-                  elapsed / (0.18 * TIMING.coast + TIMING.horizon),
+                const sky = THREE.MathUtils.clamp(
+                  (seconds - 0.45 * TIMING.coast) / (0.16 * TIMING.coast + TIMING.horizon),
                   0,
                   1,
                 );
-                rig.transfer = (seconds - linger * TIMING.horizon) / TIMING.coast;
+                rig.transfer = (seconds - sky * TIMING.horizon) / TIMING.coast;
+                rig.cardsInPack = rig.transfer < TIMING.sleeveAt + TIMING.sleeveFall;
+                const frame = vpRef.current;
                 rig.cards.forEach((c, i) =>
-                  set(c, coastPose(vpRef.current, pack, i, rig.transfer, fan[i])),
+                  set(
+                    c,
+                    coastPose(
+                      frame,
+                      pack,
+                      i,
+                      rig.transfer,
+                      frame === vp ? fan[i] : handPose(frame, i, 2),
+                    ),
+                  ),
                 );
                 invalidate();
               },
             },
             start,
           );
-          timeline.addLabel("fan", start + TIMING.horizon + TIMING.coast * (mobile ? 1 : 0.78));
+          timeline.addLabel("fan", start + TIMING.horizon + TIMING.coast * 0.773);
         } else {
+          const tail = mobile ? TIMING.dropTail.phone : TIMING.dropTail.wide;
+          timeline.addLabel("stack", `drop+=${fall - tail}`);
+          let released: Pose[] | undefined;
           timeline.to(
             spread,
             {
@@ -934,7 +948,7 @@ export function Choreographer({
 
         // The riffle follows the fastest part of the wide deal. On a phone
         // it cues the move from the compact fan into the focused hand.
-        if (mobile)
+        if (mobile && !coast)
           rig.cards.forEach((c, i) => {
             const { z, rz, ...target } = handPose(vp, i, 2);
             const at = `fan+=${TIMING.fanStagger * (front - slot[i])}`;

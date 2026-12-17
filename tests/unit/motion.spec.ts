@@ -208,45 +208,67 @@ test.describe("motion continuity", () => {
 
 test.describe("the coast folded into the print", () => {
   for (const [width, height] of [
+    [320, 568],
     [375, 812],
     [768, 1024],
+    [844, 390],
     [1280, 800],
     [1920, 1080],
   ]) {
-    test(`${width} px keeps one horizon and lands exactly in the hand`, () => {
-      const vp = { width, height };
-      const pack = packPose(vp);
-      const hand = Array.from({ length: 5 }, (_, i) => handPose(vp, i, 2));
-      const at = (t: number) => hand.map((p, i) => coastPose(vp, pack, i, t, p));
+    const vp = { width, height };
+    const pack = packPose(vp);
+    const hand = Array.from({ length: 5 }, (_, i) => handPose(vp, i, 2));
+    const at = (t: number) => hand.map((p, i) => coastPose(vp, pack, i, t, p));
+
+    test(`${width}px pulls one stack through the mouth and lands in the hand`, () => {
       const folded = at(0);
-      const open = at(0.5);
-      const gutter = 2 * worldPerPx(vp);
-      const w = open[2].s * CARD.width;
-      for (const [i, p] of open.entries()) {
-        // Thickness displaces the folded packet along its own tilted normal.
-        const separation = new THREE.Vector3(
-          folded[i].x - folded[2].x,
-          folded[i].y - folded[2].y,
-          folded[i].z - folded[2].z,
-        ).applyEuler(new THREE.Euler(-pack.rx, -pack.ry, 0, "ZYX"));
-        expect(separation.x).toBeCloseTo(0, 6);
-        expect(separation.y).toBeCloseTo(0, 6);
-        if (i !== 2) expect(folded[i].z).toBeLessThan(folded[2].z);
-        expect(p.ry).toBeCloseTo(Math.PI);
-        expect(p.y).toBe(open[2].y);
-        expect(p.z).toBe(open[2].z);
-        expect(p.x).toBeCloseTo((i - 2) * (w + gutter));
-        if (!isMobile(vp)) expect(Math.abs(p.x) + w / 2).toBeLessThan((width * worldPerPx(vp)) / 2);
-        for (const key of Object.keys(p) as (keyof typeof p)[]) {
-          expect(at(1)[i][key]).toBeCloseTo(hand[i][key], 6);
+      const up = packUp(pack);
+      for (const u of [0.03, 0.11, 0.21]) {
+        for (const [i, p] of at(u).entries()) {
+          const offset = new THREE.Vector3(p.x - folded[i].x, p.y - folded[i].y, p.z - folded[i].z);
+          const axis = new THREE.Vector3(up.x, up.y, up.z);
+          expect(offset.dot(axis)).toBeGreaterThan(0);
+          expect(offset.cross(axis).length()).toBeCloseTo(0, 6);
+          expect(p.s).toBeCloseTo(folded[i].s, 6);
+          expect(p.ry).toBeCloseTo(Math.PI + pack.ry, 6);
+          if (i !== 2) expect(p.z).toBeLessThan(at(u)[2].z);
         }
       }
-      // 03 stays upright while both pairs fold away behind it.
-      for (const t of [0.12, 0.2, 0.3, 0.38]) {
-        const row = at(t);
-        expect(Math.cos(row[2].ry)).toBeLessThan(-0.9);
-        expect(row[1].ry + row[3].ry).toBeCloseTo(2 * row[2].ry);
-        expect(row[4].ry).toBeCloseTo(row[2].ry);
+      for (const [i, p] of at(1).entries()) {
+        for (const key of Object.keys(p) as (keyof typeof p)[]) {
+          expect(p[key]).toBeCloseTo(hand[i][key], 6);
+        }
+      }
+    });
+
+    test(`${width}px frames the complete print and keeps stock behind the turn`, () => {
+      const screenWidth = width * worldPerPx(vp);
+      const screenHeight = height * worldPerPx(vp);
+      for (const u of [0.51, 0.54, 0.58]) {
+        const open = at(u);
+        const w = open[2].s * CARD.width;
+        const h = open[2].s * CARD.height;
+        for (const [i, p] of open.entries()) {
+          expect(p.ry).toBeCloseTo(Math.PI, 6);
+          const perspective = 1 - p.z / CAMERA.distance;
+          expect(Math.abs(p.x) + w / 2).toBeLessThan((screenWidth * perspective) / 2);
+          expect(Math.abs(p.y) + h / 2).toBeLessThan((screenHeight * perspective) / 2);
+          if (width < height) {
+            if (i === 2) continue;
+            expect(p.z).toBeLessThan(open[2].z);
+            expect(Math.abs(p.x)).toBeGreaterThan(w / 2);
+            expect(Math.abs(p.y - open[2].y)).toBeGreaterThan(h / 2);
+            expect(h * 2).toBeGreaterThan(screenHeight * 0.53);
+          } else {
+            expect(p.y).toBeCloseTo(open[2].y, 6);
+            expect(p.x).toBeCloseTo((i - 2) * (w + 1.6 * worldPerPx(vp)), 6);
+          }
+        }
+      }
+      // A ribbon of edge-on cards used to expose the empty stage.
+      for (let frame = 60; frame <= 98; frame++) {
+        const faces = at(frame / 100).filter((card) => Math.abs(Math.cos(card.ry)) >= 0.8);
+        expect(faces.length).toBeGreaterThanOrEqual(1);
       }
     });
   }

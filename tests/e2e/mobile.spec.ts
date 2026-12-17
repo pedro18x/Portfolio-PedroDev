@@ -139,3 +139,36 @@ test.describe("phone", () => {
     expect(overflow).toBeLessThanOrEqual(0);
   });
 });
+
+test("a tap shows the portrait coast and a cancelled hold releases the hand", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(!isMobile, "Touch input on a phone");
+  const prints: string[] = [];
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith("/art/coast-")) prints.push(path);
+  });
+  await loadSealed(page);
+  await expect(page.locator('main[data-textures="ready"]')).toBeVisible();
+  expect(new Set(prints)).toEqual(new Set(["/art/coast-tall.webp"]));
+
+  const { width, height } = page.viewportSize()!;
+  await page.touchscreen.tap(width / 2, height / 2);
+  const opening = page.locator('main[data-phase="opening"]');
+  await expect(opening).toBeVisible();
+  const cdp = await page.context().newCDPSession(page);
+  const finger = { x: width * 0.4, y: height * 0.57 };
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [finger] });
+  // Wait past the end of a normal tap, as in the keyboard hold test.
+  await page.waitForTimeout(3400);
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchMove",
+    touchPoints: [{ ...finger, x: width * 0.71 }],
+  });
+  await expect(opening).toBeVisible();
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
+  await expect(page.locator('main[data-phase="hand"]')).toBeVisible({ timeout: 15000 });
+  await expect(page.getByRole("button", { name: "Pick up Interests", exact: true })).toBeEnabled();
+});

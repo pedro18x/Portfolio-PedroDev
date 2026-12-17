@@ -963,6 +963,15 @@ html[data-pack-skip] .pack-dealing {
   }
 }
 @media (max-width: 599px) {
+  .pack-hud > [data-row="sealed"] {
+    position: absolute;
+    width: 100%;
+    bottom: max(env(safe-area-inset-bottom), calc(50% - min(52.5vw, 31svh) - 68px));
+    text-align: center;
+  }
+  .pack-invitation {
+    font-size: 14px;
+  }
   /* The one-line invitation gives way to three rows after the deal.
      Keep their shared box fixed while the controls grow up from the bottom. */
   .pack-hud {

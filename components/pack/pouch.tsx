@@ -481,21 +481,9 @@ export function Pouch({
 
   const sealSweep = useRef({ value: 0 });
 
-  const empty = useRef({ value: 0 });
   useEffect(() => {
-    // As the centre leaves, only the ink of the empty sleeve remains underneath.
-    mats.front.onBeforeCompile = (shader) => {
-      filmPatch(shader, false);
-      shader.uniforms.uEmpty = empty.current;
-      shader.fragmentShader =
-        "uniform float uEmpty;\n" +
-        shader.fragmentShader.replace(
-          "#include <map_fragment>",
-          `#include <map_fragment>
-        diffuseColor.rgb = mix(diffuseColor.rgb,vec3(0.006,0.018,0.063),uEmpty);`,
-        );
-    };
-    mats.front.customProgramCacheKey = () => "pouch-front-coast";
+    mats.front.onBeforeCompile = (shader) => filmPatch(shader, false);
+    mats.front.customProgramCacheKey = () => "pouch-front-film";
     mats.front.needsUpdate = true;
     mats.back.onBeforeCompile = (shader) => filmPatch(shader, true);
     mats.back.customProgramCacheKey = () => "pouch-back-film";
@@ -787,8 +775,6 @@ export function Pouch({
       g.position.set(-W / 2 + p * W, tearY + 0.1, 0.45);
     }
 
-    empty.current.value = smooth(rig.transfer / 0.06);
-
     // The empty wrapper slides down off the stack, then tips away.
     const wg = withdrawGroup.current;
     if (wg) {
@@ -798,12 +784,8 @@ export function Pouch({
       // is small against the frame: it drops further, so it has always left the
       // frame by w = 1, where it is hidden. 17.2 = the drop at w = 1, pack cm.
       const reach = Math.max(1, (8.2 / Math.max(0.1, rig.pack.s) + tearY) / 17.2);
-      wg.position.set(
-        0.4 * tip,
-        -(2.2 * w + 15 * w * w) * reach,
-        -0.4 * tip - 2.5 * smooth(rig.transfer / 0.185),
-      );
-      wg.rotation.set(0.5 * tip, 0, 0.22 * tip - 0.105 * Math.sin(Math.PI * rig.transfer));
+      wg.position.set(0.4 * tip, -(2.2 * w + 15 * w * w) * reach, -0.4 * tip);
+      wg.rotation.set(0.5 * tip, 0, 0.29 * tip);
       // An unbroken lid rides with the wrapper (a put-away brings them back
       // together); at rest and through a tear this is the identity.
       if (sg && !baked.current) {

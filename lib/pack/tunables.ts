@@ -371,9 +371,13 @@ export const TIMING = {
   withdraw: 0.8,
   /** Seconds the empty wrapper keeps falling after the stack breaks free. */
   dropTail: { wide: 0.2, phone: 0.14 },
-  /** Crease, horizon, turn. Timeline seconds before openingRate. */
-  coast: 2.36,
-  horizon: 0.47,
+  /** Extraction, spread and deal in timeline seconds before openingRate. */
+  coast: 2.87,
+  /** More time in the fully printed sky, while the kite still travels. */
+  horizon: 0.32,
+  /** Fractions of the extraction path. The return uses the same path backwards. */
+  sleeveAt: 0.036,
+  sleeveFall: 0.207,
   wideDeal: 0.94,
   /** The riffle starts mid-deal on desktop and at the end of the phone's small fan. */
   riffleAt: 0.45,
@@ -421,9 +425,6 @@ export const PUT_AWAY = {
   show: 0.2,
   /** How far above its place in the pack the stack gathers, pack cm: its lower edge clear of the mouth until the wrapper has straightened. */
   above: 3.4,
-  /** The wrapper rises from below the frame. */
-  wrapperAt: 0.14,
-  wrapper: 0.72,
   /** The stack slides in through the mouth, gathering pace (its way in goes as time to `slidePower`): it lands, it does not park. */
   slideAt: 0.42,
   slide: 0.46,

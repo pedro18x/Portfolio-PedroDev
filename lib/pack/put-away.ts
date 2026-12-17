@@ -10,7 +10,7 @@
  */
 import { coastPose, packPose, stackPose, type Pose, type Viewport } from "./layout";
 import { handRest, tearY, type Rig, type Vec3 } from "./rig";
-import { PACK, PUT_AWAY, TEAR } from "./tunables";
+import { PACK, PUT_AWAY, TEAR, TIMING } from "./tunables";
 
 const W = PACK.width;
 /** The seam counts as torn from this far along it (the corner the hand pinches is not seam). */
@@ -109,8 +109,8 @@ export function planPutAway(rig: Rig, vp: Viewport, from: Pose[]): PutAway {
     rig.resealing = time < whole;
     // The wrapper comes up from below the frame, quick at first and slowing
     // into its place: the way it fell, backward.
-    const rise = span(time, P.wrapperAt, P.wrapper);
-    rig.withdraw = (1 - rise) * (1 - rise);
+    const fall = span(landed - time, TIMING.sleeveAt * landed, TIMING.sleeveFall * landed);
+    rig.withdraw = fall * fall;
     rig.pouchOpacity = 1;
 
     // Reverse the turn, then fold down as the foil rises to meet 03.

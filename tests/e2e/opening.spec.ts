@@ -116,8 +116,9 @@ test("a held coast waits for Space to lift and hands focus back to the cards", a
   await expect(page.locator('main[data-textures="ready"]')).toBeVisible();
   await page.getByRole("button", { name: "Open the pack" }).press("Enter");
   await expect(page.locator('main[data-phase="opening"]')).toBeVisible();
-  await expect(page.getByRole("button", { name: "Open the pack" })).toBeHidden();
+  // A fast second key can arrive while the invitation is still fading.
   await page.keyboard.down("Space");
+  await expect(page.getByRole("button", { name: "Open the pack" })).toBeHidden();
   await page.waitForTimeout(3400);
   await page.keyboard.press("ArrowRight");
   await expect(page.locator('main[data-phase="opening"]')).toBeVisible();

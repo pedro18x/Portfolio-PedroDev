@@ -169,49 +169,98 @@ const easeSpan = (x: number, start: number, end: number) => {
   return t * t * (3 - 2 * t);
 };
 
+/** A tall stage has room for two rows of stock around the original print.
+ * Switch on the shape of the stage, independently of the hand controls. */
+export const portraitCoast = (vp: Viewport) => vp.width <= vp.height * 1.02;
+
 /**
- * Five equal leaves. The two inner leaves hinge backwards at the edges of
- * 03. Their outside neighbours counter-rotate by the same angle, keeping
- * the tips parallel to the centre. All five carry a slice of the same print
- * on their reverse. Only after the horizon is whole do the faces turn up.
- *
- * u is distance through the choreography, independent of playback speed.
- * Reversing the clock folds the same sheet back into the sealed print.
+ * The pack, the uncut landscape and the hand share the same five cards.
+ * u runs both ways. First slide a tight stack up the tilted pouch's axis.
+ * The corners don't leave the stack until its foot is through the mouth.
+ * Collect the four corners behind 03 as they roll over, then let the centre
+ * turn on top of the printed faces. There is always paper under the turn.
  */
 export function coastPose(vp: Viewport, pack: Pose, i: number, u: number, to: Pose): Pose {
+  const portrait = portraitCoast(vp);
   const d = i - 2;
   const leaf = Math.abs(d);
   const side = Math.sign(d);
-  const lift = easeSpan(u, 0, 0.42);
-  const spread = easeSpan(u, 0.095, 0.44);
-  const flat = easeSpan(u, 0.31, 0.45);
-  const pull = easeSpan(u, 0.52, 0.68);
   const wpp = worldPerPx(vp);
-  const target = Math.min(vp.width * (isMobile(vp) ? 0.397 : 0.184), vp.height * 0.34) * wpp;
-  const width = mix(PACK.width * pack.s * 0.964, target, lift);
-  const fold = Math.PI * (1 - spread);
-  // A little air for the stock at a closed fold, a two-pixel gutter at rest.
-  const w = width + 2 * wpp * flat;
-  const delta = leaf * 0.5 * w;
-  const x = side * delta * (1 + Math.cos(fold));
-  const z =
-    -delta * Math.sin(fold) -
-    (leaf + (d < 0 ? 0.5 : 0)) * ((CARD.thickness * 2.5 * width) / CARD.width) * (1 - flat);
-  const rx = pack.rx * (1 - lift);
-  const yaw = pack.ry * (1 - lift);
-  const [dx, dy, dz] = turn([x, 0, z], rx, yaw);
-  const turnOver = easeSpan(u, 0.625 + i * 0.031, 0.866 + i * 0.031);
-  const gather = easeSpan(u, 0.725, 1);
-  const arc = Math.sin(turnOver * Math.PI);
-  const height = mix(pack.y, 0.13, lift) + Math.sin(lift * Math.PI) * 0.6;
+  const order = [0, 2, 4, 3, 1][i];
+  const inside = stackPose(order, pack);
+  const up = packUp(pack);
+  const lift = 1 - (1 - Math.min(1, u / 0.285)) ** 2;
+  const rise = lift * pack.s * 2.88;
+  const free = easeSpan(u, 0.233, 0.474);
+  const lag = (4 - order) * 0.008;
+  const open = easeSpan(u, 0.225 + lag, 0.473 + lag);
+  const swing = Math.sin(open * Math.PI);
+  const breathe = easeSpan(u, 0.41, 0.665);
+  const gather = easeSpan(u, 0.581 + lag * 0.4, 0.76 + lag * 0.4);
+  const deal = easeSpan(u, 0.78 + lag, 0.966 + lag);
+  const roll =
+    d === 0 ? easeSpan(u, 0.752, 0.923) : easeSpan(u, 0.661 + i * 0.01, 0.786 + i * 0.01);
+  const arc = Math.sin(roll * Math.PI);
+
+  const target = portrait
+    ? Math.min(vp.width * 0.447, vp.height * 0.278)
+    : Math.min(vp.width * 0.18, vp.height * 0.335);
+  const width = target * wpp * (0.96 + 0.079 * breathe);
+  const gutter = width + 1.6 * wpp;
+  // Two cards at left, 03 over the join, two at right. The window
+  // carries the figure. Its backing print is uninterrupted sky and sea.
+  const column = portrait ? side * 0.5 : d;
+  const row = portrait ? [0.5, -0.5, 0, 0.5, -0.5][i] : 0;
+  const fly = open + 0.07 * swing * open;
+  const x = column * gutter * fly;
+  const y = row * ((width * CARD.height) / CARD.width + 1.6 * wpp) * fly;
+  const depth = portrait && !d ? 0.41 : 0;
+  const scale = width / CARD.width;
+  const tuck = Math.min(to.s, scale * (portrait ? 1.18 : 1.045));
+  const palm = tuck * CARD.width;
+  const packWeight = 1 - free;
+  // Keep the leaves in parallel planes as the deck tilts. In world
+  // coordinates, a raised corner would cut through the centre print.
+  const pitch = pack.rx * packWeight - 0.128 * Math.sin(free * Math.PI);
+  const yaw = pack.ry * packWeight;
+  const back = (4 - order) * 0.24 * Math.sin(free * Math.PI);
+  const [fanX, fanY, fanZ] = turn([x, y, depth * free - back], pitch, yaw);
+  const turnDepth = (d === 0 ? 0.48 : -0.53) * arc * palm;
+  const flare = Math.sin(deal * Math.PI);
   return pose({
-    x: mix(dx + (1 - lift) * pack.x, to.x, gather),
-    y: mix(height + dy, to.y, gather) + 0.41 * arc,
-    z: mix(dz + (pack.z + 0.67 * pack.s) * (1 - lift) + 0.15 * pull, to.z, gather) + 0.18 * arc,
-    rx: mix(rx, to.rx, turnOver) - 0.052 * arc,
-    ry: mix(Math.PI + yaw + (leaf === 1 ? side * fold : 0), to.ry, turnOver),
-    rz: mix(-pack.rz * (1 - lift) * (leaf === 1 ? Math.cos(fold) : 1), to.rz, gather),
-    s: mix((width / CARD.width) * (1 - leaf * 0.013 * (1 - spread)), to.s, gather),
+    x:
+      mix(mix((inside.x + up.x * rise) * packWeight + fanX, d * 0.201 * palm, gather), to.x, deal) +
+      (d === 0 ? -0.094 * palm * arc : d * 0.036 * palm * flare),
+    y:
+      mix(
+        mix(
+          mix(inside.y + up.y * rise, 0.035 + 0.14 * breathe, free) + fanY,
+          0.56 - leaf * 0.06 * palm,
+          gather,
+        ),
+        to.y,
+        deal,
+      ) +
+      0.23 * arc +
+      0.15 * flare,
+    z:
+      mix(
+        mix((inside.z + up.z * rise) * packWeight + fanZ, 0.52 - (4 - order) * 0.19, gather),
+        to.z,
+        deal,
+      ) + turnDepth,
+    rx: pitch - 0.065 * arc,
+    ry: Math.PI * (1 - roll) + yaw,
+    rz:
+      mix(
+        -pack.rz * packWeight +
+          (d * 0.075 - 0.12) * swing +
+          d * 0.147 * gather * Math.cos(roll * Math.PI),
+        to.rz,
+        deal,
+      ) +
+      0.09 * arc,
+    s: mix(mix(mix(inside.s, scale, free), tuck, gather), to.s, deal) * (1 + 0.034 * flare),
   });
 }
 

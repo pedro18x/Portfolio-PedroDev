@@ -1,11 +1,11 @@
 "use client";
 
-import { useThree } from "@react-three/fiber";
+import { useStore, useThree } from "@react-three/fiber";
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { artSrc, cards, reverseScene } from "@/lib/cards";
 import { requestFirstImages } from "@/lib/pack/first-images";
-import { textureDpr } from "@/lib/pack/layout";
+import { portraitCoast, textureDpr } from "@/lib/pack/layout";
 import type { GithubSnapshot } from "@/lib/pack/github-card";
 import {
   drawArtMask,
@@ -130,6 +130,7 @@ export function usePackTextures(
   cardsMayDraw: boolean,
   souvenir: boolean,
 ): PackTextures {
+  const store = useStore();
   const gl = useThree((s) => s.gl);
   const invalidate = useThree((s) => s.invalidate);
   const [pouch, setPouch] = useState<PouchTextures | null>(null);
@@ -147,6 +148,7 @@ export function usePackTextures(
     let cardsMade: CardTextures | null = null;
     let kite: THREE.Texture | null = null;
     let coast: THREE.Texture[] | null = null;
+    let stopWatching: (() => void) | undefined;
     const dpr = textureDpr();
     const aniso = gl.capabilities.getMaxAnisotropy();
     const wrap = (c: HTMLCanvasElement, srgb = true) => {
@@ -198,13 +200,21 @@ export function usePackTextures(
       resume.current = null;
       if (!alive) return;
       const small = dpr <= 1.5 ? "-m" : "";
-      // A slow decorative image must not hold up a deep link to any card.
-      image("/art/coast.webp").then((print) => {
-        if (!alive || !print || !first.print) return;
+      // Fetch only the print cut for this stage. A resize within one
+      // composition is free. On rotation keep the last sheet until its
+      // replacement is ready, and discard late responses from old sizes.
+      let wantedPortrait: boolean | undefined;
+      const loadCoast = async () => {
+        const tall = portraitCoast(store.getState().size);
+        if (!first.print || tall === wantedPortrait) return;
+        wantedPortrait = tall;
+        const print = await image(tall ? "/art/coast-tall.webp" : "/art/coast-wide.webp");
+        if (!alive || !print || tall !== wantedPortrait) return;
         const sheet = new THREE.Texture(print);
         sheet.colorSpace = THREE.SRGBColorSpace;
         sheet.anisotropy = Math.min(4, aniso);
         sheet.repeat.x = 1 / cards.length;
+        coast?.forEach((tile) => tile.dispose());
         coast = cards.map((_, i) => {
           const tile = i ? sheet.clone() : sheet;
           tile.offset.x = i / cards.length;
@@ -217,6 +227,10 @@ export function usePackTextures(
           setCardTex(cardsMade);
           invalidate();
         }
+      };
+      void loadCoast();
+      stopWatching = store.subscribe((state, last) => {
+        if (state.size !== last.size) void loadCoast();
       });
       image("/backs/kite.webp").then((sail) => {
         if (!alive || !sail) return;
@@ -391,6 +405,7 @@ export function usePackTextures(
     return () => {
       alive = false;
       resume.current?.();
+      stopWatching?.();
       coast?.forEach((tile) => tile.dispose());
       kite?.dispose();
       if (pouchMade) Object.values(pouchMade).forEach((t) => t.dispose());
@@ -412,7 +427,7 @@ export function usePackTextures(
         cardsMade.backsEarlier.forEach((t) => t?.dispose());
       }
     };
-  }, [gl, invalidate, github, souvenir]);
+  }, [gl, invalidate, github, souvenir, store]);
 
   return { pouch, cards: cardTex };
 }
