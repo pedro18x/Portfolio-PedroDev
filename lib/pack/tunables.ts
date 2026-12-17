@@ -367,16 +367,16 @@ export const TIMING = {
   riffleAt: 0.45,
   fan: 0.62,
   fanStagger: 0.05,
-  pickup: 0.32,
-  putBack: 0.32,
+  pickup: 0.37,
+  putBack: 0.425,
   /** Fraction of the return when the card lies flat and the landing sounds. */
   putBackContact: 0.625,
-  flip: 0.34,
+  flip: 0.405,
   /** A hovered card's lift; its neighbours' spread takes 0.04 s longer, as a reaction. */
-  hover: 0.17,
+  hover: 0.19,
   /** A card losing hover sinks back faster than the next one rises (exits beat entrances). */
-  hoverOut: 0.12,
-  step: 0.32,
+  hoverOut: 0.145,
+  step: 0.285,
   /** The chosen card flying into the camera until its paper is the page. */
   unfold: 0.5,
   /** Cap on any move a key started: keys should not wait on pointer-paced motion. */
@@ -433,12 +433,16 @@ export const EASE = {
   out: "power3.out",
   inOut: "power2.inOut",
   fan: "power1.inOut",
+  /** Take the weight immediately, without jumping a third of the way in one frame. */
+  hover: (t: number) => 1 - (1 - t) ** 3 * (1 + 1.65 * t),
   /** An immediate lift, then acceleration across the gap and a soft landing. */
   travel: (t: number) => 1 - (1 - t) ** 3 * (1 + 2.4 * t),
   /** Bring the wide hand up from below once its returning card is almost flat. */
   rejoin: (t: number) => t ** 4 * (5 - 4 * t),
   /** Build speed into the edge-on part of the turn and brake as the print comes into view. */
-  flip: (t: number) => 1 - (1 - t) ** 2 * (1 + 1.55 * t),
+  // A quintic smoothstep with an early push. The extra term vanishes
+  // through the second derivative at rest, avoiding a snap in the flex.
+  flip: (t: number) => t ** 3 * (10 - 15 * t + 6 * t * t) + t * (1 - t) ** 3 * (0.4 + t),
 };
 
 /**

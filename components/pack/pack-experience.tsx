@@ -1320,11 +1320,11 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
     // On a phone the arrows carry over: the next row's own stand in their place.
     const carried = rowEntry.carry && rows.some((el) => el.querySelector("[data-carry]"));
     // Rows that come up while a copy has just begun to leave wait until its
-    // fade is this far along (the copy is down to about 12% by then, blurred,
+    // fade is this far along (the copy is almost transparent by then, blurred,
     // or 7% under reduced motion): late enough that two rows never print over
     // each other, early enough that the row is never empty. Read off the fade
     // itself, so two commits before one paint hold alike.
-    const holdMs = 40;
+    const holdMs = reducedMotion ? 40 : 55;
     const age = (fade: Animation) => Number(fade.currentTime ?? Infinity);
     const fading = fadingCopies.current.filter((fade) => age(fade) < holdMs);
     for (const r of left) {
@@ -1811,7 +1811,7 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
             hand its line stays reserved, so the row above it does not drop
             once the swipe hint has gone. */}
         {canDraw && (
-          <div data-row="hint" className="pointer-events-auto">
+          <div data-row="hint" className="pointer-events-auto pack-fade-in-place pack-draw-hint">
             <PostcardLink />
           </div>
         )}
@@ -2158,7 +2158,7 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
               (state.phase === "hand" || state.phase === "inspecting") && (
                 <button
                   type="button"
-                  className="press flex min-h-11 min-w-11 items-center justify-center text-[#6a6e69]"
+                  className="press pack-fade-in-place flex min-h-11 min-w-11 items-center justify-center text-[#6a6e69]"
                   aria-label={artPaused ? "Resume artwork" : "Pause artwork"}
                   title={artPaused ? "Resume artwork" : "Pause artwork"}
                   onClick={() => setArtPaused((paused) => !paused)}

@@ -76,6 +76,7 @@ import {
   ENTRANCE,
   FLEX,
   FORM,
+  EASE,
   GESTURE,
   HAND,
   HOLD,
@@ -721,9 +722,13 @@ function FrameDriver({
       if (fg) {
         const f = rig.flip[i].v;
         const gx = rig.grab[i].v;
-        fg.rotation.set(gx, f * Math.PI, 0);
-        // Edge-on it comes forward a little so it never clips what is behind it.
-        fg.position.z = Math.max(Math.abs(Math.sin(f * Math.PI)), Math.abs(Math.sin(gx))) * 0.9;
+        // The raised corner follows the turn itself, so a finger can
+        // stop, reverse or throw it without interrupting a second tween.
+        const angle = f * Math.PI;
+        const arc = Math.sin(angle);
+        const wrist = reducedMotion ? 0 : arc;
+        fg.rotation.set(gx - 0.065 * wrist, angle, 0.04 * wrist);
+        fg.position.z = Math.max(Math.abs(arc), Math.abs(Math.sin(gx))) * 0.9;
       }
       // The stock gives: the card held up to the camera bends as it turns,
       // its far edges trailing, and comes flat again when it rests. In the
@@ -1701,7 +1706,7 @@ function SceneContent({
         gsap.to(c, {
           x: base.x + dx,
           duration: Math.min(TIMING.hover + 0.04, cap),
-          ease: "power3.out",
+          ease: EASE.hover,
           overwrite: "auto",
           onUpdate: invalidate,
         });
@@ -1712,7 +1717,7 @@ function SceneContent({
         gsap.to(rig.lift[i], {
           v: rising ? HAND.hoverLift : 0,
           duration: Math.min(sinking ? TIMING.hoverOut : TIMING.hover, cap),
-          ease: "power3.out",
+          ease: EASE.hover,
           overwrite: true,
           onUpdate: invalidate,
         });

@@ -986,17 +986,20 @@ export function Choreographer({
                 ? d(0.5)
                 : 0;
         const landing = dur * TIMING.putBackContact;
-        const rejoin = isMobile(vp) ? "power1.inOut" : EASE.rejoin;
+        const rejoin = isMobile(vp) ? "sine.inOut" : EASE.rejoin;
+        // A swipe already has momentum. Let a button step build speed.
+        const browse = state.via === "gesture" ? EASE.out : EASE.travel;
         if (fromInspect !== null) scorePutBack(timeline, landing);
         rig.cards.forEach((c, i) => {
           const { z, ...target } = handPose(vp, i, state.focus);
           const returning = fromInspect === i;
           // Set the stacking order while the other cards are still below
           // the returning one. They slide up around it as it turns face-up.
-          const travel = fromInspect === null ? EASE.out : returning ? EASE.travel : rejoin;
+          const travel = fromInspect === null ? browse : returning ? EASE.travel : rejoin;
           const depth = fromInspect !== null ? landing : dur;
           timeline.to(c, { ...target, duration: dur, ease: travel }, 0);
-          timeline.to(c, { z, duration: depth, ease: returning ? "sine.inOut" : EASE.out }, 0);
+          const depthEase = fromInspect === null ? browse : returning ? "sine.inOut" : EASE.out;
+          timeline.to(c, { z, duration: depth, ease: depthEase }, 0);
           const turn = returning ? landing : dur;
           const ease = returning ? EASE.flip : EASE.inOut;
           timeline.to(rig.flip[i], { v: 0, duration: turn, ease }, 0);
@@ -1045,20 +1048,28 @@ export function Choreographer({
           );
           if (i === state.index) {
             if (!sameCard) {
-              // Clear the fan before travelling far sideways. Let the rise
-              // crest just past halfway so the card settles as it levels out.
-              const rise = dur * 0.54;
-              const height = reducedMotion ? 0 : 0.75 * (dur / pace);
-              const { z, ...targetPose } = heldCard(vp, state);
+              // A corner lifts clear before the card travels across the
+              // fan. Level it on the way down, still moving into place.
+              const rise = dur * 0.46;
+              const weight = reducedMotion ? 0 : dur / pace;
+              const { z, rx, ...targetPose } = heldCard(vp, state);
               timeline.to(c, { ...targetPose, duration: dur, ease: EASE.travel }, 0);
-              timeline.to(c, { z: z + height, duration: rise, ease: "power1.out" }, 0);
-              timeline.to(c, { z, duration: dur - rise, ease: "sine.inOut" }, rise);
+              timeline.to(
+                c,
+                { z: z + 0.68 * weight, rx: rx - 0.06 * weight, duration: rise, ease: EASE.hover },
+                0,
+              );
+              timeline.to(c, { z, rx, duration: dur - rise, ease: "sine.inOut" }, rise);
             } else {
               // Turned while still lifting or stepping in: it finishes the move
               // as it turns instead of stopping where it was (a no-op at rest).
               timeline.to(
                 c,
-                { ...heldCard(vp, state), duration: d(TIMING.flip), ease: EASE.out },
+                {
+                  ...heldCard(vp, state),
+                  duration: d(TIMING.flip),
+                  ease: state.via === "gesture" ? EASE.out : EASE.flip,
+                },
                 0,
               );
             }
