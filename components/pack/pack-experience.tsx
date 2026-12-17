@@ -2246,7 +2246,7 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
                       {row.text && <p>{row.text}</p>}
                     </div>
                   ))}
-                  {card.id === "interests" && <SendHalf />}
+                  {listAccessible && card.id === "interests" && <SendHalf />}
                   {card.primaryAction && (
                     <p>
                       <a

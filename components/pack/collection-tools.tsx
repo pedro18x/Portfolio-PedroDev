@@ -50,13 +50,20 @@ export function CopyButton() {
   );
 }
 
-/** The matching small print from the wrapper, already loaded on a visit
+/** The matching small print from the wrapper, already loaded on a phone visit
  * through the pack. Its white margin carries the card's collector number. */
 export function MiniPrint({ card }: { card: Card }) {
   return (
     <span className="mini-print" aria-hidden="true">
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={artSrc(card.artAsset).cover} alt="" width={96} height={120} decoding="async" />
+      <img
+        src={artSrc(card.artAsset).small}
+        fetchPriority="low"
+        alt=""
+        width={96}
+        height={120}
+        decoding="async"
+      />
       <span>{collectorString(card)}</span>
     </span>
   );

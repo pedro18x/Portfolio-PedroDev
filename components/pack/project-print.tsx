@@ -7,12 +7,12 @@ export function ProjectPrint({ kind }: { kind: ProjectItem["art"] }) {
     return (
       <span className="project-print project-fan" aria-hidden="true">
         {(["desk", "trail", "stack"] as const).map((id) => (
-          // Already in the pack's print cache. No video or WebGL on the work page.
+          // The same prints as the small pack. No video or WebGL on the work page.
           // eslint-disable-next-line @next/next/no-img-element
           <img
             key={id}
             alt=""
-            src={artSrc(id).cover}
+            src={artSrc(id).small}
             width={56}
             height={70}
             loading="lazy"

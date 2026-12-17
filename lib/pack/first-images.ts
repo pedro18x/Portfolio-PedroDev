@@ -44,7 +44,7 @@ export function requestFirstImages(): Promise<FirstImages> {
       image(`/pack-print-front${m}.webp`),
       image(`/pack-print-back${m}.webp`),
       image("/pack-print-front-over.webp"),
-      Promise.all(cards.map((c) => image(artSrc(c.artAsset).cover))),
+      Promise.all(cards.map((c) => image(artSrc(c.artAsset)[m ? "small" : "cover"]))),
     ]).then(([print, backPrint, over, covers]) => ({ print, backPrint, over, covers }));
   })();
   return pending;

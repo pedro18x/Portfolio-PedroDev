@@ -1375,10 +1375,19 @@ html[data-pack-skip] .pack-dealing {
   align-items: end;
   aspect-ratio: 4.05;
   padding-bottom: 16px;
-  background: url(/art/city.webp) right bottom / auto 100% no-repeat;
+  position: relative;
+  overflow: clip;
 }
-.paper-view[data-view="sea"] {
-  background-image: url(/art/sea.webp);
+.paper-view img {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  height: 100%;
+  width: auto;
+  max-width: none;
+}
+.paper-view span {
+  position: relative;
 }
 .paper-light {
   position: relative;
@@ -1435,7 +1444,7 @@ html[data-pack-skip] .pack-dealing {
   .paper-light a:is(:hover, :focus-visible) .paper-shade {
     animation: lamp-swing 1.25s ease-in-out;
   }
-  .pack-page[data-presence="present"] .paper-view {
+  .pack-page[data-presence="present"] .paper-view img {
     animation: window-settle 0.32s var(--ease-strong);
   }
   @keyframes lamp-swing {
@@ -1454,7 +1463,7 @@ html[data-pack-skip] .pack-dealing {
   }
   @keyframes window-settle {
     from {
-      background-position: calc(100% + 7px) 100%;
+      transform: translateX(7px);
     }
   }
 }

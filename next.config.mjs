@@ -4,7 +4,13 @@ const nextConfig = {
   // Public artwork has stable filenames. Reuse it across visits, then
   // revalidate in the background so a new print can replace the old one.
   async headers() {
-    return ["/art/:path*", "/backs/:path*", "/pack-:file.webp"].map((source) => ({
+    return [
+      "/art/:path*",
+      "/kite/:file.webp",
+      "/kite/:file.jpg",
+      "/backs/:path*",
+      "/pack-:file.webp",
+    ].map((source) => ({
       source,
       headers: [
         { key: "Cache-Control", value: "public, max-age=86400, stale-while-revalidate=604800" },

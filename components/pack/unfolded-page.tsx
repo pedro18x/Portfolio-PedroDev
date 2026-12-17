@@ -274,6 +274,15 @@ export function UnfoldedPage({
               data-view={route === "/work" ? "city" : "sea"}
               aria-hidden="true"
             >
+              {/* In the document so the browser can fetch the horizon with the first line of text. */}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={route === "/work" ? "/art/city.webp" : "/art/sea.webp"}
+                width="720"
+                height="333"
+                alt=""
+                fetchPriority="high"
+              />
               <span className={MONO_LABEL}>
                 {String(card.collectorNumber).padStart(2, "0")} / 05
               </span>
