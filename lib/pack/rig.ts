@@ -112,11 +112,11 @@ export interface Rig {
   tear: TearRig;
   /** 0..1 pouch withdrawing away from the cards. */
   withdraw: number;
-  /** Zero while printed. The five meshes replace the ink together as the seal opens. */
+  /** 0 at rest, 0 to 1 as the coast unfolds and the five cards turn. */
   transfer: number;
   /** A missing release print keeps the real cards inside the foil. */
-  palmReady: boolean;
-  /** The desk reflects the last selection, then its owner picks up 05. */
+  coastReady: boolean;
+  /** The kite returns to the print with an extra bow. */
   souvenir: boolean;
   lastPick: number | null;
   reach: { v: number };
@@ -225,7 +225,7 @@ export function createRig(count: number): Rig {
     tear: createTear(),
     withdraw: 0,
     transfer: 0,
-    palmReady: false,
+    coastReady: false,
     souvenir: false,
     lastPick: null,
     reach: { v: 0 },

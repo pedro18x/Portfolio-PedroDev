@@ -14,6 +14,7 @@ import { artWindow, layoutOf } from "@/lib/pack/textures";
 import { CARD } from "@/lib/pack/tunables";
 import { WorkMonitor } from "./work-monitor";
 import { PrintedDetail } from "./printed-detail";
+import { CoastKite } from "./coast-kite";
 import { Kite, kitePrint, kiteShade } from "./kite";
 import type { CardTextures } from "./textures-hook";
 
@@ -163,31 +164,7 @@ function frontMaterial(card: Card, shine: Rig["shine"]): THREE.MeshPhysicalMater
  * The art plane: the video is always unlit so it never blows out. Holographic
  * cards get a thin foil laminate on top of it (see foilMaterial).
  */
-function printToCard(m: THREE.MeshBasicMaterial, lift: THREE.Vector3) {
-  const finish = m.onBeforeCompile;
-  m.onBeforeCompile = (shader, renderer) => {
-    finish(shader, renderer);
-    shader.uniforms.uLift = { value: lift };
-    shader.fragmentShader =
-      "uniform vec3 uLift;\n" +
-      shader.fragmentShader
-        .replace(
-          "#include <map_fragment>",
-          `
-        vec2 panel = vec2(uLift.y + vAlphaMapUv.x * uLift.z, vAlphaMapUv.y);
-        ${THREE.ShaderChunk.map_fragment.replace("vMapUv", "mix(panel,vMapUv,uLift.x)")}`,
-        )
-        .replace(
-          "#include <alphamap_fragment>",
-          `
-        diffuseColor.a *= mix(1., texture2D(alphaMap, vAlphaMapUv).g,
-          smoothstep(0.78,1.,uLift.x));`,
-        );
-  };
-  m.customProgramCacheKey = () => "card-lift";
-}
-
-function artMaterial(shine: Rig["shine"], lift: THREE.Vector3): THREE.MeshBasicMaterial {
+function artMaterial(shine: Rig["shine"]): THREE.MeshBasicMaterial {
   const { print, mask } = standIn();
   const m = new THREE.MeshBasicMaterial({
     color: "#d9ded6",
@@ -197,7 +174,6 @@ function artMaterial(shine: Rig["shine"], lift: THREE.Vector3): THREE.MeshBasicM
     alphaMap: mask,
   });
   finishFace(m, false, shine);
-  printToCard(m, lift);
   return m;
 }
 
@@ -313,7 +289,6 @@ export function CardMesh({
   const gl = useThree((s) => s.gl);
   const camera = useThree((s) => s.camera);
   const scene = useThree((s) => s.scene);
-  const lift = useMemo(() => new THREE.Vector3(1, 0, 1), []);
   const mats = useMemo(
     () => ({
       front: frontMaterial(card, rig.shine),
@@ -329,10 +304,10 @@ export function CardMesh({
         return m;
       })(),
       edge: new THREE.MeshStandardMaterial({ color: "#c9cbc0", roughness: 0.85, metalness: 0 }),
-      art: artMaterial(rig.shine, lift),
+      art: artMaterial(rig.shine),
       foil: foilMaterial(card),
     }),
-    [card, rig, lift],
+    [card, rig],
   );
   useEffect(() => () => Object.values(mats).forEach((m) => m?.dispose()), [mats]);
   // The art changes hands from its poster to its loop, and a material that
@@ -345,9 +320,8 @@ export function CardMesh({
     loop.colorSpace = THREE.SRGBColorSpace;
     const twin = Object.assign(mats.art.clone(), { map: loop });
     finishFace(twin, false);
-    printToCard(twin, lift);
     return twin;
-  }, [mats, index, lift]);
+  }, [mats, index]);
   useEffect(
     () => () => {
       loopTwin?.map?.dispose();
@@ -380,7 +354,7 @@ export function CardMesh({
     if (process.env.NODE_ENV === "production") return;
     const w = window as unknown as { __packMats?: Record<number, unknown> };
     (w.__packMats ??= {})[index] = mats;
-  }, [mats, index, lift]);
+  }, [mats, index]);
 
   useEffect(() => {
     if (!textures) return;
@@ -544,14 +518,16 @@ export function CardMesh({
       if (mats.foil) mats.foil.opacity = o;
     }
     if (!textures) return;
-    // Slide the full-bleed cover crop into the art window before the
-    // border closes. Either the five-up movie or a single poster can be live.
-    const t = rig.transfer;
-    const margin = t > 0 ? THREE.MathUtils.smoothstep(t, 0.025, 0.32) : 1;
-    const strip = mats.art.map === textures.fan;
-    lift.set(margin, strip ? index / SET_SIZE : 0, strip ? 1 / SET_SIZE : 1);
-    mats.front.opacity = o * margin;
-    if (mats.foil) mats.foil.opacity = o * margin;
+    const coast =
+      rig.transfer > 0 && Math.cos(rig.cards[index].ry) < 0 ? textures.coast?.[index] : null;
+    if (coast) {
+      // The same reverse mesh turns from landscape into a normal card.
+      // Never crossfade this temporary print into the calendar or its veil.
+      mats.back.map = coast;
+      if (inkLayer.current) inkLayer.current.visible = false;
+      if (veil.current) veil.current.visible = false;
+      return;
+    }
     // A slow or missing illustration must never leave objects floating on
     // bare paper. A late image invalidates the scene when it lands.
     if (inkLayer.current) inkLayer.current.visible = !!textures.backs[index].userData.hasScene;
@@ -561,11 +537,15 @@ export function CardMesh({
       s.map ? s.from * (1 - easeStrong(Math.min(1, (now - s.at) / s.ms))) : 0;
     const want = (backRange === 1 && textures.backsEarlier[index]) || textures.backs[index];
     const was = backApplied.current;
-    if (want !== was) {
+    if (want !== was || mats.back.map !== want) {
       // Earlier or Later: the other half year fades in under the print it
       // replaces instead of cutting to it. The two prints share every pixel
       // outside the calendar, so only the calendar is seen to change.
-      if (was && (was === textures.backs[index] || was === textures.backsEarlier[index])) {
+      if (
+        want !== was &&
+        was &&
+        (was === textures.backs[index] || was === textures.backsEarlier[index])
+      ) {
         const left = swapLeft();
         // Paged back while it still fades: the veil takes the other print at
         // the strength the eye sees now, so nothing jumps.
@@ -692,6 +672,7 @@ export function CardMesh({
                 <PrintedDetail geometry={body.back} id={card.id} {...detail} />
               </group>
             )}
+            {card.id === "interests" && <CoastKite rig={rig} />}
             {textures?.kite && card.id === "interests" && (
               <Kite
                 rig={rig}

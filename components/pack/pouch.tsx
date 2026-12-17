@@ -15,12 +15,10 @@ import {
 } from "@/lib/pack/pouch-geometry";
 import { linksSettled } from "@/lib/pack/compile";
 import { lowPowerDevice } from "@/lib/pack/layout";
-import { SET_SIZE } from "@/lib/cards";
 import { tearY, type Rig } from "@/lib/pack/rig";
 import { PACK, TEAR } from "@/lib/pack/tunables";
 import { tearProgress } from "@/lib/pack/sound";
 import { followTearHand } from "@/lib/pack/tear-motion";
-import { coverCrop, pouchCover } from "@/lib/pack/textures";
 import type { PouchTextures } from "./textures-hook";
 
 interface PouchProps {
@@ -45,73 +43,6 @@ interface PouchProps {
 const W = PACK.width;
 const H = PACK.height;
 const ORIGIN = new THREE.Vector3();
-/** Poster to live art in a cover panel: a short colour cross-fade, not a cut. */
-const ART_FADE = 0.4; // s
-
-// A 4 × 4 press sheet. The bottom half of the alpha range keeps sky
-// colour under the hand, the upper half is the thumb's holdout mask.
-const palmShader = `
-uniform sampler2D uPalm;
-uniform vec2 uFrame;
-vec2 palmCoords(vec2 uv){
-  return (uv * vec2(560.,800.) - vec2(56.,264.)) / vec2(448.,352.);
-}
-vec4 impression(vec2 p){
-  return texture2D(uPalm, uFrame + clamp(p,0.003,0.997)*0.25);
-}
-`;
-
-const thumbShader = `
-${palmShader}
-varying vec2 vPrint;
-void main(){
-  vec2 p=palmCoords(vPrint);
-  if (any(lessThan(p,vec2(0.))) || any(greaterThan(p,vec2(1.)))) discard;
-  vec4 ink = impression(p);
-  gl_FragColor = vec4(ink.rgb,clamp((ink.a - 128./255.) * 255./127.,0.,1.));
-  #include <colorspace_fragment>
-}`;
-
-/**
- * The cover's live art, one block per panel, front to back: the first panel
- * that holds the point draws its card's frame there (rotated into the
- * panel, cover-fitted like the poster, decoded from sRGB like three's own
- * video maps), wherever the film map's blue says the art shows.
- */
-const coverShader = (): string => {
-  const panel = (k: number) => `
-    if ( win > 0.0 ) {
-      vec2 d = p - uCoverA[ ${k} ].xy;
-      vec2 q = vec2( uCoverB[ ${k} ].x * d.x + uCoverB[ ${k} ].y * d.y, uCoverB[ ${k} ].x * d.y - uCoverB[ ${k} ].y * d.x );
-      vec2 e = abs( q ) - uCoverA[ ${k} ].zw + uCoverB[ ${k} ].z;
-      if ( length( max( e, 0.0 ) ) + min( max( e.x, e.y ), 0.0 ) - uCoverB[ ${k} ].z < 1.0 ) {
-        vec2 a = clamp( q / ( 2.0 * uCoverA[ ${k} ].zw ) + 0.5, 0.0, 1.0 );
-        vec4 live = sRGBTransferEOTF( texture2D( uFan, uCoverCrop[ ${k} ].zw + vec2( a.x, 1.0 - a.y ) * uCoverCrop[ ${k} ].xy ) );
-        // In his moonlit hand: a little colour out, the night's blue in (as the poster, see MOONLIT in textures.ts).
-        float lum = dot( live.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );
-        live.rgb = mix( vec3( lum ), live.rgb, 0.85 ) * vec3( 0.66, 0.71, 1.0 );
-        diffuseColor.rgb = mix( diffuseColor.rgb, live.rgb, win * uCoverOn );
-        win = 0.0;
-      }
-    }`;
-  const n = pouchCover.panels.length;
-  const front = Array.from({ length: n }, (_, i) => n - 1 - i);
-  return `#include <map_fragment>
-#if defined( USE_MAP ) && defined( USE_IRIDESCENCEMAP )
-if (uGiving) {
-  vec2 p = palmCoords(vMapUv);
-  if (all(greaterThan(p,vec2(0.))) && all(lessThan(p,vec2(1.)))) {
-    vec2 edge = smoothstep(vec2(0.), vec2(0.02), min(p,1.-p));
-    diffuseColor.rgb = mix(diffuseColor.rgb, impression(p).rgb*0.515, edge.x*edge.y);
-  }
-} else if ( uCoverOn > 0.0 ) {
-  float win = texture2D( iridescenceMap, vIridescenceMapUv ).b;
-  vec2 p = vec2( vMapUv.x * 560.0, ( 1.0 - vMapUv.y ) * 800.0 );
-  ${front.map(panel).join("")}
-}
-#endif`;
-};
-
 /** Development only: how long the pouch's geometry takes per changed frame. */
 const profile =
   process.env.NODE_ENV !== "production" && typeof window !== "undefined"
@@ -447,7 +378,6 @@ export function Pouch({
   const root = useRef<THREE.Group>(null);
   const withdrawGroup = useRef<THREE.Group>(null);
   const stripGroup = useRef<THREE.Group>(null);
-  const thumb = useRef<THREE.Group>(null);
   const glow = useRef<THREE.Mesh>(null);
 
   // Decided once: the grids are built for the device this scene opened on.
@@ -551,64 +481,22 @@ export function Pouch({
 
   const sealSweep = useRef({ value: 0 });
 
-  // The cover plays the small fan loop, one slice per panel. It is
-  // drawn inside the panels' printed mask (the film map's blue channel, so
-  // chips, edges and the seal stay on top), over the printed posters.
-  const coverUniforms = useMemo(() => {
-    const u: Record<string, THREE.IUniform> = {
-      /** Centre (xy) and half size (zw) per panel, design units. */
-      uCoverA: {
-        value: pouchCover.panels.map((p) => new THREE.Vector4(p.x, p.y, p.w / 2, p.h / 2)),
-      },
-      /** The turn's cosine and sine, and the corner radius. */
-      uCoverB: {
-        value: pouchCover.panels.map(
-          (p) => new THREE.Vector3(Math.cos(p.rot), Math.sin(p.rot), p.r),
-        ),
-      },
-      // The atlas is a horizontal strip of 4:5 frames. The order in
-      // the print is back to front, so index the strip by the card.
-      uCoverCrop: {
-        value: pouchCover.panels.map((p) => {
-          const crop = coverCrop(p, 4, 5);
-          return new THREE.Vector4(
-            crop.fx / SET_SIZE,
-            crop.fy,
-            (p.card + crop.ox) / SET_SIZE,
-            1 - crop.oy - crop.fy,
-          );
-        }),
-      },
-      uFan: { value: null },
-      uCoverOn: { value: 0 },
-      uPalm: { value: null },
-      uFrame: { value: new THREE.Vector2() },
-      uGiving: { value: false },
-    };
-    return u;
-  }, []);
+  const empty = useRef({ value: 0 });
   useEffect(() => {
-    const m = mats.front;
-    const n = pouchCover.panels.length;
-    m.onBeforeCompile = (shader) => {
+    // As the centre leaves, only the ink of the empty sleeve remains underneath.
+    mats.front.onBeforeCompile = (shader) => {
       filmPatch(shader, false);
-      Object.assign(shader.uniforms, coverUniforms);
-      shader.fragmentShader = shader.fragmentShader
-        .replace(
-          "#include <common>",
-          `#include <common>
-uniform sampler2D uFan;
-${palmShader}
-uniform bool uGiving;
-uniform vec4 uCoverA[ ${n} ];
-uniform vec3 uCoverB[ ${n} ];
-uniform vec4 uCoverCrop[ ${n} ];
-uniform float uCoverOn;`,
-        )
-        .replace("#include <map_fragment>", coverShader());
+      shader.uniforms.uEmpty = empty.current;
+      shader.fragmentShader =
+        "uniform float uEmpty;\n" +
+        shader.fragmentShader.replace(
+          "#include <map_fragment>",
+          `#include <map_fragment>
+        diffuseColor.rgb = mix(diffuseColor.rgb,vec3(0.006,0.018,0.063),uEmpty);`,
+        );
     };
-    m.customProgramCacheKey = () => `pouch-front-cover-${pouchCover.name}-film`;
-    m.needsUpdate = true;
+    mats.front.customProgramCacheKey = () => "pouch-front-coast";
+    mats.front.needsUpdate = true;
     mats.back.onBeforeCompile = (shader) => filmPatch(shader, true);
     mats.back.customProgramCacheKey = () => "pouch-back-film";
     // A single reflection travels along the pressed ribs in the direction
@@ -639,13 +527,7 @@ uniform float uCoverOn;`,
         u: filmUniforms,
         mats: [mats.front, mats.back, mats.strip, mats.stripBack],
       };
-  }, [mats, coverUniforms]);
-  const artSince = useRef(0);
-  useEffect(() => {
-    coverUniforms.uFan.value = fan;
-    coverUniforms.uCoverOn.value = 0;
-    artSince.current = 0;
-  }, [fan, coverUniforms]);
+  }, [mats]);
 
   useEffect(() => {
     if (!textures) return;
@@ -691,23 +573,6 @@ uniform float uCoverOn;`,
     invalidate();
     return () => mirrored.forEach((t) => t.dispose());
   }, [textures, mats, invalidate]);
-
-  useEffect(() => {
-    let alive = true;
-    const sheet = new THREE.TextureLoader().load("/art/hand-release.webp", () => {
-      if (!alive) return;
-      sheet.colorSpace = THREE.SRGBColorSpace;
-      coverUniforms.uPalm.value = sheet;
-      rig.palmReady = true;
-      invalidate();
-    });
-    return () => {
-      alive = false;
-      rig.palmReady = false;
-      coverUniforms.uPalm.value = null;
-      sheet.dispose();
-    };
-  }, [rig, coverUniforms, invalidate]);
 
   useEffect(() => {
     for (const m of [mats.front, mats.back, mats.strip, mats.stripBack, mats.inner]) {
@@ -922,14 +787,7 @@ uniform float uCoverOn;`,
       g.position.set(-W / 2 + p * W, tearY + 0.1, 0.45);
     }
 
-    // Same registration on both passes, even as the foil curls or reverses.
-    const giving = rig.transfer > 0 && !!coverUniforms.uPalm.value;
-    coverUniforms.uGiving.value = giving;
-    if (thumb.current) thumb.current.visible = giving;
-    if (giving) {
-      const cel = Math.round(15 * Math.min(1, Math.max(0, (rig.transfer - 0.27) / 0.57)));
-      coverUniforms.uFrame.value.set((cel % 4) / 4, (3 - Math.floor(cel / 4)) / 4);
-    }
+    empty.current.value = smooth(rig.transfer / 0.06);
 
     // The empty wrapper slides down off the stack, then tips away.
     const wg = withdrawGroup.current;
@@ -940,7 +798,11 @@ uniform float uCoverOn;`,
       // is small against the frame: it drops further, so it has always left the
       // frame by w = 1, where it is hidden. 17.2 = the drop at w = 1, pack cm.
       const reach = Math.max(1, (8.2 / Math.max(0.1, rig.pack.s) + tearY) / 17.2);
-      wg.position.set(0.4 * tip, -(2.2 * w + 15 * w * w) * reach, -0.4 * tip);
+      wg.position.set(
+        0.4 * tip,
+        -(2.2 * w + 15 * w * w) * reach,
+        -0.4 * tip - 2.5 * smooth(rig.transfer / 0.185),
+      );
       wg.rotation.set(0.5 * tip, 0, 0.22 * tip - 0.105 * Math.sin(Math.PI * rig.transfer));
       // An unbroken lid rides with the wrapper (a put-away brings them back
       // together); at rest and through a tear this is the identity.
@@ -971,15 +833,6 @@ uniform float uCoverOn;`,
       }
     }
 
-    // The studio is already awake for the sealed pack's sway. Cross-fade
-    // only after the loop has a decoded frame. A pause keeps that frame.
-    const video = fan?.image as HTMLVideoElement | undefined;
-    if (video && !video.paused && video.readyState >= 2 && artSince.current < ART_FADE) {
-      artSince.current += dt;
-      coverUniforms.uCoverOn.value = smooth(artSince.current / ART_FADE);
-      moving = true;
-    }
-
     if (moving) invalidate();
   });
 
@@ -1003,23 +856,6 @@ uniform float uCoverOn;`,
           >
             <boxGeometry args={[W, H, 0.6]} />
           </mesh>
-          <group ref={thumb} renderOrder={4}>
-            <mesh geometry={geo.front.geo} raycast={() => {}}>
-              <shaderMaterial
-                uniforms={coverUniforms}
-                vertexShader={`varying vec2 vPrint;
-                  void main() {
-                    vPrint = uv;
-                    gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.);
-                  }`}
-                fragmentShader={thumbShader}
-                transparent
-                depthWrite={false}
-                depthTest={false}
-                toneMapped={false}
-              />
-            </mesh>
-          </group>
           <mesh geometry={geo.front.geo} material={mats.front} castShadow receiveShadow />
           <mesh geometry={geo.front.geo} material={mats.inner} receiveShadow />
           <mesh geometry={geo.back.geo} material={mats.back} castShadow receiveShadow />

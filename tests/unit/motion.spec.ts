@@ -6,6 +6,8 @@ import { applyEntrance, finishEntrance, primeEntrance } from "../../lib/pack/ent
 import { followTearHand } from "../../lib/pack/tear-motion";
 import {
   depthOrder,
+  coastPose,
+  worldPerPx,
   gatherPose,
   handPose,
   isMobile,
@@ -202,4 +204,50 @@ test.describe("motion continuity", () => {
         expect(rig.graze[key]).toBeCloseTo(graze[key], 10);
     }
   });
+});
+
+test.describe("the coast folded into the print", () => {
+  for (const [width, height] of [
+    [375, 812],
+    [768, 1024],
+    [1280, 800],
+    [1920, 1080],
+  ]) {
+    test(`${width} px keeps one horizon and lands exactly in the hand`, () => {
+      const vp = { width, height };
+      const pack = packPose(vp);
+      const hand = Array.from({ length: 5 }, (_, i) => handPose(vp, i, 2));
+      const at = (t: number) => hand.map((p, i) => coastPose(vp, pack, i, t, p));
+      const folded = at(0);
+      const open = at(0.5);
+      const gutter = 2 * worldPerPx(vp);
+      const w = open[2].s * CARD.width;
+      for (const [i, p] of open.entries()) {
+        // Thickness displaces the folded packet along its own tilted normal.
+        const separation = new THREE.Vector3(
+          folded[i].x - folded[2].x,
+          folded[i].y - folded[2].y,
+          folded[i].z - folded[2].z,
+        ).applyEuler(new THREE.Euler(-pack.rx, -pack.ry, 0, "ZYX"));
+        expect(separation.x).toBeCloseTo(0, 6);
+        expect(separation.y).toBeCloseTo(0, 6);
+        if (i !== 2) expect(folded[i].z).toBeLessThan(folded[2].z);
+        expect(p.ry).toBeCloseTo(Math.PI);
+        expect(p.y).toBe(open[2].y);
+        expect(p.z).toBe(open[2].z);
+        expect(p.x).toBeCloseTo((i - 2) * (w + gutter));
+        if (!isMobile(vp)) expect(Math.abs(p.x) + w / 2).toBeLessThan((width * worldPerPx(vp)) / 2);
+        for (const key of Object.keys(p) as (keyof typeof p)[]) {
+          expect(at(1)[i][key]).toBeCloseTo(hand[i][key], 6);
+        }
+      }
+      // 03 stays upright while both pairs fold away behind it.
+      for (const t of [0.12, 0.2, 0.3, 0.38]) {
+        const row = at(t);
+        expect(Math.cos(row[2].ry)).toBeLessThan(-0.9);
+        expect(row[1].ry + row[3].ry).toBeCloseTo(2 * row[2].ry);
+        expect(row[4].ry).toBeCloseTo(row[2].ry);
+      }
+    });
+  }
 });

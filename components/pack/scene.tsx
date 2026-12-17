@@ -554,7 +554,7 @@ function FrameDriver({
     // camera as it opens, straightening again as the wrapper slides off.
     const t = rig.tear;
     const held = t.progress * (1 - smooth01(t.flight / 0.2));
-    const tip = t.mouth * (1 - smooth01(rig.withdraw / 0.7));
+    const tip = (rig.coastReady ? 0.12 : 1) * t.mouth * (1 - smooth01(rig.withdraw / 0.7));
     // The resting sway: gives way at once to a hand on the pack (a spin, a
     // grip on the seal) and drifts back in slowly once it lets go.
     const handled =
@@ -912,6 +912,12 @@ function SceneContent({
     !willArrive || (state.phase !== "loading" && state.phase !== "arriving"),
     rig.souvenir,
   );
+  useEffect(() => {
+    rig.coastReady = !!textures.cards?.coast;
+    return () => {
+      rig.coastReady = false;
+    };
+  }, [rig, textures.cards?.coast]);
   const [afterReady, setAfterReady] = useState(false);
   const studios = useStudios(afterReady, generation);
   const scene = useThree((s) => s.scene);

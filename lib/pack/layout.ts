@@ -170,33 +170,48 @@ const easeSpan = (x: number, start: number, end: number) => {
 };
 
 /**
- * The same five objects from the moment the cover lifts. The outside prints
- * catch the air first, with 03 pinned until the paper has almost doubled in
- * size. Positions are in the print's 80 units/cm, then turned with the foil.
+ * Five equal leaves. The two inner leaves hinge backwards at the edges of
+ * 03. Their outside neighbours counter-rotate by the same angle, keeping
+ * the tips parallel to the centre. All five carry a slice of the same print
+ * on their reverse. Only after the horizon is whole do the faces turn up.
+ *
+ * u is distance through the choreography, independent of playback speed.
+ * Reversing the clock folds the same sheet back into the sealed print.
  */
-export function givePose(pack: Pose, i: number, u: number): Pose {
+export function coastPose(vp: Viewport, pack: Pose, i: number, u: number, to: Pose): Pose {
   const d = i - 2;
-  const edge = Math.abs(d);
-  const grow = easeSpan(u, 0.12 - edge * 0.06, 0.73 - edge * 0.09);
-  const clear = easeSpan(u, 0.44, 1);
-  const spread = easeSpan(u, 0, 0.62);
-  const angle = d * mix(Math.PI / 20, 0.322, spread);
-  const width = mix(2.17, edge ? 4.14 : 4.62, grow);
-  const x = d * mix(0.608, 1.65, spread);
-  const y = 1.19 - (edge === 2 ? 0.345 : edge * 0.199) + grow * (0.77 - 0.32 * edge) + clear * 0.94;
-  const rank = [1, 3, 4, 2, 0][i];
-  const z = 0.29 + 0.052 * rank + 1.08 * easeSpan(u, 0, 0.72);
-  const cos = Math.cos(pack.rz),
-    sin = Math.sin(pack.rz);
-  const offset = turn([x * cos - y * sin, y * cos + x * sin, z], pack.rx, pack.ry);
+  const leaf = Math.abs(d);
+  const side = Math.sign(d);
+  const lift = easeSpan(u, 0, 0.42);
+  const spread = easeSpan(u, 0.095, 0.44);
+  const flat = easeSpan(u, 0.31, 0.45);
+  const pull = easeSpan(u, 0.52, 0.68);
+  const wpp = worldPerPx(vp);
+  const target = Math.min(vp.width * (isMobile(vp) ? 0.397 : 0.184), vp.height * 0.34) * wpp;
+  const width = mix(PACK.width * pack.s * 0.964, target, lift);
+  const fold = Math.PI * (1 - spread);
+  // A little air for the stock at a closed fold, a two-pixel gutter at rest.
+  const w = width + 2 * wpp * flat;
+  const delta = leaf * 0.5 * w;
+  const x = side * delta * (1 + Math.cos(fold));
+  const z =
+    -delta * Math.sin(fold) -
+    (leaf + (d < 0 ? 0.5 : 0)) * ((CARD.thickness * 2.5 * width) / CARD.width) * (1 - flat);
+  const rx = pack.rx * (1 - lift);
+  const yaw = pack.ry * (1 - lift);
+  const [dx, dy, dz] = turn([x, 0, z], rx, yaw);
+  const turnOver = easeSpan(u, 0.625 + i * 0.031, 0.866 + i * 0.031);
+  const gather = easeSpan(u, 0.725, 1);
+  const arc = Math.sin(turnOver * Math.PI);
+  const height = mix(pack.y, 0.13, lift) + Math.sin(lift * Math.PI) * 0.6;
   return pose({
-    x: pack.x + offset[0] * pack.s,
-    y: pack.y + offset[1] * pack.s,
-    z: pack.z + offset[2] * pack.s,
-    rx: pack.rx,
-    ry: pack.ry,
-    rz: pack.rz - angle,
-    s: (width * pack.s) / CARD.width,
+    x: mix(dx + (1 - lift) * pack.x, to.x, gather),
+    y: mix(height + dy, to.y, gather) + 0.41 * arc,
+    z: mix(dz + (pack.z + 0.67 * pack.s) * (1 - lift) + 0.15 * pull, to.z, gather) + 0.18 * arc,
+    rx: mix(rx, to.rx, turnOver) - 0.052 * arc,
+    ry: mix(Math.PI + yaw + (leaf === 1 ? side * fold : 0), to.ry, turnOver),
+    rz: mix(-pack.rz * (1 - lift) * (leaf === 1 ? Math.cos(fold) : 1), to.rz, gather),
+    s: mix((width / CARD.width) * (1 - leaf * 0.013 * (1 - spread)), to.s, gather),
   });
 }
 
@@ -259,31 +274,6 @@ export function gatherPose(
     rz: mix(from.rz, to.rz, r),
     s: mix(from.s, to.s, u),
   });
-}
-
-/** A single clear beat between the centre-led fan and a left-to-right deal.
- * Separate the edges before swapping their depth, then tuck them together. */
-export function dealFromPalm(from: Pose, to: Pose, pack: Pose, i: number, t: number): Pose {
-  const out = easeSpan(t, 0, 0.7);
-  const tuck = easeSpan(t, 0.59, 1);
-  const slot = i - 2;
-  const target = {
-    ...to,
-    x: slot * to.s * CARD.width * 0.98,
-    rz: slot * -0.045,
-    s: to.s * 0.84,
-    y: to.y + 0.27 - 0.08 * slot * slot,
-  };
-  const start = gatherPose(
-    from,
-    target,
-    pack,
-    out,
-    easeSpan(t, 0, 0.58),
-    0,
-    easeSpan(t, 0.64, 0.78),
-  );
-  return gatherPose(start, to, pack, tuck, tuck, 0);
 }
 
 /** Degrees a phone's card leans `a` places from the focus (a fraction while a finger drags). */
@@ -358,7 +348,7 @@ export function wideDealPose(from: Pose, to: Pose, pack: Pose, i: number, t: num
 }
 
 /**
- * On a phone, echo the small fan printed on the wrapper before focusing in.
+ * On a phone, gather into a small fan before focusing in.
  * Keep the whole silhouette in frame on a phone. Depth follows the final
  * hand's stacking order so the faces never trade places as they spread.
  */

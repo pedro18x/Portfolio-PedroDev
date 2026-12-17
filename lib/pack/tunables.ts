@@ -371,6 +371,8 @@ export const TIMING = {
   withdraw: 0.8,
   /** Seconds the empty wrapper keeps falling after the stack breaks free. */
   dropTail: { wide: 0.2, phone: 0.14 },
+  /** Crease, horizon, turn. Timeline seconds before openingRate. */
+  coast: 2.36,
   wideDeal: 0.94,
   /** The riffle starts mid-deal on desktop and at the end of the phone's small fan. */
   riffleAt: 0.45,

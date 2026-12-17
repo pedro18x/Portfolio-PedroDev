@@ -952,98 +952,7 @@ interface Finish {
   thick?: number;
   /** Height, 0.5 = flat. */
   bump?: number;
-  /** 1 where a cover panel shows its card's live art (the film map's blue channel). */
-  window?: number;
 }
-
-/**
- * One card's art on the front's cover: a glossy panel on the matte film.
- * Design units (560 × 800, y down): the panel's centre, size, corner radius
- * and turn (radians, clockwise on the print).
- */
-export interface CoverPanel {
-  /** Index into `cards`. */
-  card: number;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  r: number;
-  rot: number;
-  /**
-   * How the art sits in the panel when only part of the panel shows: a zoom
-   * past the cover fit, and the art's point (fractions from its top-left)
-   * that lands on a point of the panel. Without it the art is centred.
-   */
-  focus?: { zoom: number; art: [number, number]; at: [number, number] };
-}
-
-/** The part of an art frame a panel shows: fractions of the frame, from its top-left. */
-export function coverCrop(p: CoverPanel, artW: number, artH: number) {
-  const va = artW / artH;
-  const wa = p.w / p.h;
-  const zoom = p.focus?.zoom ?? 1;
-  const fx = (wa > va ? 1 : wa / va) / zoom;
-  const fy = (wa > va ? va / wa : 1) / zoom;
-  const [ax, ay] = p.focus?.art ?? [0.5, 0.5];
-  const [px, py] = p.focus?.at ?? [0.5, 0.5];
-  const ox = Math.min(1 - fx, Math.max(0, ax - px * fx));
-  const oy = Math.min(1 - fy, Math.max(0, ay - py * fy));
-  return { fx, fy, ox, oy };
-}
-
-export interface Cover {
-  /** Back to front. The pouch material plays each card's loop inside its panel. */
-  panels: CoverPanel[];
-  /** A rarity chip on each panel's top corner, the index of a hand of cards. */
-  chips: boolean;
-  /** An ink edge around each panel, parting it from the one behind. */
-  edges: boolean;
-  /** Where the holographic seal is stuck. */
-  seal: { x: number; y: number };
-}
-
-/** A card in the fan: centre and turn from a pivot under the hand, scaled to the cover area. */
-const fanned = (
-  card: number,
-  x: number,
-  y: number,
-  rot: number,
-  focus?: CoverPanel["focus"],
-): CoverPanel => ({
-  card,
-  x,
-  y,
-  w: 168,
-  h: 211,
-  r: 8,
-  rot,
-  focus,
-});
-
-/**
- * The cover: the five cards fanned in his hand, as the front print draws
- * them, in their order from left to right, the middle one in front and a
- * little higher, so no corner of the cards behind shows over its top edge.
- * Each side card only shows a strip (its left side on the left, its right
- * side on the right), so its art is zoomed and anchored to put the card's
- * subject in that strip. The print is drawn for this fan alone: any other
- * layout would lay windows over the illustration.
- */
-export const pouchCover: Cover & { name: string } = {
-  name: "fan",
-  panels: [
-    fanned(0, 182.8, 332.6, -0.3142, { zoom: 1.35, art: [0.42, 0.5], at: [0.22, 0.5] }),
-    fanned(4, 377.2, 332.6, 0.3142, { zoom: 1.5, art: [0.55, 0.4], at: [0.8, 0.42] }),
-    fanned(1, 231.3, 320.9, -0.1571, { zoom: 1.3, art: [0.3, 0.72], at: [0.18, 0.7] }),
-    fanned(3, 328.7, 320.9, 0.1571, { zoom: 1.35, art: [0.66, 0.45], at: [0.84, 0.48] }),
-    fanned(2, 280, 305, 0),
-  ],
-  // No rarity chips: the cards carry their rarity in ink, not badges.
-  chips: false,
-  edges: true,
-  seal: { x: 356, y: 418 },
-};
 
 /**
  * The film: the site's ink as a soft-touch matte film, with paper type
@@ -1069,33 +978,17 @@ export interface PouchPrint {
   map: HTMLCanvasElement;
   /** Height in R, roughness in G, metalness in B: one texture for three.js's bump, roughness and metalness maps. */
   surface: HTMLCanvasElement;
-  /** Holographic film strength in R, thickness in G (three.js's iridescence maps); the art window's mask in B. */
+  /** Holographic film strength in R, thickness in G (three.js's iridescence maps). */
   film: HTMLCanvasElement;
 }
 
-/**
- * Pouch print (front or back): a sealed edition of the cards' own layout on
- * soft-touch matte film. The front carries the header row, a window onto
- * the top card's art under a gloss laminate, the name and a foot row; the
- * pixel field is a tone-on-tone spot varnish that only shows when the light
- * catches it; the mark is champagne foil, stamped and embossed; a
- * holographic seal sits on the window's corner. Nothing is painted light.
- */
-/** The night's light on what he holds up to the window (the shader's tint in pouch.tsx, in sRGB). */
-const MOONLIT = "rgb(214, 220, 255)";
-/** The cards' paper edges in that light. */
-const MOONLIT_PAPER = "#dde2ef";
-
+/** The same soft-touch film under the full bleed print and the text fallback. */
 export function drawPouch(
   fonts: Fonts,
   dpr = 1,
   printed = true,
-  /** Each card's poster, for the front's cover; a panel stays plain without its art. */
-  arts: (HTMLImageElement | null)[] = [],
   /** The front's riso print (the cards' own press): its colour replaces the drawn print. */
   print: HTMLImageElement | null = null,
-  /** The part of the print that lies over the fan (the thumb holding the cards), with alpha. */
-  over: HTMLImageElement | null = null,
   souvenir = false,
 ): PouchPrint {
   const w = PACK.width * 100 * dpr;
@@ -1113,7 +1006,7 @@ export function drawPouch(
     if (i === 1) return `rgb(${byte(f.bump ?? 0.5)},0,0)`;
     if (i === 2) return `rgb(0,${byte(f.rough)},0)`;
     if (i === 3) return `rgb(0,0,${byte(f.metal)})`;
-    return `rgb(${byte(f.irid ?? 0)},${byte(f.thick ?? 0)},${byte(f.window ?? 0)})`;
+    return `rgb(${byte(f.irid ?? 0)},${byte(f.thick ?? 0)},${0})`;
   };
   const paint = (
     f: Finish,
@@ -1202,121 +1095,12 @@ export function drawPouch(
     label("Personal collection 01", L + 44, 119);
     label("First edition", R, 119, MUTED, "right");
   }
-  if (printed) {
-    // The cover: each card's art as a panel under a gloss laminate, back to
-    // front; the printed poster here, the card's loop once it plays (masked
-    // by the film's blue, so a chip, an edge or the seal stays on top).
-    // On the riso print the cards are printed like the rest of the face: a soft sheen, no gloss.
-    const LAMINATE: Finish = print
-      ? { color: C.hair, rough: 0.5, metal: 0, bump: 0.5 }
-      : { color: C.hair, rough: 0.14, metal: 0, bump: 0.52 };
-    for (const p of pouchCover.panels) {
-      const art = arts[p.card] ?? null;
-      const at = (c: CanvasRenderingContext2D) => {
-        c.translate(p.x, p.y);
-        c.rotate(p.rot);
-      };
-      if (pouchCover.edges)
-        paint(print ? { ...BODY, color: MOONLIT_PAPER } : BODY, (c, color) => {
-          at(c);
-          c.fillStyle = color;
-          c.beginPath();
-          c.roundRect(-p.w / 2 - 3, -p.h / 2 - 3, p.w + 6, p.h + 6, p.r + 3);
-          c.fill();
-        });
-      paint({ ...LAMINATE, window: 1 }, (c, color, i) => {
-        at(c);
-        c.beginPath();
-        c.roundRect(-p.w / 2, -p.h / 2, p.w, p.h, p.r);
-        c.clip();
-        if (i === 0 && art) {
-          // Cover-fit the art into the panel, anchored on the panel's focus.
-          const crop = coverCrop(p, art.width, art.height);
-          c.drawImage(
-            art,
-            crop.ox * art.width,
-            crop.oy * art.height,
-            crop.fx * art.width,
-            crop.fy * art.height,
-            -p.w / 2,
-            -p.h / 2,
-            p.w,
-            p.h,
-          );
-          // In his moonlit hand on the riso print: a little colour out and the
-          // night's blue in, as the shader does to the loops (they read as
-          // daylight stickers on a night picture).
-          if (print) {
-            c.globalCompositeOperation = "saturation";
-            c.fillStyle = "rgba(128,128,128,0.15)";
-            c.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
-            c.globalCompositeOperation = "multiply";
-            c.fillStyle = MOONLIT;
-            c.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
-            c.globalCompositeOperation = "source-over";
-          }
-        } else {
-          c.fillStyle = color;
-          c.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
-        }
-      });
-      if (pouchCover.chips) {
-        // On the top corner that stays in view: a card turned right shows its right side.
-        const cx = p.rot > 0 ? p.w / 2 - 29 : -p.w / 2 + 7;
-        paint({ ...LAMINATE, color: print ? "#f7f8f3" : C.body }, (c, color) => {
-          at(c);
-          c.fillStyle = color;
-          c.beginPath();
-          c.roundRect(cx, -p.h / 2 + 7, 22, 18, 4);
-          c.fill();
-        });
-        paint({ ...LAMINATE, color: print ? "#272a29" : C.type }, (c, color) => {
-          at(c);
-          text(c, rarityMark[cards[p.card].rarity], cx + 11, -p.h / 2 + 16.5, {
-            font: mono(fonts, 10.5, 500),
-            color,
-            align: "center",
-            baseline: "middle",
-          });
-        });
-      }
-    }
-  }
-  if (printed && print && over) {
-    // The thumb holds the fan: its part of the print goes back over the
-    // cards, toned like the rest, and the film's window mask is cleared
-    // under it so the loops play behind it.
-    const [tonedC, toned] = canvas(over.naturalWidth, over.naturalHeight);
-    toned.drawImage(over, 0, 0);
-    toned.globalCompositeOperation = "source-atop";
-    toned.fillStyle = `rgba(0,0,0,${1 - 190 / 255})`;
-    toned.fillRect(0, 0, tonedC.width, tonedC.height);
-    colour.drawImage(tonedC, 0, 0, PW, PH);
-    const [maskC, mask] = canvas(over.naturalWidth, over.naturalHeight);
-    mask.drawImage(over, 0, 0);
-    mask.globalCompositeOperation = "source-in";
-    mask.fillStyle = "rgb(255,255,0)";
-    mask.fillRect(0, 0, maskC.width, maskC.height);
-    thin.save();
-    thin.globalCompositeOperation = "multiply";
-    thin.drawImage(maskC, 0, 0, PW, PH);
-    thin.restore();
-  }
-  if (printed && souvenir) {
-    // The string catches on the cuff. Print it into the map so it follows
-    // every crease and disappears behind the foil when the pack is turned.
+  if (printed && print && souvenir) {
+    // A burgundy ribbon stays tied to the kite's tail after a visit to 03.
     colour.save();
-    colour.strokeStyle = "#32163d";
-    colour.lineWidth = 2.2;
-    colour.stroke(
-      new Path2D(
-        "M302 595 C353 577 401 534 467 526 C479 524 491 520 483 530 C472 545 501 568 478 602 Q452 625 466 660",
-      ),
-    );
     for (const [x, y, scale, turn] of [
-      [475, 540, 2.35, -0.4],
-      [484, 591, 1.12, 0.3],
-      [463, 639, 0.92, -0.3],
+      [307, 366, 1.34, 0.34],
+      [299, 376, 0.9, 0.48],
     ]) {
       colour.save();
       colour.translate(x, y);
@@ -1343,8 +1127,8 @@ export function drawPouch(
     label("Five cards", L + 124, 692, MUTED);
     label("Brazil", R, 692, MUTED, "right", 12);
 
-    // The holographic seal, stuck over a panel's corner.
-    seal(pouchCover.seal.x, pouchCover.seal.y, 30);
+    // The fallback uses the holographic seal as its centrepiece.
+    seal(PW / 2, PH / 2, 44);
   } else if (!printed && !print) {
     // Back: the fin seam, the contents, how to open it, where it is from.
     const sx = PW / 2 - 15;

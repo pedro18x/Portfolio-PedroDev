@@ -12,10 +12,10 @@ import {
   liftAlong,
   openingFanPose,
   packPose,
-  givePose,
+  coastPose,
   recededPose,
   stackPose,
-  dealFromPalm,
+  wideDealPose,
   zoomPose,
   type Pose,
   type Viewport,
@@ -434,7 +434,7 @@ export function Choreographer({
       }
 
       case "sealed": {
-        if (rig.souvenir && rig.palmReady && from?.phase === "loading" && !reducedMotion) {
+        if (rig.souvenir && rig.coastReady && from?.phase === "loading" && !reducedMotion) {
           // Only 03 was taken out. The other prints stay registered while
           // the sunset slips back in at a slight angle, corner first.
           restRig();
@@ -450,10 +450,14 @@ export function Choreographer({
                 set(c, stackPose(i, pack));
                 return;
               }
-              const u = i === 2 ? slip.u : 0;
-              const target = givePose(pack, i, u);
-              target.rz += u * 0.19;
-              target.x -= u * 0.52 * pack.s;
+              if (i !== 2) {
+                set(c, stackPose(i, pack));
+                return;
+              }
+              const target = coastPose(vp, pack, i, slip.u * 0.29, c);
+              target.rz -= slip.u * 0.15;
+              target.y += slip.u * 1.3 * pack.s;
+              target.x -= slip.u * 0.52 * pack.s;
               set(c, target);
             });
             invalidate();
@@ -477,7 +481,7 @@ export function Choreographer({
         const reseal =
           replay &&
           !reducedMotion &&
-          rig.palmReady &&
+          rig.coastReady &&
           (from?.phase === "hand" || from?.phase === "inspecting");
         rig.cardsInPack = true;
         // (A put-away brings the cards set aside back to full as they travel.)
@@ -847,29 +851,11 @@ export function Choreographer({
         timeline.to(t, { edge: 0.3, duration: 0.5, ease: "power2.out" }, "free+=0.1");
         timeline.to(t, { flight: 1, duration: TIMING.flight, ease: "none" }, "free");
         timeline.to(t, { mouth: 1, duration: TIMING.mouth, ease: "power2.out" }, "free+=0.05");
-        // The real cards take over the five printed rectangles at once.
-        // Hold the lower corner of the sunset under the thumb through the
-        // first half of the lift. An interrupted settle must finish first.
+        // Freeze the choice before moving. A late print must never switch
+        // the choreography halfway through an opening.
+        const coast = rig.coastReady;
         const freeAt = timeline.labels.free;
         timeline.addLabel("rise", Math.max(freeAt + TIMING.riseDelay, resume ? settleLeft : 0));
-        const lift = { u: 0 };
-        // Decide once. A late image must never switch the pose halfway through.
-        if (rig.palmReady)
-          timeline.to(
-            lift,
-            {
-              u: 1,
-              duration: 0.89,
-              ease: "none",
-              onUpdate: () => {
-                if (lift.u <= 0) return;
-                rig.transfer = lift.u;
-                rig.cards.forEach((card, i) => set(card, givePose(pack, i, lift.u)));
-                invalidate();
-              },
-            },
-            Math.max(freeAt + 0.075, resume ? settleLeft : 0),
-          );
         // Split the separation between the stack and the foil. The top card
         // stays in frame as the wrapper accelerates off its lower edge.
         timeline.addLabel("drop", `rise+=${TIMING.dropAfterRise}`);
@@ -886,34 +872,55 @@ export function Choreographer({
           mobile ? openingFanPose(vp, i, slot[i]) : handPose(vp, i, 2),
         );
         let released: Pose[] | undefined;
-        timeline.to(
-          spread,
-          {
-            u: 1,
-            duration: mobile ? TIMING.riffleAt : TIMING.wideDeal,
-            ease: mobile ? "sine.inOut" : "none",
-            onUpdate: () => {
-              if (!released) {
-                releaseStack();
-                released = rig.cards.map((c) => ({ ...c }));
-              }
-              released.forEach((from, i) =>
-                set(
-                  rig.cards[i],
-                  mobile
-                    ? gatherPose(from, fan[i], pack, spread.u, spread.u, 0)
-                    : dealFromPalm(from, fan[i], pack, i, spread.u),
-                ),
-              );
-              invalidate();
+        if (coast) {
+          const start = timeline.labels.rise;
+          const duration = TIMING.coast;
+          timeline.to(
+            spread,
+            {
+              u: 1,
+              duration,
+              ease: "none",
+              onUpdate: () => {
+                rig.cardsInPack = false;
+                rig.transfer = spread.u;
+                rig.cards.forEach((c, i) => set(c, coastPose(vp, pack, i, spread.u, fan[i])));
+                invalidate();
+              },
             },
-          },
-          "stack",
-        );
+            start,
+          );
+          timeline.addLabel("fan", start + duration * (mobile ? 1 : 0.78));
+        } else {
+          timeline.to(
+            spread,
+            {
+              u: 1,
+              duration: mobile ? TIMING.riffleAt : TIMING.wideDeal,
+              ease: mobile ? "sine.inOut" : "none",
+              onUpdate: () => {
+                if (!released) {
+                  releaseStack();
+                  released = rig.cards.map((c) => ({ ...c }));
+                }
+                released.forEach((from, i) =>
+                  set(
+                    rig.cards[i],
+                    mobile
+                      ? gatherPose(from, fan[i], pack, spread.u, spread.u, 0)
+                      : wideDealPose(from, fan[i], pack, i, spread.u),
+                  ),
+                );
+                invalidate();
+              },
+            },
+            "stack",
+          );
+          timeline.addLabel("fan", `stack+=${TIMING.riffleAt}`);
+        }
 
         // The riffle follows the fastest part of the wide deal. On a phone
         // it cues the move from the compact fan into the focused hand.
-        timeline.addLabel("fan", `stack+=${TIMING.riffleAt}`);
         if (mobile)
           rig.cards.forEach((c, i) => {
             const { z, rz, ...target } = handPose(vp, i, 2);

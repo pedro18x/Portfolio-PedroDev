@@ -18,7 +18,7 @@ import {
   pouchAlpha,
 } from "@/lib/pack/textures";
 
-/** What the sealed pack needs before it may be seen: its own print (the fan on its cover prints every card's small poster). */
+/** What the sealed pack needs before it may be seen: its two prints. */
 export interface PouchTextures {
   map: THREE.CanvasTexture;
   /** Height (R), roughness (G), metalness (B). */
@@ -36,6 +36,8 @@ export interface PouchTextures {
 export interface CardTextures {
   /** Five small panels in one video frame, in collector order. */
   fan: THREE.VideoTexture;
+  /** One image and GPU allocation, five differently cropped views. */
+  coast: THREE.Texture[] | null;
   /** One looping, muted video per card (may still be loading). */
   videos: THREE.VideoTexture[];
   /** The poster frame of each video: the art until the video has a frame. */
@@ -144,6 +146,7 @@ export function usePackTextures(
     let pouchMade: PouchTextures | null = null;
     let cardsMade: CardTextures | null = null;
     let kite: THREE.Texture | null = null;
+    let coast: THREE.Texture[] | null = null;
     const dpr = textureDpr();
     const aniso = gl.capabilities.getMaxAnisotropy();
     const wrap = (c: HTMLCanvasElement, srgb = true) => {
@@ -165,12 +168,12 @@ export function usePackTextures(
     (async () => {
       // Stage one: the pack's skin, drawn and uploaded before anything else.
       // Its images were requested together when the page's code ran (the
-      // prints, the thumb's overlay, the fan's small posters); the fonts come
+      // prints and the small posters); the fonts come
       // with them.
       const [fonts, first] = await Promise.all([loadFonts(), requestFirstImages()]);
       if (!alive) return;
-      const front = drawPouch(fonts, dpr, true, first.covers, first.print, first.over, souvenir);
-      const back = drawPouch(fonts, dpr, false, [], first.backPrint);
+      const front = drawPouch(fonts, dpr, true, first.print, souvenir);
+      const back = drawPouch(fonts, dpr, false, first.backPrint);
       pouchMade = {
         map: wrap(front.map),
         surface: wrap(front.surface, false),
@@ -186,7 +189,7 @@ export function usePackTextures(
 
       // Stage two: the cards, once the entrance is over, one texture per idle
       // slot, each uploaded as it is drawn so no single frame pays for all of them.
-      // The cover posters are already decoded. Use them until the cards
+      // The small posters load in parallel. Use them until the cards
       // actually come out, including when a browser blocks autoplay.
       if (!mayDraw.current)
         await new Promise<void>((resolve) => {
@@ -196,6 +199,25 @@ export function usePackTextures(
       if (!alive) return;
       const small = dpr <= 1.5 ? "-m" : "";
       // A slow decorative image must not hold up a deep link to any card.
+      image("/art/coast.webp").then((print) => {
+        if (!alive || !print || !first.print) return;
+        const sheet = new THREE.Texture(print);
+        sheet.colorSpace = THREE.SRGBColorSpace;
+        sheet.anisotropy = Math.min(4, aniso);
+        sheet.repeat.x = 1 / cards.length;
+        coast = cards.map((_, i) => {
+          const tile = i ? sheet.clone() : sheet;
+          tile.offset.x = i / cards.length;
+          tile.needsUpdate = true;
+          return tile;
+        });
+        gl.initTexture(sheet);
+        if (cardsMade) {
+          cardsMade = { ...cardsMade, coast };
+          setCardTex(cardsMade);
+          invalidate();
+        }
+      });
       image("/backs/kite.webp").then((sail) => {
         if (!alive || !sail) return;
         kite = new THREE.Texture(sail);
@@ -288,7 +310,8 @@ export function usePackTextures(
       // 30 fps one to the rest and to phones.
       // Preview switch: ?loops=30 or ?loops=60 forces one cut, to compare them.
       const forced = new URLSearchParams(window.location.search).get("loops");
-      const quick = (await period) < 10 && !window.matchMedia("(pointer: coarse)").matches;
+      const [refresh, images] = await Promise.all([period, first.posters]);
+      const quick = refresh < 10 && !window.matchMedia("(pointer: coarse)").matches;
       if (!alive) return bail();
       const fast = forced === "60" || (forced !== "30" && quick);
       const loop = () => {
@@ -344,8 +367,9 @@ export function usePackTextures(
         t.needsUpdate = true;
         return t;
       };
-      const posters = first.covers.map((img) => (img ? posterTexture(img) : null));
+      const posters = images.map((img) => (img ? posterTexture(img) : null));
       cardsMade = {
+        coast,
         fan,
         videos,
         posters,
@@ -367,6 +391,7 @@ export function usePackTextures(
     return () => {
       alive = false;
       resume.current?.();
+      coast?.forEach((tile) => tile.dispose());
       kite?.dispose();
       if (pouchMade) Object.values(pouchMade).forEach((t) => t.dispose());
       if (cardsMade) {
