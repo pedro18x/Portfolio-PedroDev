@@ -1,7 +1,8 @@
 "use client";
 
-import { useThree } from "@react-three/fiber";
+import { useFrame, useThree } from "@react-three/fiber";
 import gsap from "gsap";
+import { useCoastHold } from "./use-coast-hold";
 import { useEffect, useRef, type Dispatch } from "react";
 import * as THREE from "three";
 import {
@@ -12,7 +13,7 @@ import {
   liftAlong,
   openingFanPose,
   packPose,
-  packUp,
+  coastPose,
   recededPose,
   stackPose,
   wideDealPose,
@@ -31,9 +32,21 @@ import {
   settleEntrance,
   type EntranceBeat,
 } from "@/lib/pack/entrance";
+import { COAST, coastHoldAt, openingAt, pullSeal, sealRelease } from "@/lib/pack/opening";
 import { planPutAway, type PutAway } from "@/lib/pack/put-away";
 import type { PackEvent, PackState } from "@/lib/pack/state";
-import { EASE, ENTRANCE, IDLE, PACK, PUT_AWAY, SPIN, TEAR, TIMING } from "@/lib/pack/tunables";
+import { cards } from "@/lib/cards";
+import {
+  CARD,
+  EASE,
+  ENTRANCE,
+  IDLE,
+  PACK,
+  PUT_AWAY,
+  SPIN,
+  TEAR,
+  TIMING,
+} from "@/lib/pack/tunables";
 import {
   resetSeam,
   scoreOpening,
@@ -77,6 +90,15 @@ declare global {
 }
 
 const set = (dst: Pose, src: Pose) => Object.assign(dst, src);
+
+/** Keep a strip of table to the right of the print for the kite and its shadow. */
+function heldCard(vp: Viewport, state: Extract<PackState, { phase: "inspecting" }>) {
+  const target = inspectPose(vp);
+  if (isMobile(vp) && state.side === "back" && cards[state.index].id === "interests") {
+    target.x -= CARD.width * target.s * 0.04;
+  }
+  return target;
+}
 
 /**
  * A put-away in flight (lib/pack/put-away.ts): its plan, how far through it
@@ -138,6 +160,14 @@ export function Choreographer({
   const invalidate = useThree((s) => s.invalidate);
   const prev = useRef<PackState | null>(null);
   const tl = useRef<gsap.core.Timeline | null>(null);
+  // A GSAP update can arrive just before Fiber consumes its pending draw.
+  // Requeuing from inside that draw keeps the next refresh, too. Completed
+  // timelines detach from their parent, and a paused coast has its own wind.
+  useFrame(() => {
+    const timeline = tl.current;
+    if (timeline?.parent && timeline.isActive()) invalidate();
+  });
+  const grip = useCoastHold(rig, state.phase === "opening" && !reducedMotion, tl);
   /** How long the opening scene's early settle runs on `tl` (0: none). */
   const settleFor = useRef(0);
   /** The put-away still playing, if one is: a change that cuts into it decides what becomes of it. */
@@ -172,6 +202,16 @@ export function Choreographer({
     tl.current?.kill();
     const timeline = gsap.timeline({ defaults: { onUpdate: invalidate, overwrite: "auto" } });
     tl.current = timeline;
+    if (state.phase === "sealed") rig.lastPick = null;
+    if (state.phase === "hand") rig.lastPick ??= state.focus;
+    if (state.phase === "inspecting" && cards[state.index].id !== "work")
+      rig.lastPick = state.index;
+    rig.reach.v = 0;
+    if (rig.souvenir && from?.phase === "sealed" && rig.transfer > 0) {
+      rig.transfer = 0;
+      rig.cards.forEach((c, i) => set(c, stackPose(i, packPose(vp))));
+      resealed.current?.();
+    }
     // Every move that turns a card starts from the nearest equivalent turn,
     // and any landing still running is stopped first (it would write its old
     // value back for a frame): see nearestTurn.
@@ -212,6 +252,7 @@ export function Choreographer({
       rig.pouchOpacity = 0;
       const t = rig.tear;
       t.holding = false;
+      rig.transfer = 0;
       t.autoRun = false;
       t.handTarget = { x: TEAR.handEnd.x, y: tearY + TEAR.handEnd.y, z: TEAR.handEnd.z };
       t.hand = { ...t.handTarget };
@@ -224,6 +265,7 @@ export function Choreographer({
     const restRig = () => {
       const t = rig.tear;
       t.holding = false;
+      rig.transfer = 0;
       t.autoRun = false;
       t.handTarget = handRest();
       t.hand = handRest();
@@ -401,6 +443,39 @@ export function Choreographer({
       }
 
       case "sealed": {
+        if (rig.souvenir && rig.coastReady && from?.phase === "loading" && !reducedMotion) {
+          // Only 03 was taken out. The other prints stay registered while
+          // the sunset slips back in at a slight angle, corner first.
+          restRig();
+          set(rig.pack, pack);
+          rig.cardsInPack = true;
+          rig.pouchOpacity = 1;
+          rig.withdraw = 0;
+          const slip = { u: 1 };
+          const place = () => {
+            rig.transfer = slip.u;
+            rig.cards.forEach((c, i) => {
+              if (!slip.u) {
+                set(c, stackPose(i, pack));
+                return;
+              }
+              if (i !== 2) {
+                set(c, stackPose(i, pack));
+                return;
+              }
+              const target = coastPose(vp, pack, i, slip.u * 0.29, c);
+              target.rz -= slip.u * 0.15;
+              target.y += slip.u * 1.3 * pack.s;
+              target.x -= slip.u * 0.52 * pack.s;
+              set(c, target);
+            });
+            invalidate();
+          };
+          place();
+          timeline.to(slip, { u: 0, duration: 0.84, ease: "power2.inOut", onUpdate: place }, 0.1);
+          timeline.call(() => resealed.current?.());
+          break;
+        }
         if (flying && from?.phase === "sealed") {
           // The same phase again (a setting changed under it): the put-away
           // plays on from where it was.
@@ -409,11 +484,14 @@ export function Choreographer({
         }
         const settling = from?.phase === "arriving" || resume;
         const replay = !!from && from.phase !== "loading" && from.phase !== "tearing" && !settling;
-        // The put-away proper, from the hand or an open card: the opening run
-        // backward (lib/pack/put-away.ts). Reduced motion keeps its short
+        // The put-away proper, from the hand or an open card: one deck
+        // sliding home (lib/pack/put-away.ts). Reduced motion keeps its short
         // fade in place, below.
         const reseal =
-          replay && !reducedMotion && (from?.phase === "hand" || from?.phase === "inspecting");
+          replay &&
+          !reducedMotion &&
+          rig.coastReady &&
+          (from?.phase === "hand" || from?.phase === "inspecting");
         rig.cardsInPack = true;
         // (A put-away brings the cards set aside back to full as they travel.)
         if (!reseal)
@@ -652,6 +730,7 @@ export function Choreographer({
           t.hand = handRest();
         }
         if (reducedMotion) {
+          rig.transfer = 0;
           // One short, clear transition to the collection: no ceremony. A
           // pack that was spun comes back to the front as it fades instead
           // of jumping there, and the stack sets off from where it sits in
@@ -737,8 +816,9 @@ export function Choreographer({
                 ),
               )
             : TIMING.autoTear;
-        // Accelerate the release and deal together. Leave the spring,
-        // spin return and a drag's measured velocity in real time.
+        // Freeze the choice before moving. A late print must never switch
+        // the choreography halfway through an opening.
+        const coast = rig.coastReady;
         timeline.addLabel("run", runAt);
         // The seam keeps ticking under the timeline's hand until the strip lets go.
         timeline.call(
@@ -748,23 +828,19 @@ export function Choreographer({
           undefined,
           "run",
         );
-        // A tap, a button or a key starts the hand at speed; a drag carries its pace.
         const auto = p0 <= 0.02;
         timeline.to(
           t.handTarget,
-          { ...handEnd, duration: run, ease: auto ? "sine.out" : "none" },
+          { ...handEnd, duration: run, ease: auto ? pullSeal : "none" },
           "run",
         );
-        // The lid comes free where the hand crosses the pack's edge (p = 1),
-        // not where its run ends past it. The inverse of the run's ease
-        // (sine.out, or linear after a drag), plus the hand's ~22 ms follow lag.
+        // Release at the edge, while the hand is still travelling past it.
         const k = Math.min(1, Math.max(0, (PACK.width / 2 - handFrom) / Math.max(1e-3, remaining)));
-        const atEdge = auto ? (2 * Math.asin(k)) / Math.PI : k;
-        timeline.addLabel("free", `run+=${Math.min(run, run * atEdge + 0.022)}`);
+        timeline.addLabel("free", runAt + sealRelease(run, k, auto));
         timeline.call(
           () => {
             t.autoRun = false;
-            timeline.timeScale(TIMING.openingRate);
+            if (!coast) timeline.timeScale(TIMING.openingRate);
           },
           undefined,
           "free",
@@ -781,83 +857,111 @@ export function Choreographer({
         timeline.to(t, { edge: 0.3, duration: 0.5, ease: "power2.out" }, "free+=0.1");
         timeline.to(t, { flight: 1, duration: TIMING.flight, ease: "none" }, "free");
         timeline.to(t, { mouth: 1, duration: TIMING.mouth, ease: "power2.out" }, "free+=0.05");
-        // The stack takes the hand's depth order while the pouch still hides
-        // it, once nothing else places it (a settle places it every frame).
+        const fall = coast ? COAST.clear - TIMING.coast.drop : TIMING.withdraw;
         const freeAt = timeline.labels.free;
-        rig.cards.forEach((c, i) => {
-          const step = restack(i);
-          if (step.x || step.z)
-            timeline.set(
-              c,
-              { x: `+=${step.x}`, z: `+=${step.z}` },
-              resume ? Math.max(freeAt, settleLeft) : "free",
-            );
-        });
-        // The stack slides up through the mouth along the pouch's own axis, top card first.
-        timeline.addLabel("rise", Math.max(freeAt + TIMING.riseDelay, resume ? settleLeft : 0));
-        const up = packUp(pack);
-        const outBy = TIMING.liftOut * pack.s;
-        rig.cards.forEach((c, i) => {
-          const sp = stackPose(slot[i], pack);
-          const at = `rise+=${TIMING.riseStagger * (front - slot[i])}`;
-          timeline.to(
-            c,
-            {
-              x: sp.x + up.x * outBy,
-              y: sp.y + up.y * outBy,
-              z: sp.z + up.z * outBy,
-              duration: TIMING.rise,
-              // Out of the mouth at speed: the start of the rise is hidden in the pouch.
-              ease: "power2.out",
-            },
-            at,
-          );
-        });
+        timeline.addLabel(
+          "rise",
+          Math.max(
+            freeAt + (coast ? TIMING.coast.riseDelay : TIMING.riseDelay),
+            resume ? settleLeft : 0,
+          ),
+        );
         // Split the separation between the stack and the foil. The top card
         // stays in frame as the wrapper accelerates off its lower edge.
-        timeline.addLabel("drop", `rise+=${TIMING.dropAfterRise}`);
-        timeline.to(rig, { withdraw: 1, duration: TIMING.withdraw, ease: "power1.in" }, "drop");
-        timeline.set(rig, { pouchOpacity: 0 }, `drop+=${TIMING.withdraw}`);
+        timeline.addLabel("drop", `rise+=${coast ? TIMING.coast.drop : TIMING.dropAfterRise}`);
+        // The pouch already squares withdrawal to get falling distance.
+        // Squaring it twice left almost all the travel for the last two frames.
+        timeline.to(
+          rig,
+          { withdraw: 1, duration: fall, ease: coast ? "none" : "power1.in" },
+          "drop",
+        );
+        timeline.set(rig, { pouchOpacity: 0 }, `drop+=${fall}`);
 
-        // The wide hand opens directly out of the falling wrapper. A phone
-        // shows the whole fan first, then brings its centre card forward.
+        // The coast goes straight to the final hand. Only the quick deal
+        // without a print needs the phone's intermediate fan.
         const mobile = isMobile(vp);
-        const tail = mobile ? TIMING.dropTail.phone : TIMING.dropTail.wide;
-        timeline.addLabel("stack", `drop+=${TIMING.withdraw - tail}`);
         const spread = { u: 0 };
         const fan = rig.cards.map((_, i) =>
-          mobile ? openingFanPose(vp, i, slot[i]) : handPose(vp, i, 2),
+          mobile && !coast ? openingFanPose(vp, i, slot[i]) : handPose(vp, i, 2),
         );
-        let released: Pose[] | undefined;
-        timeline.to(
-          spread,
-          {
-            u: 1,
-            duration: mobile ? TIMING.riffleAt : TIMING.wideDeal,
-            ease: mobile ? "sine.inOut" : "none",
-            onUpdate: () => {
-              if (!released) {
-                releaseStack();
-                released = rig.cards.map((c) => ({ ...c }));
-              }
-              released.forEach((from, i) =>
-                set(
-                  rig.cards[i],
-                  mobile
-                    ? gatherPose(from, fan[i], pack, spread.u, spread.u, 0)
-                    : wideDealPose(from, fan[i], pack, i, spread.u),
-                ),
-              );
-              invalidate();
+        if (coast) {
+          const start = timeline.labels.rise;
+          const duration = COAST.duration;
+          let previous = 0;
+          timeline.to(
+            spread,
+            {
+              u: 1,
+              duration,
+              ease: "none",
+              onUpdate: () => {
+                let seconds = spread.u * duration;
+                // Catch the grip before drawing or sounding a later beat.
+                if (grip.current.id !== -1 && !grip.current.held && !timeline.paused()) {
+                  const at = coastHoldAt(previous, seconds);
+                  if (at !== null) {
+                    grip.current.held = true;
+                    seconds = at;
+                    timeline.pause(start + at, true);
+                  }
+                }
+                previous = seconds;
+                rig.transfer = openingAt(seconds);
+                rig.cardsInPack = seconds < COAST.clear;
+                const frame = vpRef.current;
+                rig.cards.forEach((c, i) =>
+                  set(
+                    c,
+                    coastPose(
+                      frame,
+                      pack,
+                      i,
+                      rig.transfer,
+                      frame === vp ? fan[i] : handPose(frame, i, 2),
+                    ),
+                  ),
+                );
+                invalidate();
+              },
             },
-          },
-          "stack",
-        );
+            start,
+          );
+          timeline.addLabel("fan", start + COAST.riffle);
+        } else {
+          const tail = mobile ? TIMING.dropTail.phone : TIMING.dropTail.wide;
+          timeline.addLabel("stack", `drop+=${fall - tail}`);
+          let released: Pose[] | undefined;
+          timeline.to(
+            spread,
+            {
+              u: 1,
+              duration: mobile ? TIMING.riffleAt : TIMING.wideDeal,
+              ease: mobile ? "sine.inOut" : "none",
+              onUpdate: () => {
+                if (!released) {
+                  releaseStack();
+                  released = rig.cards.map((c) => ({ ...c }));
+                }
+                released.forEach((from, i) =>
+                  set(
+                    rig.cards[i],
+                    mobile
+                      ? gatherPose(from, fan[i], pack, spread.u, spread.u, 0)
+                      : wideDealPose(from, fan[i], pack, i, spread.u),
+                  ),
+                );
+                invalidate();
+              },
+            },
+            "stack",
+          );
+          timeline.addLabel("fan", `stack+=${TIMING.riffleAt}`);
+        }
 
         // The riffle follows the fastest part of the wide deal. On a phone
         // it cues the move from the compact fan into the focused hand.
-        timeline.addLabel("fan", `stack+=${TIMING.riffleAt}`);
-        if (mobile)
+        if (mobile && !coast)
           rig.cards.forEach((c, i) => {
             const { z, rz, ...target } = handPose(vp, i, 2);
             const at = `fan+=${TIMING.fanStagger * (front - slot[i])}`;
@@ -865,9 +969,10 @@ export function Choreographer({
             timeline.to(c, { z, duration: TIMING.fan, ease: EASE.fan }, "fan");
             timeline.to(c, { rz, duration: TIMING.fan, ease: "back.out(1.15)" }, at);
           });
+        timeline.addLabel("fall", coast ? timeline.labels.rise + COAST.fall : "drop+=0.22");
         scoreOpening(
           timeline,
-          { free: "free", rise: "rise", drop: "drop", fan: "fan" },
+          { free: "free", rise: "rise", fall: "fall", fan: "fan" },
           TIMING.fanStagger,
           rig.cards.length,
         );
@@ -876,9 +981,17 @@ export function Choreographer({
       }
 
       case "hand": {
+        rig.transfer = 0;
         foldTurns(() => 0);
-        rig.cards.forEach((_, i) => timeline.to(rig.opacity[i], { v: 1, duration: d(0.3) }, 0));
         const fromInspect = from?.phase === "inspecting" ? from.index : null;
+        rig.cards.forEach((_, i) => {
+          const tucked = isMobile(vp) && fromInspect !== null && fromInspect !== i;
+          timeline.to(
+            rig.opacity[i],
+            { v: 1, duration: d(tucked ? 0.2 : 0.3) },
+            tucked ? d(0.1) : 0,
+          );
+        });
         const skipped =
           !from || from.phase === "loading" || from.phase === "sealed" || from.phase === "tearing";
         if (skipped) hidePouch();
@@ -891,17 +1004,20 @@ export function Choreographer({
                 ? d(0.5)
                 : 0;
         const landing = dur * TIMING.putBackContact;
-        const rejoin = isMobile(vp) ? "power1.inOut" : EASE.rejoin;
+        const rejoin = isMobile(vp) ? "sine.inOut" : EASE.rejoin;
+        // A swipe already has momentum. Let a button step build speed.
+        const browse = state.via === "gesture" ? EASE.out : EASE.travel;
         if (fromInspect !== null) scorePutBack(timeline, landing);
         rig.cards.forEach((c, i) => {
           const { z, ...target } = handPose(vp, i, state.focus);
           const returning = fromInspect === i;
           // Set the stacking order while the other cards are still below
           // the returning one. They slide up around it as it turns face-up.
-          const travel = fromInspect === null ? EASE.out : returning ? EASE.travel : rejoin;
+          const travel = fromInspect === null ? browse : returning ? EASE.travel : rejoin;
           const depth = fromInspect !== null ? landing : dur;
           timeline.to(c, { ...target, duration: dur, ease: travel }, 0);
-          timeline.to(c, { z, duration: depth, ease: returning ? "sine.inOut" : EASE.out }, 0);
+          const depthEase = fromInspect === null ? browse : returning ? "sine.inOut" : EASE.out;
+          timeline.to(c, { z, duration: depth, ease: depthEase }, 0);
           const turn = returning ? landing : dur;
           const ease = returning ? EASE.flip : EASE.inOut;
           timeline.to(rig.flip[i], { v: 0, duration: turn, ease }, 0);
@@ -937,28 +1053,43 @@ export function Choreographer({
           // the one stepping out (under it, see onTop in card-mesh) does not
           // show through it on their shared path.
           const steppingIn = i === state.index && from?.phase === "inspecting" && !sameCard;
+          // The desktop tray keeps its shortcuts. On a phone, let the
+          // neighbours recede before they sweep through the controls.
+          const tuck = isMobile(vp) && i !== state.index;
           timeline.to(
             rig.opacity[i],
             {
-              v: i === state.index ? 1 : 0.55,
-              duration: direct ? 0 : d(steppingIn ? TIMING.step * 0.35 : 0.4),
+              v: i === state.index ? 1 : tuck ? 0 : 0.55,
+              duration: direct ? 0 : d(tuck ? 0.16 : steppingIn ? TIMING.step * 0.35 : 0.4),
             },
             0,
           );
           if (i === state.index) {
             if (!sameCard) {
-              // Clear the fan before travelling far sideways. Let the rise
-              // crest just past halfway so the card settles as it levels out.
-              const rise = dur * 0.54;
-              const height = reducedMotion ? 0 : 0.75 * (dur / pace);
-              const { z, ...targetPose } = inspectPose(vp);
+              // A corner lifts clear before the card travels across the
+              // fan. Level it on the way down, still moving into place.
+              const rise = dur * 0.46;
+              const weight = reducedMotion ? 0 : dur / pace;
+              const { z, rx, ...targetPose } = heldCard(vp, state);
               timeline.to(c, { ...targetPose, duration: dur, ease: EASE.travel }, 0);
-              timeline.to(c, { z: z + height, duration: rise, ease: "power1.out" }, 0);
-              timeline.to(c, { z, duration: dur - rise, ease: "sine.inOut" }, rise);
+              timeline.to(
+                c,
+                { z: z + 0.68 * weight, rx: rx - 0.06 * weight, duration: rise, ease: EASE.hover },
+                0,
+              );
+              timeline.to(c, { z, rx, duration: dur - rise, ease: "sine.inOut" }, rise);
             } else {
               // Turned while still lifting or stepping in: it finishes the move
               // as it turns instead of stopping where it was (a no-op at rest).
-              timeline.to(c, { ...inspectPose(vp), duration: d(TIMING.flip), ease: EASE.out }, 0);
+              timeline.to(
+                c,
+                {
+                  ...heldCard(vp, state),
+                  duration: d(TIMING.flip),
+                  ease: state.via === "gesture" ? EASE.out : EASE.flip,
+                },
+                0,
+              );
             }
             // A dragged turn is the scene's own snap, already under way.
             if (!(flipOnly && state.via === "gesture")) {
@@ -997,11 +1128,13 @@ export function Choreographer({
         const direct = !from || from.phase !== "inspecting";
         if (direct) hidePouch();
         const dur = direct ? 0 : d(TIMING.unfold);
-        // Clean paper flies into the camera; the page fades in over it. The
-        // print lifts off during the first 150 ms of the flight.
+        const reach =
+          !direct && state.route === "/work" && !reducedMotion && state.via !== "keyboard";
+        // The writing fades first. WorkMonitor holds the desk through contact.
+        if (reach) timeline.to(rig.reach, { v: 1, duration: dur, ease: "none" }, 0);
         timeline.to(
           rig.ink[state.index],
-          { v: 0, duration: direct ? 0 : d(0.15), ease: "power1.out" },
+          { v: 0, duration: direct ? 0 : reach ? dur * 0.25 : d(0.15), ease: "power1.out" },
           0,
         );
         rig.cards.forEach((c, i) => {
@@ -1010,7 +1143,16 @@ export function Choreographer({
           timeline.to(rig.lift[i], { v: 0, duration: 0 }, 0);
           if (i === state.index) {
             // At speed from the press: the card grows from the first frame.
-            timeline.to(c, { ...zoomPose(vp), duration: dur, ease: "power2.out" }, 0);
+            const target = zoomPose(vp);
+            if (reach) {
+              target.y = target.s * CARD.height * 0.291;
+              target.x = -target.s * CARD.width * (isMobile(vp) ? 0.204 : 0.17);
+            }
+            timeline.to(
+              c,
+              { ...target, duration: dur, ease: reach ? "power1.out" : "power2.out" },
+              0,
+            );
             timeline.to(rig.flip[i], { v: 1, duration: direct ? 0 : Math.min(dur, d(0.3)) }, 0);
             timeline.to(rig.grab[i], { v: 0, duration: direct ? 0 : Math.min(dur, d(0.3)) }, 0);
           } else {
@@ -1038,7 +1180,7 @@ export function Choreographer({
     return () => {
       timeline.kill();
     };
-  }, [state, rig, dispatch, invalidate, reducedMotion, willArrive, onBeat]);
+  }, [state, rig, dispatch, invalidate, reducedMotion, willArrive, onBeat, grip]);
 
   // Resize: re-lay out the current phase instantly.
   useEffect(() => {
@@ -1079,9 +1221,10 @@ export function Choreographer({
         rig.cards.forEach((c, i) => set(c, handPose(vp, i, state.focus)));
         break;
       case "inspecting":
-        rig.cards.forEach((c, i) =>
-          set(c, i === state.index ? inspectPose(vp) : recededPose(vp, i, state.index)),
-        );
+        rig.cards.forEach((c, i) => {
+          if (i !== state.index) rig.opacity[i].v = isMobile(vp) ? 0 : 0.55;
+          set(c, i === state.index ? heldCard(vp, state) : recededPose(vp, i, state.index));
+        });
         break;
     }
     invalidate();

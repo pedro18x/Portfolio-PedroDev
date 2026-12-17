@@ -157,21 +157,11 @@ export const ENTRANCE = {
    */
   preroll: { zoom: 0.08, duration: 8, ease: [0.12, 0.4, 0.35, 1] as const },
   /**
-   * How the still arrives: a focus pull. It is solid within `fade` (s) while
-   * still soft (`blur`, px), and the lens racks it sharp over `duration` (s),
-   * holding soft a moment, then settling into focus (a 0.9 s fade under the
-   * blur read as a pale ghost, a dissolve rather than a lens). It starts when
-   * the image has decoded, not at the first paint (STILL_READY_JS: over 3G
-   * the image lands seconds later, after the pull had run). On the compositor
-   * with the push-in, and the cut to the live scene waits for it, so the
-   * scene never lands on a soft or half-faded still. Without it the pack was
-   * simply there, already moving ("BOOM"). Racked along `ease`: soft for a
-   * beat, then most of the way sharp in the first half. At 1.4 s, easing in
-   * and out, the page held a blurred, nearly still frame for most of a second
-   * and the pack only turned after 1.8 s: the opening read as lag (Pedro,
-   * 2026-12-14: "the entrance animation feels a bit laggy").
+   * Show the ink as soon as it decodes. The focus pull supplies the arrival
+   * without fading the paper up from an empty frame. The lens and the
+   * live camera share a clock. Wait for focus to finish before cutting.
    */
-  appear: { duration: 0.32, fade: 0.14, blur: 8, ease: [0.4, 0, 0.2, 1] as const },
+  appear: { duration: 0.32, blur: 8, ease: [0.4, 0, 0.2, 1] as const },
 };
 
 /**
@@ -184,11 +174,10 @@ export const PREROLL_CSS = (() => {
   const p = ENTRANCE.preroll;
   const a = ENTRANCE.appear;
   return (
-    `@keyframes pack-preroll{from{transform:translateX(-50%) scale(1)}to{transform:translateX(-50%) scale(${1 + p.zoom})}}` +
+    `@keyframes pack-preroll{from{transform:scale(1)}to{transform:scale(${1 + p.zoom})}}` +
     `.pack-poster-motion img{animation:pack-preroll ${p.duration}s cubic-bezier(${p.ease.join(",")}) both}` +
-    `@keyframes pack-fade{from{opacity:0}to{opacity:1}}` +
     `@keyframes pack-focus{from{filter:blur(${a.blur}px)}to{filter:blur(0)}}` +
-    `.pack-poster-motion{animation:pack-fade ${a.fade}s cubic-bezier(0.23,1,0.32,1) both,pack-focus ${a.duration}s cubic-bezier(${a.ease.join(",")}) both}` +
+    `.pack-poster-motion{animation:pack-focus ${a.duration}s cubic-bezier(${a.ease.join(",")}) both}` +
     `html:not([data-pack-still]) .pack-poster-motion,html:not([data-pack-still]) .pack-poster-motion img{animation-play-state:paused}`
   );
 })();
@@ -352,8 +341,8 @@ export const FORM = {
 /** Choreography timings in seconds (GSAP). */
 export const TIMING = {
   /** Automatic tear (tap, button, keyboard): the hand crosses the seam. */
-  autoTear: 0.44,
-  /** Keep the stack, fan and sound cues together as the pack opens. */
+  autoTear: 0.31,
+  /** Playback rate of the compact deal when the panorama is unavailable. */
   openingRate: 1.45,
   /** After a drag commits: the rest of the seam rips. */
   tearRun: 0.24,
@@ -371,21 +360,23 @@ export const TIMING = {
   withdraw: 0.8,
   /** Seconds the empty wrapper keeps falling after the stack breaks free. */
   dropTail: { wide: 0.2, phone: 0.14 },
+  /** Wall-clock seconds for the printed opening, measured from stack lift. */
+  coast: { riseDelay: 0.055, drop: 0.035, spread: 0.8, sky: 0.46, deal: 0.8 },
   wideDeal: 0.94,
   /** The riffle starts mid-deal on desktop and at the end of the phone's small fan. */
   riffleAt: 0.45,
   fan: 0.62,
   fanStagger: 0.05,
-  pickup: 0.32,
-  putBack: 0.32,
+  pickup: 0.37,
+  putBack: 0.425,
   /** Fraction of the return when the card lies flat and the landing sounds. */
   putBackContact: 0.625,
-  flip: 0.34,
+  flip: 0.405,
   /** A hovered card's lift; its neighbours' spread takes 0.04 s longer, as a reaction. */
-  hover: 0.17,
+  hover: 0.19,
   /** A card losing hover sinks back faster than the next one rises (exits beat entrances). */
-  hoverOut: 0.12,
-  step: 0.32,
+  hoverOut: 0.145,
+  step: 0.285,
   /** The chosen card flying into the camera until its paper is the page. */
   unfold: 0.5,
   /** Cap on any move a key started: keys should not wait on pointer-paced motion. */
@@ -396,7 +387,7 @@ export const TIMING = {
 };
 
 /**
- * The put-away: the opening run backward in about half its time. The hand
+ * The put-away takes a shorter path than the opening. The hand
  * closes into a stack above the pack's place, the open wrapper comes up
  * under it, the stack slides in through the mouth and the pack gives as it
  * lands, the lid flies back and the seam closes from its far end. Seconds
@@ -409,32 +400,29 @@ export const PUT_AWAY = {
    * even when that frame is late) and are within a few percent of home by
    * the time the wrapper's mouth reaches them.
    */
-  gather: 0.4,
-  stagger: 0.02,
+  gather: 0.46,
+  stagger: 0.016,
   /** The hand squares to the pack's tilt over this, as one body. */
-  turn: 0.34,
+  turn: 0.47,
   /** A card held turned comes back to its face over this; cards set aside and dimmed come back to full over `show`. */
   face: 0.34,
   show: 0.2,
   /** How far above its place in the pack the stack gathers, pack cm: its lower edge clear of the mouth until the wrapper has straightened. */
   above: 3.4,
-  /** The wrapper rises from below the frame. */
-  wrapperAt: 0.14,
-  wrapper: 0.72,
   /** The stack slides in through the mouth, gathering pace (its way in goes as time to `slidePower`): it lands, it does not park. */
-  slideAt: 0.42,
-  slide: 0.46,
+  slideAt: 0.395,
+  slide: 0.425,
   slidePower: 1.7,
   /** The pack gives under the stack as it lands: a sink (pack heights) and a nod (degrees), in and back out (s). */
   give: { sink: 0.02, nod: 1.3, in: 0.1, out: 0.44 },
   /** The mouth closes behind the stack. */
-  mouthAt: 0.74,
+  mouthAt: 0.66,
   mouth: 0.26,
   /** The lid flies back in along the path it left by, and lands as the mouth shuts. */
-  lidAt: 0.7,
+  lidAt: 0.62,
   lid: 0.3,
   /** The seam closes from its far end: the strip lies back down to the corner it was pinched at. */
-  zip: 0.46,
+  zip: 0.37,
   /** The film's shiver as the seam closes (0..1 of the tear's own recoil), in and back out (s). */
   shiver: { level: 0.4, in: 0.07, out: 0.4 },
   /** What is left of it takes this long at most when the pack is opened before it ends. */
@@ -445,12 +433,16 @@ export const EASE = {
   out: "power3.out",
   inOut: "power2.inOut",
   fan: "power1.inOut",
+  /** Take the weight immediately, without jumping a third of the way in one frame. */
+  hover: (t: number) => 1 - (1 - t) ** 3 * (1 + 1.65 * t),
   /** An immediate lift, then acceleration across the gap and a soft landing. */
   travel: (t: number) => 1 - (1 - t) ** 3 * (1 + 2.4 * t),
   /** Bring the wide hand up from below once its returning card is almost flat. */
   rejoin: (t: number) => t ** 4 * (5 - 4 * t),
   /** Build speed into the edge-on part of the turn and brake as the print comes into view. */
-  flip: (t: number) => 1 - (1 - t) ** 2 * (1 + 1.55 * t),
+  // A quintic smoothstep with an early push. The extra term vanishes
+  // through the second derivative at rest, avoiding a snap in the flex.
+  flip: (t: number) => t ** 3 * (10 - 15 * t + 6 * t * t) + t * (1 - t) ** 3 * (0.4 + t),
 };
 
 /**

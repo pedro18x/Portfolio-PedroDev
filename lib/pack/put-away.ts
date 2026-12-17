@@ -1,14 +1,7 @@
 /**
- * The put-away (PUT_AWAY in tunables.ts): the opening run backward. The hand
- * closes into a stack above the pack's place while the open wrapper comes up
- * from below the frame; the stack slides in through the mouth and the pack
- * gives as it lands; the mouth shuts, the lid flies back along the path it
- * left by, and the seam closes from its far end to the corner it was pinched
- * at.
- *
- * One function of time places everything. So the move can be finished from
- * wherever it stands at any pace (the pack opened again before it ended),
- * and no beat depends on a value another one left behind.
+ * The hand closes as a single deck, face up. The wrapper catches the
+ * falling stack and its seal follows. The move is a function of time so
+ * a visitor can reopen the pack at any point, including mid-zip.
  */
 import {
   depthOrder,
@@ -32,12 +25,6 @@ const clamp01 = (x: number): number => (x < 0 ? 0 : x > 1 ? 1 : x);
 /** 0..1 through a beat that starts `at` and takes `dur`. */
 const span = (t: number, at: number, dur: number): number => clamp01((t - at) / dur);
 const out3 = (x: number): number => 1 - (1 - x) ** 3;
-/**
- * Off from rest, quickest a quarter of the way through, then a long soft
- * landing. A plain ease-out leaves at its top speed: across a hand's width
- * that is a quarter of the way on the first frame, which reads as a jump.
- */
-const gathered = (x: number): number => 1 - (1 - x ** 1.5) ** 3;
 const sineOut = (x: number): number => Math.sin((x * Math.PI) / 2);
 const sineInOut = (x: number): number => (1 - Math.cos(x * Math.PI)) / 2;
 const inOut2 = (x: number): number => (x < 0.5 ? 2 * x * x : 1 - 2 * (1 - x) * (1 - x));
@@ -110,12 +97,12 @@ export const putAwayMarks = (): PutAway["marks"] => beats().marks;
 export function planPutAway(rig: Rig, vp: Viewport, from: Pose[]): PutAway {
   const P = PUT_AWAY;
   const pack = packPose(vp);
+
+  // Preserve the actual order, including a phone fan between two cards.
+  // Rotate their common plane while they close, so corners never cross.
+  const slots = depthOrder(from, pack);
   const up = packUp(pack);
-  // The stack keeps the order the cards lie in now, so no two trade places
-  // on the way; they take their own places once the pack is shut over them.
-  const slot = depthOrder(from, pack);
-  const seat = from.map((_, i) => stackPose(slot[i], pack));
-  const home = from.map((_, i) => stackPose(i, pack));
+  const home = slots.map((slot) => stackPose(slot, pack));
   const flip = rig.flip.map((f) => f.v);
   const grab = rig.grab.map((g) => g.v);
   const fade = rig.opacity.map((o) => o.v);
@@ -127,29 +114,24 @@ export function planPutAway(rig: Rig, vp: Viewport, from: Pose[]): PutAway {
   const apply = (time: number): void => {
     const t = rig.tear;
     rig.resealing = time < whole;
-    // The wrapper comes up from below the frame, quick at first and slowing
-    // into its place: the way it fell, backward.
-    const rise = span(time, P.wrapperAt, P.wrapper);
-    rig.withdraw = (1 - rise) * (1 - rise);
+    // Pouch distance is already quadratic in withdrawal. It brakes
+    // just as the falling stack accelerates through the mouth.
+    rig.withdraw = 1 - span(time, P.slideAt, P.slide);
     rig.pouchOpacity = 1;
-
-    // The stack: gathered above its place, then in through the mouth.
-    const above = P.above * pack.s * (1 - span(time, P.slideAt, P.slide) ** P.slidePower);
-    const turn = gathered(span(time, 0, P.turn));
-    const depth = gathered(span(time, 0, P.gather));
+    rig.transfer = 0;
+    const turn = inOut2(span(time, 0, P.turn));
+    const slide = span(time, P.slideAt, P.slide) ** P.slidePower;
+    const above = P.above * pack.s * (1 - slide);
     const faced = 1 - inOut2(span(time, 0, P.face));
     const shown = out3(span(time, 0, P.show));
-    const shut = time >= whole;
     for (let i = 0; i < from.length; i++) {
-      const place = shut ? home[i] : seat[i];
-      const to = {
-        ...place,
-        x: place.x + up.x * above,
-        y: place.y + up.y * above,
-        z: place.z + up.z * above,
-      };
-      const u = gathered(span(time, 0, P.gather + slot[i] * P.stagger));
-      Object.assign(rig.cards[i], gatherPose(from[i], to, pack, u, turn, 0, depth));
+      const u = span(time, slots[i] * P.stagger, P.gather);
+      const collect = 1 - (1 - u) ** 3 * (1 + 3 * u);
+      const card = rig.cards[i];
+      Object.assign(card, gatherPose(from[i], home[i], pack, collect, turn, 0, turn));
+      card.x += up.x * above * collect;
+      card.y += up.y * above * collect;
+      card.z += up.z * above * collect;
       // A card held turned, or set aside and dimmed, comes back as it travels.
       rig.flip[i].v = flip[i] * faced;
       rig.grab[i].v = grab[i] * faced;

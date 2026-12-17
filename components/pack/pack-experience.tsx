@@ -1,6 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   memo,
@@ -56,7 +57,8 @@ import {
   warmAudio,
 } from "@/lib/pack/sound";
 import { BACK_RATE, MIX } from "@/lib/pack/sound-levels";
-import { ArrowLeft, ArrowRight } from "lucide-react";
+import { ArrowLeft, ArrowRight, Pause, Play } from "lucide-react";
+import { SoundToggle } from "./sound-toggle";
 import { Identity, MiniPrint } from "./collection-tools";
 import { dealList, COPY_START, RETURN_MS } from "./list-transition";
 import { SceneBoundary } from "./scene-boundary";
@@ -114,7 +116,12 @@ function detectWebGL2(): boolean {
 // scene assets are needed until the visitor asks to see the cards.
 let supported: boolean | undefined;
 const hasWebGL = () => (supported ??= detectWebGL2());
-if (typeof window !== "undefined" && !isDetailRoute(window.location.pathname) && hasWebGL()) {
+if (
+  typeof window !== "undefined" &&
+  document.documentElement.hasAttribute("data-pack-skip") &&
+  !isDetailRoute(window.location.pathname) &&
+  hasWebGL()
+) {
   loadScene().catch(() => {});
   requestFirstImages();
 }
@@ -199,51 +206,6 @@ function holdFade(
   }
 }
 
-/**
- * The sound toggle: a speaker, its waves drawn while sound is on and a
- * stroke across it while off; the two cross-fade (see .pack-sound in the CSS).
- */
-/** The sound switch: the same on the stage, the pages and the list. */
-function SoundToggle({ on, onToggle }: { on: boolean; onToggle: () => void }) {
-  return (
-    <button
-      type="button"
-      aria-label="Sound"
-      title={on ? "Mute sound" : "Enable sound"}
-      aria-pressed={on}
-      // -mr: the 44 px target's icon lines up with the column's edge, like the mark.
-      className="pack-sound pointer-events-auto press -mr-[13px] flex min-h-11 min-w-11 items-center justify-center text-[#6a6e69]"
-      data-on={on ? "1" : "0"}
-      onClick={onToggle}
-    >
-      <SoundIcon />
-    </button>
-  );
-}
-
-function SoundIcon() {
-  return (
-    <svg
-      width="18"
-      height="18"
-      viewBox="0 0 18 18"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.4"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M2.75 7h2.5l3.5-3v10l-3.5-3h-2.5a.75.75 0 0 1-.75-.75v-2.5A.75.75 0 0 1 2.75 7Z" />
-      <g className="pack-sound-waves">
-        <path d="M11.5 6.5a3.5 3.5 0 0 1 0 5" />
-        <path d="M13.5 4.5a6.4 6.4 0 0 1 0 9" />
-      </g>
-      <path className="pack-sound-off" d="M11.75 6.75l4 4.5m0-4.5-4 4.5" />
-    </svg>
-  );
-}
-
 const FALLBACK_INTRO = "This browser can't show the pack in 3D, so here are the cards as text.";
 
 interface PackExperienceProps {
@@ -263,6 +225,7 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
   const [webgl, setWebgl] = useState<"unknown" | "yes" | "no">("unknown");
   const [SceneView, setSceneView] = useState<SceneComponent | null>(null);
   const [reducedMotion, setReducedMotion] = useState(false);
+  const [artPaused, setArtPaused] = useState(false);
   const [landscape, setLandscape] = useState(false);
   const [narrow, setNarrow] = useState(false);
   /** A touch screen, whatever its width (a phone held sideways gets the wide layout). */
@@ -389,20 +352,32 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
     const wanted = params.get("card");
     const wantedIndex = wanted ? cards.findIndex((c) => c.id === wanted) : -1;
     const devScene = devState === "hold" || devState?.startsWith("beat:") === true;
-    const returning = wantedIndex >= 0 || readSessionOpened();
+    rig.souvenir = params.get("return") === "kite";
+    const returning = rig.souvenir || wantedIndex >= 0 || readSessionOpened();
     const plan = !initialRoute && (!devState || devScene) && !returning && !mq.matches;
     arrivePlanRef.current = plan;
     setArrivePlan(plan);
     if (initialRoute) return;
     document.documentElement.toggleAttribute("data-pack-skip", returning);
     const webgl2 = hasWebGL();
+    let frame = 0;
     if (webgl2) {
       setWebgl("yes");
-      requestFirstImages();
-      loadScene().then(
-        (scene) => setSceneView(() => scene),
-        () => dispatch({ type: "SCENE_FAILED" }),
-      );
+      const prepare = () => {
+        requestFirstImages();
+        loadScene().then(
+          (scene) => setSceneView(() => scene),
+          () => dispatch({ type: "SCENE_FAILED" }),
+        );
+      };
+      // Let the browser present the first still before the renderer and
+      // full-size prints compete for bandwidth. The focus pull covers
+      // this frame. A card link has no still and starts immediately.
+      if (plan) {
+        frame = requestAnimationFrame(() => {
+          frame = requestAnimationFrame(prepare);
+        });
+      } else prepare();
     } else {
       setWebgl("no");
       dispatch({ type: "SCENE_FAILED" });
@@ -431,6 +406,7 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
     pq.addEventListener("change", sync);
     landscapeQuery.addEventListener("change", sync);
     return () => {
+      cancelAnimationFrame(frame);
       mq.removeEventListener("change", sync);
       nq.removeEventListener("change", sync);
       pq.removeEventListener("change", sync);
@@ -503,6 +479,10 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
         if (kind === "back") dispatch({ type: "PICK", index, side: "back" });
         return;
       }
+      if (rig.souvenir) {
+        setSealing(!matchMedia("(prefers-reduced-motion:reduce)").matches);
+        return;
+      }
       if (wantedIndex >= 0) {
         dispatch({ type: "PICK", index: wantedIndex, side: "back" });
         return;
@@ -545,7 +525,9 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
     if (isDetailRoute(window.location.pathname)) return;
     const url = new URL(window.location.href);
     const wanted = state.phase === "inspecting" ? cards[state.index].id : null;
-    if (url.searchParams.get("card") === wanted) return;
+    const returning = url.searchParams.get("return") === "kite";
+    if (url.searchParams.get("card") === wanted && !returning) return;
+    if (returning) url.searchParams.delete("return");
     if (wanted) url.searchParams.set("card", wanted);
     else url.searchParams.delete("card");
     window.history.replaceState(keptListMarks(), "", url.pathname + url.search);
@@ -1280,11 +1262,11 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
     if (state.phase === "inspecting") {
       if (state.side === "front" && !turned)
         return coarse ? "Tap to turn it over." : "Drag to turn it over.";
-      if (state.side === "back" && current?.id === "interests" && !reducedMotion)
-        return coarse ? "Tap the sky to call the kite." : "Click the sky to loop the kite.";
     }
     return "";
   }
+  const canDraw =
+    state.phase === "inspecting" && state.side === "back" && current?.id === "interests";
   const hint = stageHint();
   // The hint changes in place through the blur crossfade, never a hard swap.
   const hintM = useMorphedValue(hint);
@@ -1338,11 +1320,11 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
     // On a phone the arrows carry over: the next row's own stand in their place.
     const carried = rowEntry.carry && rows.some((el) => el.querySelector("[data-carry]"));
     // Rows that come up while a copy has just begun to leave wait until its
-    // fade is this far along (the copy is down to about 12% by then, blurred,
+    // fade is this far along (the copy is almost transparent by then, blurred,
     // or 7% under reduced motion): late enough that two rows never print over
     // each other, early enough that the row is never empty. Read off the fade
     // itself, so two commits before one paint hold alike.
-    const holdMs = 40;
+    const holdMs = reducedMotion ? 40 : 55;
     const age = (fade: Animation) => Number(fade.currentTime ?? Infinity);
     const fading = fadingCopies.current.filter((fade) => age(fade) < holdMs);
     for (const r of left) {
@@ -1509,7 +1491,12 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
       img = restStill.current;
       if (!img) turn();
       else if (img.complete && img.naturalWidth > 0) decoded();
-      else img.addEventListener("load", decoded, { once: true });
+      else {
+        img.addEventListener("load", decoded, { once: true });
+        // The resting print is normally hidden. Request it only if the
+        // entrance has actually outlasted the opening shot.
+        img.loading = "eager";
+      }
     };
     // When the push-in has run out on its own clock, which starts with the
     // image (STILL_READY_JS), not at the first paint.
@@ -1622,16 +1609,16 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
               {/* The shot's first frame, rendered by the scene itself at the camera's
                   vertical field: height-matched it is the live frame, pixel for
                   pixel. Plain img by design (no optimizer round trip on the
-                  critical path). It fades in and pushes in from its first paint
+                  critical path). It pushes in from its first paint
                   (PREROLL_CSS, in the HTML so it runs before any script), and the
                   scene's lens follows the same clock, so the cut lands mid-move. */}
               <style>{PREROLL_CSS}</style>
               <picture className="pack-poster-motion">
-                <source media="(max-width: 599px)" srcSet="/pack-open-m@2x.webp" />
+                <source media="(max-width: 599px)" srcSet="/pack-shot-m@2x.webp" />
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
-                  src="/pack-open.webp"
-                  srcSet="/pack-open.webp 1x, /pack-open@2x.webp 2x"
+                  src="/pack-shot.webp"
+                  srcSet="/pack-shot.webp 1x, /pack-shot@2x.webp 2x"
                   alt=""
                   decoding="async"
                   fetchPriority="high"
@@ -1649,6 +1636,7 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
                     ref={restStill}
                     className="pack-poster-still"
                     src="/pack-rest.webp"
+                    loading="lazy"
                     alt=""
                     decoding="async"
                     // Low: React would otherwise preload it at the head's
@@ -1662,6 +1650,7 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
                   <img
                     className="pack-poster-still pack-poster-solid"
                     src="/pack-rest.webp"
+                    loading="lazy"
                     alt=""
                     decoding="async"
                     fetchPriority="low"
@@ -1703,6 +1692,7 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
                 rig={rig}
                 reducedMotion={reducedMotion}
                 covered={listOpen}
+                artPaused={artPaused}
                 calendar={calendar}
                 calendarRange={calendarRange}
                 onCalendar={onCalendar}
@@ -1820,7 +1810,12 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
             in its place (the range waits for it, see the CSS). In the phone
             hand its line stays reserved, so the row above it does not drop
             once the swipe hint has gone. */}
-        {(hintM.text || (narrow && state.phase === "hand")) && (
+        {canDraw && (
+          <div data-row="hint" className="pointer-events-auto pack-fade-in-place pack-draw-hint">
+            <PostcardLink />
+          </div>
+        )}
+        {!canDraw && (hintM.text || (narrow && state.phase === "hand")) && (
           <p data-row="hint" className="pack-hint pack-fade-in" aria-hidden="true">
             <span
               className={`morphable${hintM.morphing ? " morphing" : ""}${hintM.leaving ? " leaving" : ""}`}
@@ -2158,6 +2153,23 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
                 Back to the pack
               </button>
             )}
+            {!listShown &&
+              !reducedMotion &&
+              (state.phase === "hand" || state.phase === "inspecting") && (
+                <button
+                  type="button"
+                  className="press pack-fade-in-place flex min-h-11 min-w-11 items-center justify-center text-[#6a6e69]"
+                  aria-label={artPaused ? "Resume artwork" : "Pause artwork"}
+                  title={artPaused ? "Resume artwork" : "Pause artwork"}
+                  onClick={() => setArtPaused((paused) => !paused)}
+                >
+                  {artPaused ? (
+                    <Play size={16} strokeWidth={1.7} aria-hidden="true" />
+                  ) : (
+                    <Pause size={16} strokeWidth={1.7} aria-hidden="true" />
+                  )}
+                </button>
+              )}
             {soundToggle}
           </div>
         </div>
@@ -2275,6 +2287,7 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
                       {row.text && <p>{row.text}</p>}
                     </div>
                   ))}
+                  {listAccessible && card.id === "interests" && <PostcardLink />}
                   {card.primaryAction && (
                     <p>
                       <a
@@ -2312,5 +2325,30 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
         <SoundLab />
       )}
     </main>
+  );
+}
+
+function PostcardLink() {
+  return (
+    <Link href="/postcard" prefetch={false} className="plain postcard-link">
+      <svg
+        viewBox="0 0 32 24"
+        width="29"
+        height="22"
+        fill="none"
+        stroke="#562952"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="1.35"
+        aria-hidden="true"
+      >
+        <path d="M1 20C6 21 13 13 9 11S5 22 16 17Q22 14 22 11" />
+        <g transform="rotate(23 24 8)">
+          <path fill="#ffdf35" d="M24 1l6 5-6 10-6-10Z" />
+          <path fill="#562952" d="M24 1l6 5H18l6 10Z" stroke="none" />
+        </g>
+      </svg>
+      Draw with the kite
+    </Link>
   );
 }

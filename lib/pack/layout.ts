@@ -111,9 +111,7 @@ function metrics(vp: Viewport) {
   const handCardPx = mobile
     ? Math.max(96, Math.min(vp.width * 0.82 * ratio, vp.height - top - bottom))
     : Math.min(vp.height * 0.45, (vp.width / 5.2) * ratio);
-  const inspectCardPx = mobile
-    ? vp.width * 0.9 * ratio
-    : Math.min(vp.width * 0.42 * ratio, vp.height * 0.7);
+  const inspectCardPx = Math.min(vp.width * 0.42 * ratio, vp.height * 0.7);
   const packPx = Math.min(vp.height * 0.62, mobile ? vp.width * 1.05 : vp.width * 0.5);
   return { mobile, wpp, handCardPx, inspectCardPx, packPx };
 }
@@ -163,6 +161,119 @@ const unturn = ([x, y, z]: Vec, rx: number, ry: number): Vec => {
   return [x * Math.cos(ry) - z1 * Math.sin(ry), y1, x * Math.sin(ry) + z1 * Math.cos(ry)];
 };
 const mix = (a: number, b: number, t: number): number => a + (b - a) * t;
+
+const easeSpan = (x: number, start: number, end: number) => {
+  const t = Math.max(0, Math.min(1, (x - start) / (end - start)));
+  return t * t * (3 - 2 * t);
+};
+
+/** A tall stage has room for two rows of stock around the original print.
+ * Switch on the shape of the stage, independently of the hand controls. */
+export const portraitCoast = (vp: Viewport) => vp.width <= vp.height * 1.02;
+
+/**
+ * The pack, the uncut landscape and the hand share the same five cards.
+ * First slide a tight stack up the tilted pouch's axis.
+ * The corners don't leave the stack until its foot is through the mouth.
+ * Collect the four corners behind 03 as they roll over, then let the centre
+ * turn on top of the printed faces. There is always paper under the turn.
+ */
+export function coastPose(vp: Viewport, pack: Pose, i: number, u: number, to: Pose): Pose {
+  const portrait = portraitCoast(vp);
+  const d = i - 2;
+  const leaf = Math.abs(d);
+  const side = Math.sign(d);
+  const wpp = worldPerPx(vp);
+  const order = [0, 2, 4, 3, 1][i];
+  const inside = stackPose(order, pack);
+  const up = packUp(pack);
+  // Load the lift for two frames. The stock is still going up when it
+  // starts to unfold, carrying the last of the pull into the outer leaves.
+  const t = Math.min(1, u / 0.32);
+  const lift = 1 - (1 - t) ** 3 * (1 + 3 * t);
+  const rise = lift * pack.s * 2.88;
+  const free = easeSpan(u, 0.225, 0.474);
+  const lag = (4 - order) * 0.008;
+  const open = easeSpan(u, 0.225 + lag, 0.473 + lag);
+  const swing = Math.sin(open * Math.PI);
+  const breathe = easeSpan(u, 0.41, 0.665);
+  // The corners peel through the centre in sequence. Start carrying
+  // them out to the hand before they finish folding in. The first two
+  // faces have landed by the time the figure turns edge-on.
+  const gather = easeSpan(u, 0.58 + i * 0.006, 0.793 + i * 0.006);
+  const turnAt = 0.642 + i * 0.018;
+  const roll = d === 0 ? easeSpan(u, 0.74, 0.93) : easeSpan(u, turnAt, turnAt + 0.149);
+  const start = d === 0 ? 0.724 : turnAt + 0.046;
+  const slide = Math.max(0, Math.min(1, (u - start) / (0.96 + 0.01 * i - start)));
+  const deal = 1 - (1 - slide) ** 3 * (1 + 3 * slide);
+  const arc = Math.sin(roll * Math.PI);
+
+  const target = portrait
+    ? Math.min(vp.width * 0.447, vp.height * 0.278)
+    : Math.min(vp.width * 0.18, vp.height * 0.335);
+  const width = target * wpp * (0.96 + 0.079 * breathe);
+  const gutter = width + 1.6 * wpp;
+  // Two cards at left, 03 over the join, two at right. The window
+  // carries the figure. Its backing print is uninterrupted sky and sea.
+  const column = portrait ? side * 0.5 : d;
+  const row = portrait ? [0.5, -0.5, 0, 0.5, -0.5][i] : 0;
+  const fly = open + 0.07 * swing * open;
+  const x = column * gutter * fly;
+  const y = row * ((width * CARD.height) / CARD.width + 1.6 * wpp) * fly;
+  const depth = portrait && !d ? 0.41 : 0;
+  const scale = width / CARD.width;
+  const tuck = Math.min(to.s, scale * (portrait ? 1.18 : 1.045));
+  const palm = tuck * CARD.width;
+  // On the ribbon the outside leaf pivots toward its neighbour. Keep
+  // the thin edge against paper as the face disappears.
+  const fold = portrait ? 0.245 : 0.395;
+  const hinge = !portrait && leaf === 2 ? -side * 0.195 * palm * arc : 0;
+  const packWeight = 1 - free;
+  // Keep the leaves in parallel planes as the deck tilts. In world
+  // coordinates, a raised corner would cut through the centre print.
+  const pitch = pack.rx * packWeight - 0.128 * Math.sin(free * Math.PI);
+  const yaw = pack.ry * packWeight;
+  const back = (4 - order) * 0.24 * Math.sin(free * Math.PI);
+  const [fanX, fanY, fanZ] = turn([x, y, depth * free - back], pitch, yaw);
+  const turnDepth = (d === 0 ? 0.48 : -0.53) * arc * palm;
+  const flare = Math.sin(deal * Math.PI);
+  return pose({
+    x:
+      mix(mix((inside.x + up.x * rise) * packWeight + fanX, d * fold * palm, gather), to.x, deal) +
+      hinge +
+      (d === 0 ? -0.094 * palm * arc : d * 0.036 * palm * flare),
+    y:
+      mix(
+        mix(
+          mix(inside.y + up.y * rise, 0.035 + 0.14 * breathe, free) + fanY,
+          0.56 - leaf * 0.06 * palm,
+          gather,
+        ),
+        to.y,
+        deal,
+      ) +
+      0.23 * arc +
+      0.15 * flare,
+    z:
+      mix(
+        mix((inside.z + up.z * rise) * packWeight + fanZ, 0.52 - (4 - order) * 0.19, gather),
+        to.z,
+        deal,
+      ) + turnDepth,
+    rx: pitch - 0.065 * arc,
+    ry: Math.PI * (1 - roll) + yaw,
+    rz:
+      mix(
+        -pack.rz * packWeight +
+          (d * 0.075 - 0.12) * swing +
+          d * 0.147 * gather * Math.cos(roll * Math.PI),
+        to.rz,
+        deal,
+      ) +
+      0.09 * arc,
+    s: mix(mix(mix(inside.s, scale, free), tuck, gather), to.s, deal) * (1 + 0.034 * flare),
+  });
+}
 
 /** World direction of a pack's own +y: the way out of its mouth. */
 export function packUp(packP: Pose): { x: number; y: number; z: number } {
@@ -297,7 +408,7 @@ export function wideDealPose(from: Pose, to: Pose, pack: Pose, i: number, t: num
 }
 
 /**
- * On a phone, echo the small fan printed on the wrapper before focusing in.
+ * On a phone, gather into a small fan before focusing in.
  * Keep the whole silhouette in frame on a phone. Depth follows the final
  * hand's stacking order so the faces never trade places as they spread.
  */
@@ -340,8 +451,11 @@ export function inspectPose(vp: Viewport): Pose {
   const top = short ? 58 : m.mobile ? PHONE.top : 92;
   const bottom = short ? 68 : m.mobile ? PHONE.inspectHud + PHONE.gap : 144;
   const available = Math.max(80, vp.height - top - bottom);
-  const constrained = m.inspectCardPx / depth > available;
-  const height = constrained ? available * depth : m.inspectCardPx;
+  // Set phone width at the actual camera depth. Keep the same stock on
+  // both sides and leave room for the kite to fly off its right edge.
+  const desired = m.mobile ? (0.86 * vp.width * CARD.height) / CARD.width : m.inspectCardPx / depth;
+  const constrained = desired > available;
+  const height = Math.min(desired, available) * depth;
   const s = (height * m.wpp) / CARD.height;
   const y = constrained || m.mobile ? ((bottom - top) / 2) * m.wpp * depth : 0.55;
   // Slightly above centre so the hint and the pills sit below the card.
@@ -366,7 +480,7 @@ const CONTROLS_HALF_PX = 180;
  * Where the non-selected cards rest while one is inspected: small (.28 of
  * print scale against .9 for the lifted card), two either side of the
  * controls along the bottom edge with their top quarter peeking in, at 55%
- * opacity; below the edge where the controls span the screen.
+ * opacity. Phone neighbours travel out to either side of the selected card.
  */
 export function recededPose(vp: Viewport, i: number, selected: number): Pose {
   const m = metrics(vp);
@@ -375,6 +489,19 @@ export function recededPose(vp: Viewport, i: number, selected: number): Pose {
   const depth = (CAMERA.distance - z) / CAMERA.distance;
   const inspect = inspectPose(vp);
   const inspectDepth = (CAMERA.distance - inspect.z) / CAMERA.distance;
+  if (m.mobile) {
+    // Keep the cards in reading order and on the same horizontal rail.
+    // A later pick can then enter from the thumb's direction without
+    // crossing the controls, even when a flip interrupts a step.
+    const sign = Math.sign(i - selected);
+    const s = inspect.s * 0.82 * (depth / inspectDepth);
+    return pose({
+      x: sign * (vp.width * 0.5 * m.wpp * depth + CARD.width * s * 0.6),
+      y: inspect.y * (depth / inspectDepth),
+      z,
+      s,
+    });
+  }
   const s = inspect.s * (0.28 / 0.9) * (depth / inspectDepth);
   const apparentW = (CARD.width * s) / depth;
   const apparentH = (CARD.height * s) / depth;
@@ -383,12 +510,11 @@ export function recededPose(vp: Viewport, i: number, selected: number): Pose {
   const d = j - (n - 1) / 2;
   const spacing = Math.min(apparentW * 1.2, ((vp.width - 32) * m.wpp) / n);
   // The controls own the bottom centre: the others rest in two pairs either
-  // side of them. On a phone the row spans the screen, so they rest just
-  // below the edge instead.
-  const aside = !m.mobile && vp.width >= 900 && vp.height > SHORT_SCREEN_MAX_HEIGHT;
+  // side of them. When the tray cannot fit, park them below the edge.
+  const aside = vp.width >= 900 && vp.height > SHORT_SCREEN_MAX_HEIGHT;
   const clear = (CONTROLS_HALF_PX + 24) * m.wpp + apparentW / 2;
   const x = aside ? Math.sign(d) * (clear + (Math.abs(d) - 0.5) * spacing) : d * spacing;
-  const peek = m.mobile || !aside ? -0.04 : 0.26; // fraction of the card above the bottom edge
+  const peek = aside ? 0.26 : -0.04; // fraction of the card above the bottom edge
   return pose({
     x: x * depth,
     y: (-(vp.height / 2) * m.wpp - apparentH * (0.5 - peek)) * depth,

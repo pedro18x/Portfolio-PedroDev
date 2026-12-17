@@ -92,6 +92,8 @@ export interface KiteInput {
   lead: Point | null;
   /** The card's own turning about the vertical, radians a second: the kite feels it as wind. */
   sway: number;
+  /** When the coast is open, the line can pay out beyond the right edge. */
+  openSky?: boolean;
 }
 
 /** How far past an edge, softened where it begins. */
@@ -162,7 +164,7 @@ function place(k: Kite, x: number, y: number, a: number): void {
 }
 
 /** A kite already standing at home, its line and tail settled: what a still page shows. */
-export function createKite(): Kite {
+export function createKite(openSky = false): Kite {
   const k: Kite = {
     x: 0,
     y: 0,
@@ -184,7 +186,7 @@ export function createKite(): Kite {
     acc: 0,
   };
   place(k, HOME.x, HOME.y, HOME_BEARING);
-  const still: KiteInput = { lead: null, sway: 0 };
+  const still: KiteInput = { lead: null, sway: 0, openSky };
   for (let i = 0; i < 360; i++) step(k, still);
   return k;
 }
@@ -251,7 +253,11 @@ function step(k: Kite, input: KiteInput): void {
   k.x -= k.ride.x;
   k.y -= k.ride.y;
   k.a -= k.ride.a;
-  const { lead } = input;
+  const { lead, openSky } = input;
+  const breeze = openSky && !lead;
+  const homeX = breeze ? 505 + 12 * Math.sin(k.t * 1.9) : HOME.x;
+  const homeY = breeze ? 294 + 11 * Math.cos(k.t * 1.4) : HOME.y;
+  const lineHome = breeze ? Math.hypot(homeX - HAND.x, homeY - HAND.y) - 15 : LINE_HOME;
   // The goal follows the pointer on its own spring; how far the kite is led
   // comes and goes just as gently, so taking it and letting go have no seam.
   const g = k.goal;
@@ -267,7 +273,7 @@ function step(k: Kite, input: KiteInput): void {
 
   // The line: paid out as the kite is led away, reeled in as it comes back.
   const wantLine =
-    LINE_HOME + (Math.max(58, Math.hypot(g.x - HAND.x, g.y - HAND.y)) - LINE_HOME) * k.led;
+    lineHome + (Math.max(58, Math.hypot(g.x - HAND.x, g.y - HAND.y)) - lineHome) * k.led;
   k.length += clamp((wantLine - k.length) * 6, -LINE.in, LINE.out) * dt;
 
   windAt(k.x, k.y, k.t, wind);
@@ -296,8 +302,8 @@ function step(k: Kite, input: KiteInput): void {
     ly *= LEAD.max / pulls;
   }
   // Nobody leads: the hands still work the line a little, back toward home.
-  fx += lx * k.led + (HOME.x - k.x) * 2.2 * (1 - k.led);
-  fy += ly * k.led + (HOME.y - k.y) * 2.2 * (1 - k.led);
+  fx += lx * k.led + (homeX - k.x) * (breeze ? 22 : 2.2) * (1 - k.led);
+  fy += ly * k.led + (homeY - k.y) * (breeze ? 22 : 2.2) * (1 - k.led);
   // The line: slack, it does nothing at all; nearly run out, the hands brake
   // it; tight, it pulls toward them.
   const over = reach - k.length;
@@ -308,7 +314,7 @@ function step(k: Kite, input: KiteInput): void {
   fx -= ux * tension;
   fy -= uy * tension;
   // Toward the card's edges the air turns it back, harder the further it goes.
-  fx += (edge(SKY.x0 - 6 - k.x) - edge(k.x - SKY.x1 - 6)) * 16;
+  fx += (edge(SKY.x0 - 6 - k.x) - edge(k.x - (openSky ? 525 : SKY.x1) - 6)) * 16;
   fy += (edge(SKY.y0 + 6 - k.y) - edge(k.y - SKY.y1 - 6)) * 16;
 
   k.vx += fx * dt;
@@ -413,7 +419,7 @@ function step(k: Kite, input: KiteInput): void {
   for (let r = 0; r < 12; r++)
     for (let i = 1; i < TAIL_NODES; i++) {
       // It stays over the card.
-      tail[i].x = clamp(tail[i].x, 12, CARD_W - 12);
+      tail[i].x = clamp(tail[i].x, 12, openSky ? CARD_W + 40 : CARD_W - 12);
       tail[i].y = Math.min(tail[i].y, CARD_H - 14);
       tie(tail, i - 1, i, LINK, "exactly", -1);
       // It bends like a ribbon: it never folds.

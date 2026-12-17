@@ -12,7 +12,9 @@ import type { Rig } from "@/lib/pack/rig";
 import { standIn } from "@/lib/pack/stand-in";
 import { artWindow, layoutOf } from "@/lib/pack/textures";
 import { CARD } from "@/lib/pack/tunables";
+import { WorkMonitor } from "./work-monitor";
 import { PrintedDetail } from "./printed-detail";
+import { CoastKite } from "./coast-kite";
 import { Kite, kitePrint, kiteShade } from "./kite";
 import type { CardTextures } from "./textures-hook";
 
@@ -31,6 +33,7 @@ interface CardMeshProps {
   card: Card;
   rig: Rig;
   textures: CardTextures | null;
+  landscape?: THREE.Texture;
   /** 1 shows the earlier half year on the On GitHub reverse. */
   backRange: 0 | 1;
   detail: PrintDetail | null;
@@ -233,6 +236,7 @@ export function CardMesh({
   card,
   rig,
   textures,
+  landscape,
   backRange,
   detail,
   reducedMotion,
@@ -314,7 +318,7 @@ export function CardMesh({
   // link on, so the first loop to start finds it ready.
   const loopTwin = useMemo(() => {
     if (index !== 0) return null;
-    const loop = new THREE.VideoTexture(document.createElement("video"));
+    const loop = new THREE.VideoFrameTexture();
     loop.colorSpace = THREE.SRGBColorSpace;
     const twin = Object.assign(mats.art.clone(), { map: loop });
     finishFace(twin, false);
@@ -366,7 +370,7 @@ export function CardMesh({
     veilMat.needsUpdate = true;
     const art = mats.art;
     const win = artWindow(card);
-    const video = textures.videos[index];
+    const video = textures.videos[index].texture;
     fitVideo(video, win);
     const poster = textures.posters[index];
     if (poster) fitVideo(poster, win);
@@ -396,11 +400,11 @@ export function CardMesh({
       ctx.clearRect(0, 0, width, height);
       ctx.imageSmoothingQuality = "high";
       const frame = art.map;
-      const strip = frame === textures.fan;
+      const strip = frame === textures.fan.texture;
       if (frame) {
         const { repeat, offset } = video;
         ctx.drawImage(
-          frame.image as HTMLVideoElement | HTMLImageElement,
+          frame.image as HTMLVideoElement | HTMLImageElement | VideoFrame,
           (-(offset.x + (strip ? index : 0)) * width) / repeat.x,
           ((offset.y + repeat.y - 1) * height) / repeat.y,
           ((strip ? SET_SIZE : 1) * width) / repeat.x,
@@ -449,26 +453,33 @@ export function CardMesh({
   useEffect(() => {
     if (!textures) return;
     const { fan, videos, posters } = textures;
-    const strip = fan.image as HTMLVideoElement;
-    const large = videos[index].image as HTMLVideoElement;
+    const large = videos[index];
     const update = () => {
+      const poster = posters[index];
+      // Hold the exact frame the visitor picked up until a sharper
+      // replacement is ready. A small poster would jump back to frame one.
+      const sharp = poster && (poster.image as HTMLImageElement).width > 420;
       const next =
-        onTop && large.readyState >= 2
-          ? videos[index]
-          : strip.readyState >= 2 && !(onTop && reducedMotion)
-            ? fan
-            : posters[index];
+        onTop && large.ready
+          ? large.texture
+          : onTop && poster && (sharp || reducedMotion)
+            ? poster
+            : fan.ready
+              ? fan.texture
+              : poster;
       if (mats.art.map === next) return;
       mats.art.map = next;
       mats.art.needsUpdate = true;
       invalidate();
     };
     update();
-    strip.addEventListener("loadeddata", update);
-    large.addEventListener("loadeddata", update);
+    fan.events.addEventListener("loadeddata", update);
+    large.events.addEventListener("loadeddata", update);
+    large.events.addEventListener("posterready", update);
     return () => {
-      strip.removeEventListener("loadeddata", update);
-      large.removeEventListener("loadeddata", update);
+      fan.events.removeEventListener("loadeddata", update);
+      large.events.removeEventListener("loadeddata", update);
+      large.events.removeEventListener("posterready", update);
     };
   }, [textures, index, onTop, reducedMotion, mats, invalidate]);
 
@@ -515,6 +526,14 @@ export function CardMesh({
       }
       if (mats.foil) mats.foil.opacity = o;
     }
+    if (landscape && rig.transfer > 0 && Math.cos(rig.cards[index].ry) < 0) {
+      // The same reverse mesh turns from landscape into a normal card.
+      // Never crossfade this temporary print into the calendar or its veil.
+      mats.back.map = landscape;
+      if (inkLayer.current) inkLayer.current.visible = false;
+      if (veil.current) veil.current.visible = false;
+      return;
+    }
     if (!textures) return;
     // A slow or missing illustration must never leave objects floating on
     // bare paper. A late image invalidates the scene when it lands.
@@ -525,11 +544,15 @@ export function CardMesh({
       s.map ? s.from * (1 - easeStrong(Math.min(1, (now - s.at) / s.ms))) : 0;
     const want = (backRange === 1 && textures.backsEarlier[index]) || textures.backs[index];
     const was = backApplied.current;
-    if (want !== was) {
+    if (want !== was || mats.back.map !== want) {
       // Earlier or Later: the other half year fades in under the print it
       // replaces instead of cutting to it. The two prints share every pixel
       // outside the calendar, so only the calendar is seen to change.
-      if (was && (was === textures.backs[index] || was === textures.backsEarlier[index])) {
+      if (
+        want !== was &&
+        was &&
+        (was === textures.backs[index] || was === textures.backsEarlier[index])
+      ) {
         const left = swapLeft();
         // Paged back while it still fades: the veil takes the other print at
         // the strength the eye sees now, so nothing jumps.
@@ -648,11 +671,15 @@ export function CardMesh({
                 <planeGeometry args={[1, 1]} />
               </mesh>
             )}
+            {card.id === "work" && onTop && textures && (
+              <WorkMonitor geometry={body.back} back={textures.backs[index]} rig={rig} />
+            )}
             {detail && textures && (
               <group ref={inkLayer}>
                 <PrintedDetail geometry={body.back} id={card.id} {...detail} />
               </group>
             )}
+            {card.id === "interests" && <CoastKite rig={rig} />}
             {textures?.kite && card.id === "interests" && (
               <Kite
                 rig={rig}

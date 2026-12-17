@@ -361,16 +361,27 @@ html[data-pack-skip] .pack-dealing {
   display: block;
 }
 .pack-poster-motion img {
+  /* The print has no need for a full screen of transparent pixels. The
+     1920 by 1728 crop starts at (720,72) in a 4320 by 1800 render. Keep
+     the lens over the original centre all the way into the live shot. */
   position: absolute;
-  top: 0;
+  top: 4%;
   left: 50%;
-  height: 100%;
+  height: 96%;
   width: auto;
   max-width: none;
-  transform: translateX(-50%);
-  /* Its own layer from the first paint: the push-in (PREROLL_CSS, in the
-     poster's markup) runs on the compositor while the scene loads. */
+  translate: -75% 0;
+  transform-origin: 75% calc(100% * 828 / 1728);
   will-change: transform;
+}
+@media (max-width: 599px) {
+  .pack-poster-motion img {
+    /* The phone crop is centred on both axes, 1080 of 1800 pixels high. */
+    top: 20%;
+    height: 60%;
+    translate: -50% 0;
+    transform-origin: center;
+  }
 }
 .pack-poster-still {
   position: absolute;
@@ -949,6 +960,24 @@ html[data-pack-skip] .pack-dealing {
     text-decoration-color: currentColor;
   }
 }
+/* The sound button and the frame around the bottom rows stay put as
+   the invitation gives way to the hand. Short screens have a side rail. */
+@media (min-width: 600px) {
+  .pack-stage:not([data-list]) .pack-tools {
+    min-width: 100px;
+    justify-content: flex-end;
+    pointer-events: none;
+  }
+  .pack-tools > button {
+    pointer-events: auto;
+  }
+}
+@media (min-width: 600px) and (min-height: 481px) {
+  .pack-hud {
+    top: 0;
+    justify-content: flex-end;
+  }
+}
 @media (min-width: 600px) and (min-height: 700px) {
   .pack-stage {
     --status-top: max(clamp(20px, 3.2svh, 40px), env(safe-area-inset-top));
@@ -963,6 +992,21 @@ html[data-pack-skip] .pack-dealing {
   }
 }
 @media (max-width: 599px) {
+  .pack-hud > [data-row="sealed"] {
+    position: absolute;
+    width: 100%;
+    bottom: max(env(safe-area-inset-bottom), calc(50% - min(52.5vw, 31svh) - 68px));
+    text-align: center;
+  }
+  .pack-invitation {
+    font-size: 14px;
+  }
+  /* The one-line invitation gives way to three rows after the deal.
+     Keep their shared box fixed while the controls grow up from the bottom. */
+  .pack-hud {
+    top: 0;
+    place-content: end;
+  }
   .pack-identity {
     gap: 7px;
     font-size: 11px;
@@ -1351,20 +1395,133 @@ html[data-pack-skip] .pack-dealing {
 }
 .paper-intro {
   display: grid;
-  align-items: center;
-  grid-template-columns: 1fr auto;
-  gap: 16px 28px;
+  grid-template-columns: minmax(0, 1fr) 50%;
+  column-gap: 14px;
+  grid-template-rows: auto auto minmax(42px, 1fr);
+  row-gap: 12px;
   margin-top: clamp(36px, 6svh, 64px);
+  border-bottom: 1px solid #adb5ae;
 }
 .paper-intro .paper-title {
-  align-self: end;
+  grid-area: 1 / 1;
 }
 .paper-lede {
-  align-self: start;
+  grid-area: 2 / 1;
   font-size: 18px;
   line-height: 1.5;
   letter-spacing: -0.015em;
   color: #454c45;
+}
+.paper-view {
+  pointer-events: none;
+  grid-area: 1 / 1 / 4 / 3;
+  align-self: end;
+  display: flex;
+  align-items: end;
+  aspect-ratio: 4.05;
+  padding-bottom: 16px;
+  position: relative;
+  overflow: clip;
+}
+.paper-view img {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  height: 100%;
+  width: auto;
+  max-width: none;
+}
+/* The plate spans both columns for its collector number. The illustration
+   itself belongs to the right column, including the pale edge of the ink. */
+@media (min-width: 600px) {
+  .paper-view img {
+    width: 50%;
+    height: auto;
+  }
+  .paper-lede p {
+    text-wrap: balance;
+  }
+}
+.paper-view span {
+  position: relative;
+}
+.paper-light {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  padding-top: 88px;
+  isolation: isolate;
+}
+.paper-light::before {
+  content: "";
+  position: absolute;
+  top: 56px;
+  width: min(300px, 98%);
+  height: 140px;
+  background: radial-gradient(ellipse closest-side, #ffde566e, transparent);
+  z-index: -1;
+  transition:
+    transform 0.36s ease-out,
+    opacity 0.3s;
+  opacity: 0.72;
+}
+.paper-light:has(a:is(:hover, :focus-visible))::before,
+[data-swap="out"] .paper-light::before {
+  opacity: 1;
+  transform: scale(1.18);
+}
+.paper-shade {
+  position: absolute;
+  width: 58px;
+  height: 75px;
+  left: calc(50% - 29px);
+  top: 0;
+  background: linear-gradient(#323041, #323041) center top / 1.5px 56px no-repeat;
+  transform-origin: 50% 0;
+}
+.paper-shade::before,
+.paper-shade::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 22px;
+  background: linear-gradient(#28273e, #54536a);
+  clip-path: polygon(27% 0, 73% 0, 100% 100%, 0 100%);
+}
+.paper-shade::after {
+  bottom: -5px;
+  height: 10px;
+  border-radius: 50%;
+  background: #fffec7;
+  clip-path: none;
+  box-shadow: 0 5px 16px 3px #ffe67385;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .paper-light a:is(:hover, :focus-visible) .paper-shade {
+    animation: lamp-swing 1.25s ease-in-out;
+  }
+  .pack-page[data-presence="present"] .paper-view img {
+    animation: window-settle 0.32s var(--ease-strong);
+  }
+  @keyframes lamp-swing {
+    18% {
+      transform: rotate(-7deg);
+    }
+    44% {
+      transform: rotate(4deg);
+    }
+    66% {
+      transform: rotate(-2deg);
+    }
+    84% {
+      transform: rotate(1deg);
+    }
+  }
+  @keyframes window-settle {
+    from {
+      transform: translateX(7px);
+    }
+  }
 }
 .paper-lede .pack-copy {
   flex: none;
@@ -1396,11 +1553,6 @@ html[data-pack-skip] .pack-dealing {
   text-align: right;
   color: #626963;
   letter-spacing: 0.1em;
-}
-.paper-intro .mini-print {
-  grid-area: 1 / 2 / 3 / 3;
-  margin-right: 10px;
-  transform: rotate(7deg);
 }
 .collection-entry {
   --print-width: 126px;
@@ -1459,6 +1611,7 @@ html[data-pack-skip] .pack-dealing {
     gap: 12px;
   }
   .paper-intro {
+    display: block;
     margin-top: 22px;
   }
   .paper-intro .paper-title {
@@ -1477,12 +1630,15 @@ html[data-pack-skip] .pack-dealing {
     padding: 20px 0 26px;
     align-items: center;
   }
-  .paper-intro .mini-print {
-    width: 50px;
+  .paper-intro .paper-lede {
+    margin-top: 10px;
+  }
+  .paper-view {
+    aspect-ratio: 2.78;
+    margin-top: 5px;
   }
   .collection-entry .collection-pick,
-  .collection-entry > .mini-print,
-  .paper-intro .mini-print {
+  .collection-entry > .mini-print {
     grid-area: 1 / 2;
     margin-right: 3px;
     padding: 3px;
@@ -1519,4 +1675,73 @@ html[data-pack-skip] .pack-dealing {
   padding: 0;
   border-radius: 4.76% / 3.41%;
   background: transparent;
+}
+
+.send-half {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+  color: #272a29;
+  font-weight: 500;
+  font-size: 14px;
+}
+.pack-hud .send-half {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+  margin-block: -11px;
+}
+.send-half svg {
+  transition: transform 0.2s ease-out;
+}
+.send-half:is(:hover, :focus-visible) svg {
+  transform: translateY(-2px);
+}
+.gift-copy {
+  margin: auto;
+  padding: 24px;
+  border-radius: 16px;
+  width: min(90vw, 386px);
+  color: #272a29;
+  background: #f7f8f3;
+}
+.gift-copy::backdrop {
+  background: #17213442;
+}
+.gift-copy input {
+  margin-top: 8px;
+  width: 100%;
+  background: white;
+  padding: 8px 12px;
+  border: 1px solid #d5dad2;
+  border-radius: 6px;
+}
+
+.postcard-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  gap: 7px;
+  color: #272a29;
+  font-weight: 500;
+  font-size: 14px;
+}
+.pack-hud .postcard-link {
+  margin-block: -11px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* Let the kite round the edge before its invitation appears. */
+  .pack-draw-hint {
+    animation-delay: 165ms;
+  }
+  .pack-draw-hint:focus-within {
+    animation: none;
+  }
+  .postcard-link svg {
+    transition: transform 360ms var(--spring);
+  }
+  .postcard-link:is(:hover, :focus-visible) svg {
+    transform: translateY(-3px) rotate(-10deg);
+  }
 }

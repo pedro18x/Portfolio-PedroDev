@@ -76,6 +76,7 @@ import {
   ENTRANCE,
   FLEX,
   FORM,
+  EASE,
   GESTURE,
   HAND,
   HOLD,
@@ -109,6 +110,8 @@ export interface SceneProps {
   dispatch: Dispatch<PackEvent>;
   rig: Rig;
   reducedMotion: boolean;
+  /** Hold the artwork without stopping card manipulation or muting sound. */
+  artPaused: boolean;
   /** The text collection covers the scene without changing its phase. */
   covered: boolean;
   /** The calendar day currently shown (owned by the HTML layer). Weeks are columns of the shown range. */
@@ -719,9 +722,13 @@ function FrameDriver({
       if (fg) {
         const f = rig.flip[i].v;
         const gx = rig.grab[i].v;
-        fg.rotation.set(gx, f * Math.PI, 0);
-        // Edge-on it comes forward a little so it never clips what is behind it.
-        fg.position.z = Math.max(Math.abs(Math.sin(f * Math.PI)), Math.abs(Math.sin(gx))) * 0.9;
+        // The raised corner follows the turn itself, so a finger can
+        // stop, reverse or throw it without interrupting a second tween.
+        const angle = f * Math.PI;
+        const arc = Math.sin(angle);
+        const wrist = reducedMotion ? 0 : arc;
+        fg.rotation.set(gx - 0.065 * wrist, angle, 0.04 * wrist);
+        fg.position.z = Math.max(Math.abs(arc), Math.abs(Math.sin(gx))) * 0.9;
       }
       // The stock gives: the card held up to the camera bends as it turns,
       // its far edges trailing, and comes flat again when it rests. In the
@@ -882,6 +889,7 @@ function SceneContent({
   rig,
   reducedMotion,
   covered,
+  artPaused,
   github,
   calendar,
   calendarRange,
@@ -910,7 +918,14 @@ function SceneContent({
   const textures = usePackTextures(
     github,
     !willArrive || (state.phase !== "loading" && state.phase !== "arriving"),
+    rig.souvenir,
   );
+  useLayoutEffect(() => {
+    rig.coastReady = !!textures.coast;
+    return () => {
+      rig.coastReady = false;
+    };
+  }, [rig, textures.coast]);
   const [afterReady, setAfterReady] = useState(false);
   const studios = useStudios(afterReady, generation);
   const scene = useThree((s) => s.scene);
@@ -933,7 +948,7 @@ function SceneContent({
     const group = cardsGroup.current;
     if (!group || state.phase === "loading") return;
     if (state.phase === "arriving") group.visible = false;
-    else if (state.phase !== "sealed" || rig.resealing || rig.pouchOpacity < 1)
+    else if (state.phase !== "sealed" || rig.transfer > 0 || rig.resealing || rig.pouchOpacity < 1)
       group.visible = true;
     else if (warmed.current) group.visible = false;
   });
@@ -1011,7 +1026,12 @@ function SceneContent({
   useLayoutEffect(() => {
     const g = cardsGroup.current;
     if (!textures.cards || !g) return;
-    if (!rig.cardsInPack || !announced.current || stateRef.current.phase !== "sealed") {
+    if (
+      rig.souvenir ||
+      !rig.cardsInPack ||
+      !announced.current ||
+      stateRef.current.phase !== "sealed"
+    ) {
       warmed.current = true;
       return;
     }
@@ -1067,52 +1087,28 @@ function SceneContent({
     [flatFace, bodies],
   );
 
-  // The strip already contains every illustration in card order. Keep it
-  // running through the tear and the hand, then decode just the selected
-  // card at full resolution. Reading, reduced motion and hidden tabs sleep.
+  // A single decoder while art can be seen. No need to play a loop
+  // behind the sealed pouch or while reading the reverse.
   const face = state.phase === "inspecting" && state.side === "front" ? state.index : -1;
-  const showFan = ["sealed", "tearing", "opening", "hand"].includes(state.phase);
+  const showFan = ["tearing", "opening", "hand"].includes(state.phase);
+  const playing = showFan ? textures.cards?.fan : textures.cards?.videos[face];
   useEffect(() => {
-    const art = textures.cards;
-    if (!art) return;
-    const fan = art.fan.image as HTMLVideoElement;
     const connection = (navigator as Navigator & { connection?: { saveData?: boolean } })
       .connection;
+    if (!playing || reducedMotion || covered || artPaused || connection?.saveData) return;
+    let stop: (() => void) | undefined;
     const onVisibility = () => {
-      const hidden = document.hidden || reducedMotion || covered || connection?.saveData;
-      if (hidden || !showFan) fan.pause();
-      else fan.play().catch(() => {});
-      art.videos.forEach((texture, i) => {
-        const video = texture.image as HTMLVideoElement;
-        if (hidden || i !== face) video.pause();
-        else video.play().catch(() => {});
-      });
-      if (!hidden) invalidate();
+      stop?.();
+      stop = document.hidden ? undefined : playing.start(invalidate);
+      if (!document.hidden) invalidate();
     };
     onVisibility();
     document.addEventListener("visibilitychange", onVisibility);
-    return () => document.removeEventListener("visibilitychange", onVisibility);
-  }, [textures.cards, showFan, face, reducedMotion, covered, invalidate]);
-
-  // Only one subscription to the shared video, even with five cards.
-  const playing = showFan ? textures.cards?.fan : textures.cards?.videos[face];
-  useEffect(() => {
-    const video = playing?.image as HTMLVideoElement | undefined;
-    if (!video || typeof video.requestVideoFrameCallback !== "function") return;
-    let request = 0;
-    const onFrame = () => {
-      if (!video.paused && video.readyState >= 2) invalidate();
-      request = video.requestVideoFrameCallback(onFrame);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      stop?.();
     };
-    request = video.requestVideoFrameCallback(onFrame);
-    return () => video.cancelVideoFrameCallback(request);
-  }, [playing, invalidate]);
-
-  useFrame(() => {
-    const v = playing?.image as HTMLVideoElement | undefined;
-    if (v && typeof v.requestVideoFrameCallback !== "function" && !v.paused && v.readyState >= 2)
-      invalidate();
-  });
+  }, [playing, reducedMotion, covered, artPaused, invalidate]);
 
   const picked = state.phase === "inspecting" ? state.index : -1;
   useEffect(() => {
@@ -1124,22 +1120,23 @@ function SceneContent({
   useEffect(() => {
     if (face < 0 || !textures.cards || covered) return;
     const t = textures.cards.posters[face];
-    const video = textures.cards.videos[face].image as HTMLVideoElement;
-    if (!t || (t.image as HTMLImageElement).width > 420 || video.readyState >= 2) return;
+    const loop = textures.cards.videos[face];
+    if (!t || (t.image as HTMLImageElement).width > 420 || loop.ready) return;
     const img = new Image();
     const timer = setTimeout(
       () => {
-        if (video.readyState >= 2) return;
+        if (loop.ready) return;
         img.onload = () => {
-          if (video.readyState >= 2) return;
+          if (loop.ready) return;
           t.dispose();
           t.image = img;
           t.needsUpdate = true;
+          loop.events.dispatchEvent(new Event("posterready"));
           invalidate();
         };
         img.src = artSrc(cards[face].artAsset).poster;
       },
-      reducedMotion ? 0 : 600,
+      reducedMotion || (!loop.video && typeof VideoDecoder === "undefined") ? 0 : 600,
     );
     return () => {
       clearTimeout(timer);
@@ -1709,7 +1706,7 @@ function SceneContent({
         gsap.to(c, {
           x: base.x + dx,
           duration: Math.min(TIMING.hover + 0.04, cap),
-          ease: "power3.out",
+          ease: EASE.hover,
           overwrite: "auto",
           onUpdate: invalidate,
         });
@@ -1720,7 +1717,7 @@ function SceneContent({
         gsap.to(rig.lift[i], {
           v: rising ? HAND.hoverLift : 0,
           duration: Math.min(sinking ? TIMING.hoverOut : TIMING.hover, cap),
-          ease: "power3.out",
+          ease: EASE.hover,
           overwrite: true,
           onUpdate: invalidate,
         });
@@ -2458,7 +2455,7 @@ function SceneContent({
         rig={rig}
         textures={textures.pouch}
         env={studios.pouch}
-        fan={textures.cards?.fan ?? null}
+        fan={textures.cards?.fan.texture ?? null}
         onStripDown={onStripDown}
         onStripMove={onStripMove}
         onStripUp={onStripUp}
@@ -2478,10 +2475,11 @@ function SceneContent({
             card={card}
             rig={rig}
             textures={textures.cards}
+            landscape={textures.coast?.[i]}
             detail={state.phase === "inspecting" && state.index === i ? printDetail : null}
             backRange={card.id === "github" ? calendarRange : 0}
             reducedMotion={reducedMotion}
-            covered={covered}
+            covered={covered || artPaused}
             env={card.rarity === "special" ? (studios.special ?? studios.pouch) : null}
             body={bodies[i]}
             flat={flatFace}

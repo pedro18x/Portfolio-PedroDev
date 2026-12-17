@@ -106,3 +106,56 @@ test.describe("opening the pack", () => {
     await context.close();
   });
 });
+
+test("the unheld deal draws on consecutive refreshes", async ({ page }) => {
+  await loadSealed(page);
+  await expect(page.locator('main[data-textures="ready"]')).toBeVisible();
+  await page.getByRole("button", { name: "Open the pack" }).click();
+  await expect(page.locator('main[data-phase="opening"]')).toBeVisible();
+  // Count refreshes that reach the canvas, independent of the device's frame
+  // rate. A healthy RAF clock alone can hide a draw on every other tick.
+  const coverage = await page.evaluate(async () => {
+    const main = document.querySelector("main")!;
+    const gl = WebGL2RenderingContext.prototype;
+    const draw = gl.drawElements;
+    let painted = false;
+    let draws = 0;
+    let frames = 0;
+    gl.drawElements = function (...args) {
+      painted = true;
+      draw.apply(this, args);
+    };
+    try {
+      await new Promise(requestAnimationFrame);
+      while (main.dataset.phase === "opening") {
+        painted = false;
+        await new Promise(requestAnimationFrame);
+        frames++;
+        if (painted) draws++;
+      }
+      return draws / frames;
+    } finally {
+      gl.drawElements = draw;
+    }
+  });
+  expect(coverage).toBeGreaterThan(0.9);
+});
+
+test("a held coast waits for Space to lift and hands focus back to the cards", async ({ page }) => {
+  await loadSealed(page);
+  await expect(page.locator('main[data-textures="ready"]')).toBeVisible();
+  await page.getByRole("button", { name: "Open the pack" }).press("Enter");
+  await expect(page.locator('main[data-phase="opening"]')).toBeVisible();
+  // A fast second key can arrive while the invitation is still fading.
+  await page.keyboard.down("Space");
+  await expect(page.getByRole("button", { name: "Open the pack" })).toBeHidden();
+  await page.waitForTimeout(3400);
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator('main[data-phase="opening"]')).toBeVisible();
+  await page.keyboard.up("Space");
+  await expect(page.locator('main[data-phase="hand"]')).toBeVisible({ timeout: 15000 });
+  // The narrow layout also has a visible Pick up pill. Focus belongs to
+  // the active item in the five-card keyboard list on both layouts.
+  const hand = page.getByRole("list", { name: "Cards", exact: true });
+  await expect(hand.getByRole("button", { name: /Pick up Interests/ })).toBeFocused();
+});

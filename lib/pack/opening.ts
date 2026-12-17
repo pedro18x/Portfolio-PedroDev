@@ -1,0 +1,53 @@
+import { TEAR, TIMING } from "./tunables";
+
+// The automatic pull takes up tension before the strip lets go. A tear
+// already moving under a finger keeps its own speed.
+export const pullSeal = (t: number) => t * (0.5 + 0.5 * t);
+
+export function sealRelease(run: number, edge: number, auto: boolean): number {
+  const crossing = auto ? (Math.sqrt(1 + 8 * edge) - 1) / 2 : edge;
+  return Math.min(run, run * crossing + 2 / TEAR.handFollow);
+}
+
+// Times are seconds from stack lift. The pose parameter covers much less
+// distance per second while the artwork lines up. Blend the two speeds over
+// a few frames either side so the kite never hits a change of gear.
+const { spread, sky, deal } = TIMING.coast;
+const ramp = 0.16;
+const drift = (0.58 - 0.5) / sky;
+const speed = (length: number, duration: number) =>
+  (length - drift * ramp * 0.5) / (duration - ramp * 0.5);
+const outward = speed(0.5, spread);
+const intoHand = speed(1 - 0.58, deal);
+
+// Distance from the aligned print, integrating a linear change of speed.
+function travel(t: number, rate: number) {
+  const rampTime = Math.min(t, ramp);
+  return rate * (t - rampTime) + rampTime * (drift + ((rate - drift) * 0.5 * rampTime) / ramp);
+}
+
+export const COAST = {
+  // Halfway through withdrawal the foil has tipped clear of the print.
+  fall: (TIMING.coast.drop + 0.225 / outward) / 2,
+  clear: 0.225 / outward,
+  aligned: spread,
+  hold: spread + sky * 0.35,
+  gather: spread + sky,
+  riffle: spread + sky + deal - (1 - 0.735) / intoHand,
+  duration: spread + sky + deal,
+};
+
+// A slow frame can cross the whole hold window. Stop at the first
+// eligible instant in the interval, never before the last frame shown.
+export function coastHoldAt(previous: number, next: number) {
+  if (next < COAST.hold || previous > COAST.gather) return null;
+  return Math.max(previous, COAST.hold);
+}
+
+export function openingAt(seconds: number): number {
+  if (seconds <= 0) return 0;
+  if (seconds >= COAST.duration) return 1;
+  if (seconds < spread) return 0.5 - travel(spread - seconds, outward);
+  if (seconds < COAST.gather) return 0.5 + drift * (seconds - spread);
+  return 0.58 + travel(seconds - COAST.gather, intoHand);
+}

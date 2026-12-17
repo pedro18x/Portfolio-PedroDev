@@ -73,3 +73,19 @@ test("contact sends on one press, once, and keeps a failed message", async ({ pa
     expect(requests).toBe(2);
   }
 });
+
+test("the city and shore leave room for the entire introduction", async ({ page, isMobile }) => {
+  for (const route of ["/work", "/contact"]) {
+    await page.goto(route);
+    await page.evaluate(() => document.fonts.ready);
+    for (const width of isMobile ? [320, 375, 599] : [600, 640, 768, 1280, 1920]) {
+      await page.setViewportSize({ width, height: 820 });
+      const fits = await page.locator(".paper-intro").evaluate((intro) => {
+        const art = intro.querySelector("img")!.getBoundingClientRect();
+        const copy = intro.querySelector(".paper-lede")!.getBoundingClientRect();
+        return copy.bottom <= art.top || copy.right + 10 <= art.left;
+      });
+      expect(fits, route + " at " + width).toBe(true);
+    }
+  }
+});

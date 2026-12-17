@@ -1,0 +1,140 @@
+"use client";
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { BookOpen } from "lucide-react";
+import { PEMark } from "@/components/pack/pe-mark";
+import { Identity } from "@/components/pack/collection-tools";
+import { SoundToggle } from "@/components/pack/sound-toggle";
+import { ShareLink } from "@/components/pack/share-link";
+import { soundEnabled, setSoundEnabled, unlockSound, playHit, SOUND } from "@/lib/pack/sound";
+import { Wind } from "./wind";
+import { MIX } from "@/lib/pack/sound-levels";
+
+export function Sunset({ left, copied }: { left: boolean; copied: boolean }) {
+  const [whole, setWhole] = useState(false);
+  const [sender, setSender] = useState(left);
+  const [notice, setNotice] = useState(copied);
+  const [sound, setSound] = useState<boolean>(SOUND.enabledByDefault);
+  const scene = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ id: number; x: number; time: number; offset: number } | null>(null);
+  const action = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    setSound(soundEnabled());
+  }, []);
+  useEffect(() => {
+    if (notice) {
+      const t = setTimeout(() => setNotice(false), 2600);
+      return () => clearTimeout(t);
+    }
+  }, [notice]);
+  useEffect(() => {
+    if (whole) action.current?.querySelector("button")?.focus({ preventScroll: true });
+  }, [whole]);
+  function join() {
+    unlockSound();
+    playHit(MIX.loop);
+    setWhole(true);
+    setNotice(false);
+  }
+  function release(cancel = false) {
+    const start = drag.current;
+    if (!start || !scene.current) return;
+    drag.current = null;
+    const distance = start.offset;
+    const speed = distance / Math.max(1, performance.now() - start.time);
+    scene.current.style.removeProperty("--pull");
+    delete scene.current.dataset.held;
+    if (!cancel && (distance > 0.32 || speed > 0.002)) join();
+  }
+  return (
+    <main className="sunset">
+      <header>
+        <Identity />
+        <SoundToggle
+          on={sound}
+          onToggle={() => {
+            setSoundEnabled(!sound);
+            setSound(!sound);
+          }}
+        />
+      </header>
+      <h1 className="sr-only">The other half of the sunset</h1>
+      <div
+        ref={scene}
+        className="bay"
+        data-side={sender ? "left" : "right"}
+        data-open={whole}
+        role="img"
+        aria-label={
+          whole
+            ? "Two cards form a sunset. Pedro holds a kite above a lighthouse across the bay."
+            : sender
+              ? "Pedro holds a line that runs off the right edge of the screen."
+              : "A kite flies above a lighthouse. Its string continues past the left edge of the screen."
+        }
+        onPointerDown={(e) => {
+          if (whole || e.button !== 0 || !e.isPrimary) return;
+          const el = e.currentTarget;
+          el.setPointerCapture(e.pointerId);
+          drag.current = { id: e.pointerId, x: e.clientX, time: performance.now(), offset: 0 };
+          el.dataset.held = "true";
+        }}
+        onPointerMove={(e) => {
+          const d = drag.current;
+          if (!d || d.id !== e.pointerId) return;
+          const dx = (sender ? -1 : 1) * (e.clientX - d.x);
+          d.offset = Math.min(1, Math.max(0, dx / Math.min(innerWidth * 0.5, 300)));
+          if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
+            e.currentTarget.style.setProperty("--pull", String(d.offset));
+        }}
+        onPointerUp={() => release()}
+        onPointerCancel={() => release(true)}
+        onLostPointerCapture={() => release(true)}
+      >
+        <div className="diptych">
+          {["coast", "beacon"].map((place, i) => (
+            <div key={place} className={"shore " + place}>
+              <div className="pencil">
+                <PEMark size={28} />
+                <span>0{i + 1} / 02</span>
+              </div>
+              <div className="thread">
+                {i === 1 && <Wind joined={whole} hidden={sender && !whole} />}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="bay-actions" ref={action}>
+        <span role="status" className="bay-notice">
+          {notice ? "Link copied." : ""}
+        </span>
+        {whole ? (
+          <ShareLink
+            href="/kite"
+            manualAction="See my half"
+            className="press send-half"
+            title="The other half of the sunset"
+            onSent={(copied) => {
+              setSender(true);
+              setNotice(copied);
+              setWhole(false);
+              history.replaceState(history.state, "", "/kite?side=left");
+              requestAnimationFrame(() => action.current?.querySelector("button")?.focus());
+            }}
+          >
+            Share the right card
+          </ShareLink>
+        ) : (
+          <button type="button" className="press pack-pill" onClick={join}>
+            <BookOpen aria-hidden="true" size={15} />
+            Open both halves
+          </button>
+        )}
+        <Link href="/?return=kite" prefetch={whole} className="press pack-pill plain">
+          Put away
+        </Link>
+      </div>
+    </main>
+  );
+}

@@ -6,6 +6,9 @@ test.describe("phone", () => {
 
   test("tap opens, swipe browses, the pill picks up and turns", async ({ page }) => {
     await loadSealed(page);
+    const controlsTop = () =>
+      page.locator(".pack-hud").evaluate((el) => el.getBoundingClientRect().top);
+    const start = await controlsTop();
     const box = page.viewportSize()!;
     await page.touchscreen.tap(box.width / 2, box.height / 2);
     await expect(page.locator('main[data-phase="hand"]')).toBeVisible({ timeout: 15000 });
@@ -13,6 +16,7 @@ test.describe("phone", () => {
     // The label stays "Pick up" while the hand moves; the name carries the card.
     await expect(pick).toHaveText("Pick up");
     await expect(pick).toHaveAccessibleName(/^Pick up \S/);
+    expect(await controlsTop()).toBe(start);
     // the pill picks up the focused card; the pills follow the side
     await pick.click();
     await expect(page.locator('main[data-phase="inspecting"]')).toBeVisible({ timeout: 8000 });
@@ -133,5 +137,127 @@ test.describe("phone", () => {
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     );
     expect(overflow).toBeLessThanOrEqual(0);
+  });
+});
+
+test("a tap shows the portrait coast and a cancelled hold releases the hand", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(!isMobile, "Touch input on a phone");
+  const prints: string[] = [];
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith("/art/coast-")) prints.push(path);
+  });
+  await loadSealed(page);
+  await expect(page.locator('main[data-textures="ready"]')).toBeVisible();
+  expect(new Set(prints)).toEqual(new Set(["/art/coast-tall.webp"]));
+
+  const { width, height } = page.viewportSize()!;
+  await page.touchscreen.tap(width / 2, height / 2);
+  const opening = page.locator('main[data-phase="opening"]');
+  await expect(opening).toBeVisible();
+  const cdp = await page.context().newCDPSession(page);
+  const finger = { x: width * 0.4, y: height * 0.57 };
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [finger] });
+  // Wait past the end of a normal tap, as in the keyboard hold test.
+  await page.waitForTimeout(3400);
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchMove",
+    touchPoints: [{ ...finger, x: width * 0.71 }],
+  });
+  await expect(opening).toBeVisible();
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
+  await expect(page.locator('main[data-phase="hand"]')).toBeVisible({ timeout: 15000 });
+  await expect(page.getByRole("button", { name: "Pick up Interests", exact: true })).toBeEnabled();
+});
+
+test.describe("touch artwork", () => {
+  test.skip(({ isMobile }) => !isMobile, "Touch input on a phone");
+  test.beforeEach(async ({ page }) => {
+    await page.addInitScript(() => {
+      // Detached video elements can present a native player even though
+      // the DOM and document.fullscreenElement look completely normal.
+      Object.assign(window, { playerStarts: 0 });
+      HTMLVideoElement.prototype.play = async () => {
+        (window as unknown as { playerStarts: number }).playerStarts++;
+      };
+    });
+  });
+  test.afterEach(async ({ page, isMobile }) => {
+    if (!isMobile) return;
+    expect(
+      await page.evaluate(() => (window as unknown as { playerStarts: number }).playerStarts),
+    ).toBe(0);
+  });
+
+  test("the actual prints keep moving through pickup and stay inside the cards", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      // Count actual frames delivered to WebGL, including the shared strip.
+      const counts = { fan: 0, print: 0 };
+      Object.assign(window, { counts });
+      const proto = WebGL2RenderingContext.prototype;
+      const upload = proto.texImage2D;
+      proto.texImage2D = function (
+        this: WebGL2RenderingContext,
+        ...args: Parameters<typeof upload>
+      ) {
+        const frame = args.at(-1);
+        if (frame instanceof VideoFrame) counts[frame.displayWidth === 1280 ? "fan" : "print"]++;
+        return upload.apply(this, args);
+      } as typeof upload;
+    });
+    const frames = (name: "fan" | "print") =>
+      page.evaluate(
+        (k) => (window as unknown as { counts: Record<string, number> }).counts[k],
+        name,
+      );
+    await loadSealed(page);
+    const { width, height } = page.viewportSize()!;
+    await page.touchscreen.tap(width / 2, height / 2);
+    await expect(page.locator('main[data-phase="hand"]')).toBeVisible({ timeout: 15000 });
+    await expect.poll(() => frames("fan")).toBeGreaterThan(2);
+    await page.touchscreen.tap(width / 2, height / 2);
+    const step = (name: string) => page.getByRole("button", { name, exact: true }).tap();
+    await expect(page.getByRole("button", { name: "Turn card" })).toBeVisible();
+    for (const move of [
+      "",
+      "Previous card",
+      "Previous card",
+      "Next card",
+      "Next card",
+      "Next card",
+      "Next card",
+    ]) {
+      if (move) await step(move);
+      const from = await frames("print");
+      await expect.poll(() => frames("print")).toBeGreaterThan(from + 3);
+    }
+    await step("Turn card");
+    await step("Put back");
+    await expect(page.locator('main[data-phase="hand"]')).toBeVisible();
+    const at = await frames("fan");
+    await expect.poll(() => frames("fan")).toBeGreaterThan(at + 2);
+  });
+
+  test("without a frame decoder the sharp print still turns and returns", async ({ page }) => {
+    await page.addInitScript(() =>
+      Object.defineProperty(window, "VideoDecoder", { value: undefined }),
+    );
+    const media: string[] = [];
+    page.on("request", (r) => {
+      if (/\.(webm|mp4)$/.test(r.url())) media.push(r.url());
+    });
+    await page.goto("/?card=interests");
+    const print = page.waitForResponse("**/art/trail.jpg");
+    await page.getByRole("button", { name: "Turn back" }).tap();
+    expect((await print).ok()).toBe(true);
+    await page.getByRole("button", { name: "Turn card" }).tap();
+    await page.getByRole("button", { name: "Put back", exact: true }).tap();
+    await expect(page.locator('main[data-phase="hand"]')).toBeVisible();
+    expect(media).toEqual([]);
   });
 });

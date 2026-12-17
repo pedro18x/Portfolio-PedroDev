@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { handPose, inspectPose, worldPerPx } from "../../lib/pack/layout";
+import { handPose, inspectPose, recededPose, worldPerPx } from "../../lib/pack/layout";
 import { CAMERA, CARD } from "../../lib/pack/tunables";
 
 /** The focused card's height on screen in CSS px (it sits at z = 0). */
@@ -60,5 +60,31 @@ test("a short phone leaves the calendar above the buttons without covering the c
     const foot = vp.height / 2 + ((p.s * CARD.height) / 2 - p.y) / worldPerPx(vp) / depth;
     const controls = vp.width >= 548 ? 52 : 116;
     expect(vp.height - foot - controls).toBeGreaterThan(10);
+  }
+});
+
+test("the inspected phone card leaves a margin even at its closest resting depth", () => {
+  for (const vp of [
+    { width: 375, height: 812 },
+    { width: 430, height: 932 },
+  ]) {
+    const card = inspectPose(vp);
+    const depth = 1 - card.z / CAMERA.distance;
+    const width = (card.s * CARD.width) / worldPerPx(vp) / depth;
+    expect(width).toBeGreaterThan(vp.width * 0.82);
+    expect(width).toBeLessThanOrEqual(vp.width * 0.88);
+  }
+});
+
+test("a phone keeps the other cards off the sides and clear of the bottom controls", () => {
+  const vp = { width: 375, height: 812 };
+  const held = inspectPose(vp);
+  for (const index of [0, 1, 3, 4]) {
+    const p = recededPose(vp, index, 2);
+    const depth = 1 - p.z / CAMERA.distance;
+    const inside = (Math.abs(p.x) - (p.s * CARD.width) / 2) / (depth * worldPerPx(vp));
+    expect(Math.sign(p.x)).toBe(Math.sign(index - 2));
+    expect(inside).toBeGreaterThan(vp.width / 2);
+    expect(p.y / depth).toBeCloseTo(held.y / (1 - held.z / CAMERA.distance));
   }
 });

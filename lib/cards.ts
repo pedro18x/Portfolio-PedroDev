@@ -66,6 +66,8 @@ export const artSrc = (id: ArtId) => ({
    * so the sealed pack waits on less (see build-light.mjs).
    */
   cover: `/art/${id}-cover.webp`,
+  /** The same print at 300 × 375 for the small wrapper and thumbnails. */
+  small: `/art/${id}-small.webp`,
 });
 
 export const rarityLabel: Record<Rarity, string> = {

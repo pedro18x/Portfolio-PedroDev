@@ -1,11 +1,8 @@
 import type { Metadata } from "next";
 import { site } from "@/lib/content";
 
-/**
- * The share card, with the pack print approved on 2026-11-11. A new path (not
- * /og-image.png, kept for previews already cached) so link previews refresh.
- */
-const shareImage = "/og-pack-2.png";
+/** Keep the cached editions available at their old URLs. */
+const shareImage = "/og-coast.png";
 const shareAlt = `The name ${site.name} and the words ${site.role} beside a sealed card pack.`;
 
 /**
@@ -21,6 +18,8 @@ export function shareMetadata(
   title: string,
   url: string,
   description: string = site.description,
+  image = shareImage,
+  alt = shareAlt,
 ): Pick<Metadata, "openGraph" | "twitter"> {
   return {
     openGraph: {
@@ -28,7 +27,7 @@ export function shareMetadata(
       description,
       url,
       siteName: site.name,
-      images: [{ url: shareImage, width: 1200, height: 630, alt: shareAlt }],
+      images: [{ url: image, width: 1200, height: 630, alt }],
       locale: "en_US",
       type: "website",
     },
@@ -36,7 +35,7 @@ export function shareMetadata(
       card: "summary_large_image",
       title,
       description,
-      images: [{ url: shareImage, alt: shareAlt }],
+      images: [{ url: image, alt }],
     },
   };
 }

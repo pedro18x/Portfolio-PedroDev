@@ -1,11 +1,15 @@
 import { expect, test } from "@playwright/test";
 import * as THREE from "three";
 import { createPouchGeometry, deformStrip } from "../../lib/pack/pouch-geometry";
+import { COAST, coastHoldAt, openingAt, pullSeal, sealRelease } from "../../lib/pack/opening";
+import { planPutAway } from "../../lib/pack/put-away";
 import { createRig, handRest } from "../../lib/pack/rig";
 import { applyEntrance, finishEntrance, primeEntrance } from "../../lib/pack/entrance";
 import { followTearHand } from "../../lib/pack/tear-motion";
 import {
   depthOrder,
+  coastPose,
+  worldPerPx,
   gatherPose,
   handPose,
   isMobile,
@@ -18,6 +22,76 @@ import {
 import { CAMERA, CARD, EASE, PACK, TEAR, TIMING } from "../../lib/pack/tunables";
 
 test.describe("motion continuity", () => {
+  test("the strip leaves at the edge for an automatic pull and a drag", () => {
+    const run = TIMING.autoTear;
+    for (const edge of [0.15, 0.4, 0.79]) {
+      const crossing = sealRelease(run, edge, true) - 2 / TEAR.handFollow;
+      expect(pullSeal(crossing / run)).toBeCloseTo(edge, 6);
+      expect(sealRelease(run, edge, false)).toBeCloseTo(run * edge + 2 / TEAR.handFollow, 6);
+    }
+  });
+
+  test("the kite coasts through the aligned print at continuous speed", () => {
+    expect(openingAt(0)).toBe(0);
+    expect(openingAt(COAST.clear)).toBeCloseTo(0.225, 6);
+    expect(openingAt(COAST.riffle)).toBeCloseTo(0.735, 6);
+    expect(openingAt(COAST.duration)).toBe(1);
+    const dt = 0.0001;
+    for (const t of [COAST.aligned, COAST.gather]) {
+      const before = (openingAt(t) - openingAt(t - dt)) / dt;
+      const after = (openingAt(t + dt) - openingAt(t)) / dt;
+      expect(before).toBeCloseTo(after, 3);
+    }
+    for (const fps of [30, 60, 120]) {
+      let aligned = 0;
+      for (let i = 1; i / fps < COAST.duration; i++) {
+        const u = openingAt(i / fps);
+        if (u >= 0.5 && u <= 0.58) aligned++;
+        expect(u).toBeGreaterThan(openingAt((i - 1) / fps));
+      }
+      expect(aligned / fps).toBeGreaterThanOrEqual(0.4);
+    }
+  });
+
+  test("a grip survives a missed sky frame without rewinding a late press", () => {
+    expect(coastHoldAt(0, COAST.aligned)).toBeNull();
+    expect(coastHoldAt(COAST.aligned, COAST.gather + 0.01)).toBe(COAST.hold);
+    const late = COAST.gather - 0.01;
+    expect(coastHoldAt(late, COAST.gather + 0.1)).toBe(late);
+    expect(coastHoldAt(COAST.gather + 0.01, COAST.duration)).toBeNull();
+  });
+
+  test("the fan closes face up and keeps its stacking order as the pouch catches it", () => {
+    for (const vp of [
+      { width: 375, height: 812 },
+      { width: 1280, height: 800 },
+    ]) {
+      const pack = packPose(vp);
+      const from = Array.from({ length: 5 }, (_, i) => handPose(vp, i, 1.75));
+      const order = depthOrder(from, pack);
+      const rig = createRig(5);
+      const close = planPutAway(rig, vp, from);
+      close.begin();
+      for (const [i, card] of rig.cards.entries()) {
+        expect(card.x).toBeCloseTo(from[i].x);
+        expect(card.y).toBeCloseTo(from[i].y);
+      }
+      for (let frame = 1; frame < close.marks.landed * 60; frame++) {
+        close.apply(frame / 60);
+        expect(rig.transfer).toBe(0);
+        expect(depthOrder(rig.cards, pack)).toEqual(order);
+      }
+      close.apply(close.marks.landed);
+      expect(rig.withdraw).toBe(0);
+      for (const [i, card] of rig.cards.entries()) {
+        const home = stackPose(order[i], pack);
+        for (const key of Object.keys(home) as (keyof typeof home)[]) {
+          expect(card[key]).toBeCloseTo(home[key], 6);
+        }
+      }
+    }
+  });
+
   test("a ribbon column crossing the tear front has no positional jump", () => {
     const geo = createPouchGeometry();
     try {
@@ -202,4 +276,72 @@ test.describe("motion continuity", () => {
         expect(rig.graze[key]).toBeCloseTo(graze[key], 10);
     }
   });
+});
+
+test.describe("the coast folded into the print", () => {
+  for (const [width, height] of [
+    [320, 568],
+    [375, 812],
+    [768, 1024],
+    [844, 390],
+    [1280, 800],
+    [1920, 1080],
+  ]) {
+    const vp = { width, height };
+    const pack = packPose(vp);
+    const hand = Array.from({ length: 5 }, (_, i) => handPose(vp, i, 2));
+    const at = (t: number) => hand.map((p, i) => coastPose(vp, pack, i, t, p));
+
+    test(`${width}px pulls one stack through the mouth and lands in the hand`, () => {
+      const folded = at(0);
+      const up = packUp(pack);
+      for (const u of [0.03, 0.11, 0.21]) {
+        for (const [i, p] of at(u).entries()) {
+          const offset = new THREE.Vector3(p.x - folded[i].x, p.y - folded[i].y, p.z - folded[i].z);
+          const axis = new THREE.Vector3(up.x, up.y, up.z);
+          expect(offset.dot(axis)).toBeGreaterThan(0);
+          expect(offset.cross(axis).length()).toBeCloseTo(0, 6);
+          expect(p.s).toBeCloseTo(folded[i].s, 6);
+          expect(p.ry).toBeCloseTo(Math.PI + pack.ry, 6);
+          if (i !== 2) expect(p.z).toBeLessThan(at(u)[2].z);
+        }
+      }
+      for (const [i, p] of at(1).entries()) {
+        for (const key of Object.keys(p) as (keyof typeof p)[]) {
+          expect(p[key]).toBeCloseTo(hand[i][key], 6);
+        }
+      }
+    });
+
+    test(`${width}px frames the complete print and keeps stock behind the turn`, () => {
+      const screenWidth = width * worldPerPx(vp);
+      const screenHeight = height * worldPerPx(vp);
+      for (const u of [0.51, 0.54, 0.58]) {
+        const open = at(u);
+        const w = open[2].s * CARD.width;
+        const h = open[2].s * CARD.height;
+        for (const [i, p] of open.entries()) {
+          expect(p.ry).toBeCloseTo(Math.PI, 6);
+          const perspective = 1 - p.z / CAMERA.distance;
+          expect(Math.abs(p.x) + w / 2).toBeLessThan((screenWidth * perspective) / 2);
+          expect(Math.abs(p.y) + h / 2).toBeLessThan((screenHeight * perspective) / 2);
+          if (width < height) {
+            if (i === 2) continue;
+            expect(p.z).toBeLessThan(open[2].z);
+            expect(Math.abs(p.x)).toBeGreaterThan(w / 2);
+            expect(Math.abs(p.y - open[2].y)).toBeGreaterThan(h / 2);
+            expect(h * 2).toBeGreaterThan(screenHeight * 0.53);
+          } else {
+            expect(p.y).toBeCloseTo(open[2].y, 6);
+            expect(p.x).toBeCloseTo((i - 2) * (w + 1.6 * worldPerPx(vp)), 6);
+          }
+        }
+      }
+      // A ribbon of edge-on cards used to expose the empty stage.
+      for (let frame = 60; frame <= 98; frame++) {
+        const faces = at(frame / 100).filter((card) => Math.abs(Math.cos(card.ry)) >= 0.8);
+        expect(faces.length).toBeGreaterThanOrEqual(1);
+      }
+    });
+  }
 });

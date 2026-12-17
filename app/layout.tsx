@@ -1,10 +1,34 @@
 import type { Metadata, Viewport } from "next";
-import { GeistSans } from "geist/font/sans";
-import { GeistMono } from "geist/font/mono";
+import localFont from "next/font/local";
 import "./globals.css";
 import { site } from "@/lib/content";
 import { shareMetadata } from "@/lib/share";
 import { cn } from "@/lib/utils";
+
+// Keep the full Latin repertoire and every weight used by the cards and pages.
+const GeistSans = localFont({
+  src: "./fonts/Geist-latin.woff2",
+  variable: "--font-geist-sans",
+  weight: "400 900",
+});
+
+const GeistMono = localFont({
+  src: "./fonts/GeistMono-latin.woff2",
+  variable: "--font-geist-mono",
+  adjustFontFallback: false,
+  fallback: [
+    "ui-monospace",
+    "SFMono-Regular",
+    "Roboto Mono",
+    "Menlo",
+    "Monaco",
+    "Liberation Mono",
+    "DejaVu Sans Mono",
+    "Courier New",
+    "monospace",
+  ],
+  weight: "400 900",
+});
 
 const title = `${site.name} | ${site.role}`;
 
@@ -77,7 +101,7 @@ export default function RootLayout({
         <script
           dangerouslySetInnerHTML={{
             __html:
-              "try{if(/[?&]card=/.test(location.search)||sessionStorage.getItem('pack-opened')==='1')document.documentElement.dataset.packSkip='1'}catch(e){}",
+              "try{if(/[?&](card=|return=kite)/.test(location.search)||sessionStorage.getItem('pack-opened')==='1')document.documentElement.dataset.packSkip='1'}catch(e){}",
           }}
         />
         <script
