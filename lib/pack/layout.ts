@@ -175,13 +175,11 @@ export const portraitCoast = (vp: Viewport) => vp.width <= vp.height * 1.02;
  * The pack, the uncut landscape and the hand share the same five cards.
  * First slide a tight stack up the tilted pouch's axis.
  * The corners don't leave the stack until its foot is through the mouth.
- * Collect the four corners behind 03 as they roll over, then let the centre
- * turn on top of the printed faces. There is always paper under the turn.
+ * Let the picture finish assembling before dealing the five faces.
  */
 export function coastPose(vp: Viewport, pack: Pose, i: number, u: number, to: Pose): Pose {
   const portrait = portraitCoast(vp);
   const d = i - 2;
-  const leaf = Math.abs(d);
   const side = Math.sign(d);
   const wpp = worldPerPx(vp);
   const order = [0, 2, 4, 3, 1][i];
@@ -197,17 +195,6 @@ export function coastPose(vp: Viewport, pack: Pose, i: number, u: number, to: Po
   const open = easeSpan(u, 0.225 + lag, 0.473 + lag);
   const swing = Math.sin(open * Math.PI);
   const breathe = easeSpan(u, 0.41, 0.665);
-  // The corners peel through the centre in sequence. Start carrying
-  // them out to the hand before they finish folding in. The first two
-  // faces have landed by the time the figure turns edge-on.
-  const gather = easeSpan(u, 0.58 + i * 0.006, 0.793 + i * 0.006);
-  const turnAt = 0.642 + i * 0.018;
-  const roll = d === 0 ? easeSpan(u, 0.74, 0.93) : easeSpan(u, turnAt, turnAt + 0.149);
-  const start = d === 0 ? 0.724 : turnAt + 0.046;
-  const slide = Math.max(0, Math.min(1, (u - start) / (0.96 + 0.01 * i - start)));
-  const deal = 1 - (1 - slide) ** 3 * (1 + 3 * slide);
-  const arc = Math.sin(roll * Math.PI);
-
   const target = portrait
     ? Math.min(vp.width * 0.447, vp.height * 0.278)
     : Math.min(vp.width * 0.18, vp.height * 0.335);
@@ -222,12 +209,6 @@ export function coastPose(vp: Viewport, pack: Pose, i: number, u: number, to: Po
   const y = row * ((width * CARD.height) / CARD.width + 1.6 * wpp) * fly;
   const depth = portrait && !d ? 0.41 : 0;
   const scale = width / CARD.width;
-  const tuck = Math.min(to.s, scale * (portrait ? 1.18 : 1.045));
-  const palm = tuck * CARD.width;
-  // On the ribbon the outside leaf pivots toward its neighbour. Keep
-  // the thin edge against paper as the face disappears.
-  const fold = portrait ? 0.245 : 0.395;
-  const hinge = !portrait && leaf === 2 ? -side * 0.195 * palm * arc : 0;
   const packWeight = 1 - free;
   // Keep the leaves in parallel planes as the deck tilts. In world
   // coordinates, a raised corner would cut through the centre print.
@@ -235,43 +216,112 @@ export function coastPose(vp: Viewport, pack: Pose, i: number, u: number, to: Po
   const yaw = pack.ry * packWeight;
   const back = (4 - order) * 0.24 * Math.sin(free * Math.PI);
   const [fanX, fanY, fanZ] = turn([x, y, depth * free - back], pitch, yaw);
-  const turnDepth = (d === 0 ? 0.48 : -0.53) * arc * palm;
-  const flare = Math.sin(deal * Math.PI);
+  const print = pose({
+    x: (inside.x + up.x * rise) * packWeight + fanX,
+    y: mix(inside.y + up.y * rise, 0.035 + 0.14 * breathe, free) + fanY,
+    z: (inside.z + up.z * rise) * packWeight + fanZ,
+    rx: pitch,
+    ry: Math.PI + yaw,
+    rz: -pack.rz * packWeight + (d * 0.075 - 0.12) * swing,
+    s: mix(inside.s, scale, free),
+  });
+  if (u <= 0.58) return print;
+  return dealCoast(print, to, i, u, portrait, isMobile(vp));
+}
+
+/**
+ * The figure turns last. A tall print or a narrow hand folds the sides
+ * behind it in parallel pairs. A wide ribbon can turn one sheet at a time.
+ */
+function dealCoast(
+  print: Pose,
+  to: Pose,
+  i: number,
+  u: number,
+  portrait: boolean,
+  phone: boolean,
+): Pose {
+  const d = i - 2;
+  const w = print.s * CARD.width;
+  const land = easeSpan(u, 0.82, 1);
+  // The last few frames bring the flat cards down to the hand's close spacing.
+  const settle = easeSpan(u, 0.95, 1);
+
+  if (d === 0) {
+    // Keep the figure and kite readable through the first two turns. Lift
+    // the trailing edge clear, then slip the card into its slot edge-on.
+    // On the phone 03 stays on top, so it can float down with the face.
+    const roll = easeSpan(u, 0.7, 0.965);
+    const arc = Math.sin(Math.PI * roll);
+    const bank = Math.sin(Math.PI * easeSpan(u, 0.58, 0.8));
+    const s = mix(print.s, to.s, phone ? easeSpan(u, 0.62, 0.97) : easeSpan(u, 0.7, 0.95));
+    const lift = 0.15 * w * easeSpan(u, 0.58, 0.635) + 0.55 * s * CARD.width * arc;
+    const lower = phone ? easeSpan(u, 0.85, 0.97) : easeSpan(u, 0.81, 0.86);
+    return pose({
+      x: -w * 0.04 * arc,
+      y: mix(print.y, to.y, easeSpan(u, 0.63, 0.94)) + w * 0.066 * arc,
+      z: mix(print.z + lift, to.z * settle, lower),
+      rx: -0.068 * arc,
+      ry: Math.PI * (1 - roll),
+      rz: -0.07 * bank + 0.072 * arc,
+      s,
+    });
+  }
+
+  if (!phone && !portrait) return turnRibbon(print, to, d, u);
+  const side = Math.sign(d);
+  const start = d < 0 ? 0.605 : 0.645;
+  const roll = easeSpan(u, start, start + 0.17);
+  // At rest +pi and -pi show the same print. Mirror the right turn on a
+  // phone so both outside cards finish behind their immediate neighbours.
+  const ry = (phone && d > 0 ? -Math.PI : Math.PI) * (1 - roll);
+  const sin = Math.sin(ry);
+  // Separate the two sheets along their rotating normal. A fixed z offset
+  // would put them through one another halfway through the turn.
+  const layer = phone ? (Math.abs(d) === 1 ? 0.1 : -0.1) - side * 0.05 : (d - side * 0.5) * 0.12;
+  const gap = layer * easeSpan(u, 0.58, 0.6);
+  const gather = easeSpan(u, start - 0.015, start + (portrait ? 0.135 : 0.11));
+  const close = easeSpan(u, 0.59, 0.775);
+  const slot = phone ? side * 0.51 * w : (side * 0.42 + d * 0.12) * to.s * CARD.width;
+  const spread = easeSpan(u, phone ? 0.82 : 0.735, 0.99);
   return pose({
-    x:
-      mix(mix((inside.x + up.x * rise) * packWeight + fanX, d * fold * palm, gather), to.x, deal) +
-      hinge +
-      (d === 0 ? -0.094 * palm * arc : d * 0.036 * palm * flare),
-    y:
-      mix(
-        mix(
-          mix(inside.y + up.y * rise, 0.035 + 0.14 * breathe, free) + fanY,
-          0.56 - leaf * 0.06 * palm,
-          gather,
-        ),
-        to.y,
-        deal,
-      ) +
-      0.23 * arc +
-      0.15 * flare,
-    z:
-      mix(
-        mix((inside.z + up.z * rise) * packWeight + fanZ, 0.52 - (4 - order) * 0.19, gather),
-        to.z,
-        deal,
-      ) + turnDepth,
-    rx: pitch - 0.065 * arc,
-    ry: Math.PI * (1 - roll) + yaw,
-    rz:
-      mix(
-        -pack.rz * packWeight +
-          (d * 0.075 - 0.12) * swing +
-          d * 0.147 * gather * Math.cos(roll * Math.PI),
-        to.rz,
-        deal,
-      ) +
-      0.09 * arc,
-    s: mix(mix(mix(inside.s, scale, free), tuck, gather), to.s, deal) * (1 + 0.034 * flare),
+    x: mix(mix(print.x, slot, gather), to.x, spread) + gap * sin,
+    y: mix(mix(print.y, 0.48 - Math.abs(d) * 0.18, close), to.y, land),
+    z: mix(gap * Math.cos(ry) - 0.56 * w * Math.abs(sin), to.z, phone ? land : settle),
+    ry,
+    rz: to.rz * land,
+    s: mix(print.s, to.s, phone ? land : close),
+  });
+}
+
+/**
+ * A wide panorama has enough room to deal from the ends towards 03.
+ * Bring each narrow edge alongside the next sheet as that sheet turns.
+ * Alternate over and under so the faces arrive in the fan's depth order.
+ */
+function turnRibbon(print: Pose, to: Pose, d: number, u: number): Pose {
+  const w = print.s * CARD.width;
+  const side = Math.sign(d);
+  const outer = Math.abs(d) === 2;
+  const start = 0.58 + (outer ? 0 : 0.07) + (side > 0 ? 0.03 : 0);
+  const roll = easeSpan(u, start, start + 0.17);
+  const ry = Math.PI * (1 - roll);
+  const arc = Math.sin(ry);
+  const slide = easeSpan(u, start + 0.014, start + (outer ? 0.135 : 0.105));
+  const land = easeSpan(u, 0.845, 1);
+  const gap = (d - side * 0.5) * 0.1 * easeSpan(u, 0.58, 0.6);
+  // The inside pair gives the banking centre card a little elbow room.
+  const clearance = outer ? 0 : 0.06 * Math.sin(Math.PI * easeSpan(u, start - 0.05, start + 0.078));
+  const slot = side * w * (outer ? 1.32 : 0.636);
+  const lift = side * w * (outer ? 0.55 : -(0.54 - 0.16 * roll));
+  return pose({
+    x: mix(mix(print.x, slot, slide) + side * w * clearance, to.x, land),
+    y: mix(print.y, to.y, easeSpan(u, start, 0.98)) + 0.06 * w * arc,
+    z: mix(gap + lift * arc, to.z, easeSpan(u, 0.95, 1)),
+    rx: -0.04 * arc,
+    ry,
+    rz: to.rz * land,
+    s: mix(print.s, to.s, land),
   });
 }
 
