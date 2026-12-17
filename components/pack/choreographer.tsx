@@ -434,7 +434,7 @@ export function Choreographer({
       }
 
       case "sealed": {
-        if (rig.souvenir && from?.phase === "loading" && !reducedMotion) {
+        if (rig.souvenir && rig.palmReady && from?.phase === "loading" && !reducedMotion) {
           // Only 03 was taken out. The other prints stay registered while
           // the sunset slips back in at a slight angle, corner first.
           restRig();
@@ -475,7 +475,10 @@ export function Choreographer({
         // backward (lib/pack/put-away.ts). Reduced motion keeps its short
         // fade in place, below.
         const reseal =
-          replay && !reducedMotion && (from?.phase === "hand" || from?.phase === "inspecting");
+          replay &&
+          !reducedMotion &&
+          rig.palmReady &&
+          (from?.phase === "hand" || from?.phase === "inspecting");
         rig.cardsInPack = true;
         // (A put-away brings the cards set aside back to full as they travel.)
         if (!reseal)
@@ -850,21 +853,23 @@ export function Choreographer({
         const freeAt = timeline.labels.free;
         timeline.addLabel("rise", Math.max(freeAt + TIMING.riseDelay, resume ? settleLeft : 0));
         const lift = { u: 0 };
-        timeline.to(
-          lift,
-          {
-            u: 1,
-            duration: 0.89,
-            ease: "none",
-            onUpdate: () => {
-              if (lift.u <= 0) return;
-              rig.transfer = lift.u;
-              rig.cards.forEach((card, i) => set(card, givePose(pack, i, lift.u)));
-              invalidate();
+        // Decide once. A late image must never switch the pose halfway through.
+        if (rig.palmReady)
+          timeline.to(
+            lift,
+            {
+              u: 1,
+              duration: 0.89,
+              ease: "none",
+              onUpdate: () => {
+                if (lift.u <= 0) return;
+                rig.transfer = lift.u;
+                rig.cards.forEach((card, i) => set(card, givePose(pack, i, lift.u)));
+                invalidate();
+              },
             },
-          },
-          Math.max(freeAt + 0.075, resume ? settleLeft : 0),
-        );
+            Math.max(freeAt + 0.075, resume ? settleLeft : 0),
+          );
         // Split the separation between the stack and the foil. The top card
         // stays in frame as the wrapper accelerates off its lower edge.
         timeline.addLabel("drop", `rise+=${TIMING.dropAfterRise}`);

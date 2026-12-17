@@ -693,20 +693,21 @@ uniform float uCoverOn;`,
   }, [textures, mats, invalidate]);
 
   useEffect(() => {
-    if (!textures) return;
     let alive = true;
     const sheet = new THREE.TextureLoader().load("/art/hand-release.webp", () => {
       if (!alive) return;
       sheet.colorSpace = THREE.SRGBColorSpace;
       coverUniforms.uPalm.value = sheet;
+      rig.palmReady = true;
       invalidate();
     });
     return () => {
       alive = false;
+      rig.palmReady = false;
       coverUniforms.uPalm.value = null;
       sheet.dispose();
     };
-  }, [textures, coverUniforms, invalidate]);
+  }, [rig, coverUniforms, invalidate]);
 
   useEffect(() => {
     for (const m of [mats.front, mats.back, mats.strip, mats.stripBack, mats.inner]) {
@@ -926,7 +927,7 @@ uniform float uCoverOn;`,
     coverUniforms.uGiving.value = giving;
     if (thumb.current) thumb.current.visible = giving;
     if (giving) {
-      const cel = Math.round(15 * smooth((rig.transfer - 0.35) / 0.43));
+      const cel = Math.round(15 * Math.min(1, Math.max(0, (rig.transfer - 0.27) / 0.57)));
       coverUniforms.uFrame.value.set((cel % 4) / 4, (3 - Math.floor(cel / 4)) / 4);
     }
 

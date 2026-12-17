@@ -114,6 +114,8 @@ export interface Rig {
   withdraw: number;
   /** Zero while printed. The five meshes replace the ink together as the seal opens. */
   transfer: number;
+  /** A missing release print keeps the real cards inside the foil. */
+  palmReady: boolean;
   /** The desk reflects the last selection, then its owner picks up 05. */
   souvenir: boolean;
   lastPick: number | null;
@@ -223,6 +225,7 @@ export function createRig(count: number): Rig {
     tear: createTear(),
     withdraw: 0,
     transfer: 0,
+    palmReady: false,
     souvenir: false,
     lastPick: null,
     reach: { v: 0 },
