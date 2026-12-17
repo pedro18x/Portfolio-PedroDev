@@ -171,9 +171,7 @@ export function usePackTextures(
       });
     (async () => {
       // Stage one: the pack's skin, drawn and uploaded before anything else.
-      // Its images were requested together when the page's code ran (the
-      // prints and the small posters); the fonts come
-      // with them.
+      // The prints start loading alongside the scene module.
       const [fonts, first] = await Promise.all([loadFonts(), requestFirstImages()]);
       if (!alive) return;
       const front = drawPouch(fonts, dpr, true, first.print, souvenir);

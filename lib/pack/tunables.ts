@@ -157,21 +157,11 @@ export const ENTRANCE = {
    */
   preroll: { zoom: 0.08, duration: 8, ease: [0.12, 0.4, 0.35, 1] as const },
   /**
-   * How the still arrives: a focus pull. It is solid within `fade` (s) while
-   * still soft (`blur`, px), and the lens racks it sharp over `duration` (s),
-   * holding soft a moment, then settling into focus (a 0.9 s fade under the
-   * blur read as a pale ghost, a dissolve rather than a lens). It starts when
-   * the image has decoded, not at the first paint (STILL_READY_JS: over 3G
-   * the image lands seconds later, after the pull had run). On the compositor
-   * with the push-in, and the cut to the live scene waits for it, so the
-   * scene never lands on a soft or half-faded still. Without it the pack was
-   * simply there, already moving ("BOOM"). Racked along `ease`: soft for a
-   * beat, then most of the way sharp in the first half. At 1.4 s, easing in
-   * and out, the page held a blurred, nearly still frame for most of a second
-   * and the pack only turned after 1.8 s: the opening read as lag (Pedro,
-   * 2026-12-14: "the entrance animation feels a bit laggy").
+   * Show the ink as soon as it decodes. The focus pull supplies the arrival
+   * without fading the paper up from an empty frame. The lens and the
+   * live camera share a clock. Wait for focus to finish before cutting.
    */
-  appear: { duration: 0.32, fade: 0.14, blur: 8, ease: [0.4, 0, 0.2, 1] as const },
+  appear: { duration: 0.32, blur: 8, ease: [0.4, 0, 0.2, 1] as const },
 };
 
 /**
@@ -184,11 +174,10 @@ export const PREROLL_CSS = (() => {
   const p = ENTRANCE.preroll;
   const a = ENTRANCE.appear;
   return (
-    `@keyframes pack-preroll{from{transform:translateX(-50%) scale(1)}to{transform:translateX(-50%) scale(${1 + p.zoom})}}` +
+    `@keyframes pack-preroll{from{transform:scale(1)}to{transform:scale(${1 + p.zoom})}}` +
     `.pack-poster-motion img{animation:pack-preroll ${p.duration}s cubic-bezier(${p.ease.join(",")}) both}` +
-    `@keyframes pack-fade{from{opacity:0}to{opacity:1}}` +
     `@keyframes pack-focus{from{filter:blur(${a.blur}px)}to{filter:blur(0)}}` +
-    `.pack-poster-motion{animation:pack-fade ${a.fade}s cubic-bezier(0.23,1,0.32,1) both,pack-focus ${a.duration}s cubic-bezier(${a.ease.join(",")}) both}` +
+    `.pack-poster-motion{animation:pack-focus ${a.duration}s cubic-bezier(${a.ease.join(",")}) both}` +
     `html:not([data-pack-still]) .pack-poster-motion,html:not([data-pack-still]) .pack-poster-motion img{animation-play-state:paused}`
   );
 })();

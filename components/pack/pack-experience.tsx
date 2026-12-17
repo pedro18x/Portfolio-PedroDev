@@ -1594,16 +1594,16 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
               {/* The shot's first frame, rendered by the scene itself at the camera's
                   vertical field: height-matched it is the live frame, pixel for
                   pixel. Plain img by design (no optimizer round trip on the
-                  critical path). It fades in and pushes in from its first paint
+                  critical path). It pushes in from its first paint
                   (PREROLL_CSS, in the HTML so it runs before any script), and the
                   scene's lens follows the same clock, so the cut lands mid-move. */}
               <style>{PREROLL_CSS}</style>
               <picture className="pack-poster-motion">
-                <source media="(max-width: 599px)" srcSet="/pack-open-m@2x.webp" />
+                <source media="(max-width: 599px)" srcSet="/pack-shot-m@2x.webp" />
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
-                  src="/pack-open.webp"
-                  srcSet="/pack-open.webp 1x, /pack-open@2x.webp 2x"
+                  src="/pack-shot.webp"
+                  srcSet="/pack-shot.webp 1x, /pack-shot@2x.webp 2x"
                   alt=""
                   decoding="async"
                   fetchPriority="high"

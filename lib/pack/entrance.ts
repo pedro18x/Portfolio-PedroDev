@@ -12,9 +12,8 @@
  * settle a deliberate input asks for.
  *
  * The shot starts before the scene can render: the page's still of frame
- * one fades in (`ENTRANCE.appear`) and pushes in slowly (a CSS lens zoom,
- * `ENTRANCE.preroll`). The
- * camera follows that animation's own clock (`entranceZoom`), so the cut
+ * one comes into focus (`ENTRANCE.appear`) and pushes in slowly with
+ * `ENTRANCE.preroll`. The camera follows that animation's own clock (`entranceZoom`), so the cut
  * to the live scene lands on the same pixels mid-move, and everything the
  * scene adds (the turn, the light, the pull-back) eases in from rest there.
  */

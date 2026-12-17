@@ -42,9 +42,14 @@ export function requestFirstImages(): Promise<FirstImages> {
       image(`/pack-print-front${m}.webp`, "high"),
       image(`/pack-print-back${m}.webp`, "high"),
     ]);
-    const posters = Promise.all(
-      cards.map((c) => image(artSrc(c.artAsset)[m ? "small" : "cover"], "low")),
-    );
+    // On a first visit the wrapper fills the opening shot. Give both sides
+    // the available bandwidth. A direct link or returning hand needs the
+    // cards immediately, so it keeps all seven requests in parallel.
+    const covers = () =>
+      Promise.all(cards.map((c) => image(artSrc(c.artAsset)[m ? "small" : "cover"], "low")));
+    const posters = document.documentElement.hasAttribute("data-pack-skip")
+      ? covers()
+      : prints.then(covers);
     return prints.then(([print, backPrint]) => ({ print, backPrint, posters }));
   })();
   return pending;
