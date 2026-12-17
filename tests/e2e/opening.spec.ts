@@ -107,6 +107,40 @@ test.describe("opening the pack", () => {
   });
 });
 
+test("the unheld deal draws on consecutive refreshes", async ({ page }) => {
+  await loadSealed(page);
+  await expect(page.locator('main[data-textures="ready"]')).toBeVisible();
+  await page.getByRole("button", { name: "Open the pack" }).click();
+  await expect(page.locator('main[data-phase="opening"]')).toBeVisible();
+  // Count refreshes that reach the canvas, independent of the device's frame
+  // rate. A healthy RAF clock alone can hide a draw on every other tick.
+  const coverage = await page.evaluate(async () => {
+    const main = document.querySelector("main")!;
+    const gl = WebGL2RenderingContext.prototype;
+    const draw = gl.drawElements;
+    let painted = false;
+    let draws = 0;
+    let frames = 0;
+    gl.drawElements = function (...args) {
+      painted = true;
+      draw.apply(this, args);
+    };
+    try {
+      await new Promise(requestAnimationFrame);
+      while (main.dataset.phase === "opening") {
+        painted = false;
+        await new Promise(requestAnimationFrame);
+        frames++;
+        if (painted) draws++;
+      }
+      return draws / frames;
+    } finally {
+      gl.drawElements = draw;
+    }
+  });
+  expect(coverage).toBeGreaterThan(0.9);
+});
+
 test("a held coast waits for Space to lift and hands focus back to the cards", async ({ page }) => {
   await loadSealed(page);
   await expect(page.locator('main[data-textures="ready"]')).toBeVisible();

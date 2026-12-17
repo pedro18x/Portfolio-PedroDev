@@ -1,6 +1,6 @@
 "use client";
 
-import { useThree } from "@react-three/fiber";
+import { useFrame, useThree } from "@react-three/fiber";
 import gsap from "gsap";
 import { useCoastHold } from "./use-coast-hold";
 import { useEffect, useRef, type Dispatch } from "react";
@@ -160,6 +160,13 @@ export function Choreographer({
   const invalidate = useThree((s) => s.invalidate);
   const prev = useRef<PackState | null>(null);
   const tl = useRef<gsap.core.Timeline | null>(null);
+  // A GSAP update can arrive just before Fiber consumes its pending draw.
+  // Requeuing from inside that draw keeps the next refresh, too. Completed
+  // timelines detach from their parent, and a paused coast has its own wind.
+  useFrame(() => {
+    const timeline = tl.current;
+    if (timeline?.parent && timeline.isActive()) invalidate();
+  });
   useCoastHold(rig, state.phase === "opening" && !reducedMotion, tl);
   /** How long the opening scene's early settle runs on `tl` (0: none). */
   const settleFor = useRef(0);
