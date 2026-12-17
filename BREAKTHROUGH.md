@@ -2,9 +2,9 @@
 
 **17 December 2026 · [Read the finished design and verification notes](docs/booster/coast.md)**
 
-Pull the strip and keep holding. The picture on the wrapper unfolds into a coast five cards wide. Move to fly the kite. Let go to deal.
+Tap the pack to see the whole coast. On a phone, four cards frame the one with the yellow hoodie. On a wide screen, the five of them share a horizon. Hold as the foil opens and drag to steer the kite. Let go to deal.
 
-![The yellow hoodie at the centre of five prints, with the kite flying above the edge](docs/booster/evidence/coast.webp)
+![The raised centre card on a phone, the wide coast and the final hand on desktop](docs/booster/evidence/coast.webp)
 
 The study below records the original brief and baseline. The hand drawing was retired. The new opening keeps the idea of lifting a print from the wrapper. The studio window and the two halves of the sunset both made it into the build.
 

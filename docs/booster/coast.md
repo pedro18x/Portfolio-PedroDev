@@ -1,18 +1,24 @@
 # Five cards, one coast
 
-**Portfolio study · 17 December 2026 · Local production build**
+**Opening study · 17 December 2026 · Local production build · b50e233**
 
-Pull the seal to the far edge and hold it there. There’s a lighthouse to the left of the yellow hoodie and a lit window to the right. Move across the picture. The kite turns first, then the tail catches up. Release to turn the five sections of coastline into the five cards.
+Tap the pack once. The strip curls, the stack rises through the torn edge and the sleeve drops. Follow the string from the yellow sleeve into the next card. For a moment all five cards belong to one picture.
 
-![The printed cover, the opening folds, the turn and the final fan](evidence/coast-deal.webp)
+![The sealed pack, the lifted stack, the falling wrapper, the portrait coast and the hand](evidence/coast-deal.webp)
 
-## The decision
+## A different cut for a tall screen
 
-The original [study](../../BREAKTHROUGH.md) identified a double image during the deal. We spent too long drawing a hand around the problem. The important part of B was that the thing on the cover could come away in your fingers. The new cover is the middle fifth of a print. The other four parts fold out from behind it. That makes it possible to follow a single sunset through the opening.
+In the [first study](../../BREAKTHROUGH.md), the most promising moment was lifting the picture from the wrapper. The first version of the coast gave that moment to anyone with a wide screen. A phone could see about three cards. The other two, including the window at the edge of the studio, required a hold and a pan.
 
-I tried keeping the fan throughout and letting the horizon bend with it. That read as five related pictures. A straight line of water across four cuts makes the instant of recognition much stronger. The fan now arrives a beat later, after the turn. The open sky above the cards gives the kite somewhere to go.
+Fitting five cards side by side at 375 px would have left each one about 70 px wide. Panning automatically would have forced a reader to remember the first end of the picture while looking at the second. Instead the lighthouse, grass, sailboat and studio take the four corners. The fifth card floats a little closer. The string leaves that card and finds the kite above the boat. You can see both ends on the first tap.
 
-On narrow screens the middle panel keeps the same visual weight as a single playing card. A hold lets you travel from the palms to the studio. A tap carries on automatically. You can also open with Enter, hold Space during the reveal and steer with the arrow keys. Release, cancel or leave the window to continue. Reduced motion goes straight to the cards. The list, direct links and fallback stay available.
+The choice follows the shape of the stage. A portrait tablet gets the tall print. Wide screens get a long, level horizon. Rotate the screen and the other sheet loads. The five cards share one image at a time. The tall sheet is 144,000 bytes and the wide one is 142,742 bytes. The previous single sheet was 144,980 bytes. The artwork uses the same ink and grain routines as Interests.
+
+## What the hand feels
+
+The opening invitation sits nearer the pack on a phone. The stack follows the tilt of the pouch until the bottom edge clears the mouth. The four outside cards move behind the centre as they turn, so the figure stays visible through the change of scale. The cards land directly in the swipeable hand. Putting the pack away reverses the path.
+
+Hold during the opening to keep the sky open. Drag from wherever you started to steer the kite. With the opening button focused, press Enter, then hold Space and use the arrow keys. Releasing Space returns focus to Interests. Escape or a cancelled touch lets the deal finish. Reduced motion takes the short route to the hand. Direct links, the list and the fallback remain available.
 
 ## What carries through
 
@@ -20,17 +26,66 @@ On narrow screens the middle panel keeps the same visual weight as a single play
 - **03, Interests.** Follow the kite past the edge and choose “Send the other half”. The sender and recipient get opposite ends of one string. They can also open both halves on one screen. A small burgundy bow stays with the pack on the return. Cancelling a share leaves the clipboard alone.
 - **Voice and type.** The opening uses the original invitation and adds no instructions to the page. The new artwork uses the portfolio’s own figure and printing routines. Both Geist faces retain the site’s weights and glyph metrics. Trimming the unused light end removed 19,496 bytes from the two font files.
 
-## Design and motion
+## Three rounds of review
 
-The [Window](https://app.paper.design/file/01MA0QRATQDXX02AGVW5XEF7M7/Pa3) and [Kite](https://app.paper.design/file/01MA0QRATQDXX02AGVW5XEF7M7/Pa2) studies are in Paper. Paper refused creation of a new file because the weekly MCP allowance was exhausted. No existing file was edited. The new [Paper component](https://paper.design/docs/components) source and its eight flex layout studies are in the local review. Both arrangements were rendered from JSX in Chrome. They still need an in-app import to establish Paper compatibility.
+Each round had five independent model reviews covering composition, touch discovery, illustration, physical motion and rendering. The reviewers judged captured frames and, in some cases, the implementation. The votes describe those reviews. No person tested a physical phone in this pass.
 
-I used [Origami Simulator](https://origamisimulator.org/) as a reference for alternating folds. The site computes the hinge positions from one progress value, so putting the cards away can follow the same path backwards. The release uses the existing [GSAP](https://gsap.com/docs/v3/Eases/) timeline. Normal playback gives the expanded view about a third of a second of extra time. A held pull pauses that timeline while the kite continues to move.
+| Round | Passes | What the reviewers saw |
+| --- | ---: | --- |
+| 1 | 0 of 5 | The phone cropped the view. The cards spread through the wrapper and the empty sleeve turned into a dark blur. |
+| 2 | 4 of 5 | The deck cleared the foil and the portrait scene fit. On desktop the kite still jumped across the top edge on its way back. |
+| 3 | 5 of 5 | The kite crosses the seam within the printed sky. The coast holds long enough to read and gathers into the hand. |
 
-[Cinetic](https://github.com/Leonxlnx/cinetic) supplied the motion review method and the frame-strip tool. Scrubbing the original and new recordings with the sound off made it easy to follow the yellow figure through the cut. [Spector.js](https://spector.babylonjs.com/) recorded 26 draw calls on the open coast and 24 in the fan. Both samples reported 57 textures and 40 programs. Those samples show the cost of individual frames. They cannot predict a phone’s frame rate. The five panels share a 144,980-byte image. If the image is late or missing at opening time, the original deal is available.
+Two details worth watching in the recordings are a brief edge of stock to the left during the desktop turn and the scale of the resting fan on a portrait tablet. Neither blocked the last round.
 
-I also checked [Paper shaders](https://shaders.paper.design/) and [DialKit](https://www.dialkit.dev/). The existing print and scene already supplied the grain and motion controls. Adding a second renderer or shipping a tuning panel would have increased the cost of this opening. No runtime dependency was added. I searched X for tools and could not verify the contents of the linked post, so no claim here relies on it.
+## Design and motion review
 
-## Verification
+The [Window](https://app.paper.design/file/01MA0QRATQDXX02AGVW5XEF7M7/Pa3) and [Kite](https://app.paper.design/file/01MA0QRATQDXX02AGVW5XEF7M7/Pa2) studies are in Paper. Paper reported that its weekly MCP allowance was exhausted when asked to create a new file. No existing file was changed. The local review includes an editable [Paper component](https://paper.design/docs/components) and four flex layouts rendered in Chrome. Import into Paper remains unverified.
+
+[Cinetic](https://github.com/Leonxlnx/cinetic) frame strips made the extraction and the turn easy to compare without sound. The Chrome DevTools recordings compare 6fbaeaf with the revised opening at 375 and 1280 px. The phone film is encoded at 374 px. Screenshots keep the full 375. Both recordings show normal playback. The final input change only affects fast keyboard holds.
+
+The local study freezes the composition. The build continues to ease into the hold and the kite responds to steering. Comparing the outer printed bounds of the study and held screenshots gave these maximum differences on a single edge. This measures placement only. I checked the seam, thread and shadows visually.
+
+| Viewport | Layout | Largest edge difference |
+| --- | --- | ---: |
+| 375 × 812 | Four corners with raised centre | 1 px |
+| 768 × 1024 | Four corners with raised centre | 2 px |
+| 1280 × 800 | Horizontal | 2 px |
+| 1920 × 1080 | Horizontal | 6 px |
+
+## Production checks
+
+The production build, TypeScript, lint and 74 unit tests passed. Seven phone and 19 desktop browser cases covered opening, cancellation, browsing, hover, replay, sound, reduced motion and fallback. A fast Enter followed by Space exposed a focus handoff while the prompt faded. The stricter keyboard test passed three consecutive times after the change. Chrome used emulated touch for phone and tablet. No runtime dependency was added.
+
+Chrome 159 and Lighthouse 13.1.0 ran on the local production build. Each value below is the median of three cold runs. LCP is the largest contentful paint. TBT is total blocking time. The earlier opening is the immediate baseline, 6fbaeaf.
+
+| Profile | Performance | Accessibility | LCP | TBT | Layout shift |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Mobile, earlier | 77 | 100 | 6.26 s | 75 ms | 0 |
+| Mobile, revised | 78 | 100 | 6.29 s | 64 ms | 0 |
+| Desktop, earlier | 98 | 100 | 1.12 s | 0 ms | 0 |
+| Desktop, revised | 98 | 100 | 1.12 s | 0 ms | 0 |
+
+Separate unthrottled Chrome DevTools traces covered a cold reload, opening the pack, picking up Interests and turning it over. Each cell is the median of three traces. INP is interaction to next paint.
+
+| Viewport | LCP, earlier → revised | INP, earlier → revised | Layout shift, earlier → revised |
+| --- | ---: | ---: | ---: |
+| 375 × 812 | 1,318 → 1,314 ms | 46 → 47 ms | 0 → 0 |
+| 1280 × 800 | 1,317 → 1,312 ms | 47 → 48 ms | 0 → 0 |
+
+The 1 ms input changes fall within the variation of the samples. The slow mobile paint is still the largest cost. These tests cannot establish performance on every device. The review includes the sample values and trace summaries.
+
+## What I would push next
+
+Put the phone in five people's hands without describing the gesture. Watch whether anyone discovers the hold and whether they use “Send the other half” on Interests. If they miss the hold, try letting the seal tug the kite string a little sooner. The first performance experiment would make the invitation usable earlier on slower phones.
+
+## Archive of the first coast study
+
+The following observations and route measurements concern the earlier build and its separate review bundle. The card faces, Work, Contact, and the Kite route were unchanged in this pass.
+
+The first study drew on [Origami Simulator](https://origamisimulator.org/) for alternating folds and used the existing [GSAP](https://gsap.com/docs/v3/Eases/) timeline. [Spector.js](https://spector.babylonjs.com/) captured 26 draw calls on the earlier open coast and 24 in the fan. Both samples reported 57 textures and 40 programs. These counts belong to the earlier scene. They do not predict a phone’s frame rate.
+
+I also checked [Paper shaders](https://shaders.paper.design/) and [DialKit](https://www.dialkit.dev/). The existing print and scene already supplied the grain and motion controls. I searched X for tools and could not verify the contents of the linked post, so no claim here relies on it.
 
 The review includes the original recordings, a short pull and return, five full browsing recordings and the two-sided share flow. Screens cover 375, 768, 1280 and 1920 px, including both sides of all five cards, Work, Contact, Kite, the custom 404, the list, reduced motion and the non-WebGL fallback. Mobile and tablet used touch emulation. The phone videos are 374 px wide for encoding. The screenshots retain all 375 px.
 
@@ -63,7 +118,3 @@ Chrome DevTools recorded three unthrottled cold visits per size, each followed b
 On the phone the original bottom controls moved 89 px when one row became three. Anchoring the containing box removed that shift in all three new runs. Desktop input latency was 2 ms higher than the fresh control. The samples overlap at 45 to 48 ms for the control and 46 to 48 ms for the new build. This is too close to call a repeatable difference with three samples. The earlier, faster input numbers have not been reproduced. These measurements do not establish a universal zero-regression guarantee.
 
 The production build, TypeScript, lint and all 66 unit tests passed. Targeted browser runs covered 28 distinct desktop or phone cases. These included the seam, replay, hover, asset failure, focus return, sharing, cancellation, list scrolling, landscape, quick access to Work and reduced motion. A further six phone checks after the layout change are included in that count. All four widths were rechecked through the held opening after the adjustment. The offline review was tested for all 220 selectable media states. Sharing was simulated locally. No live message or email was sent.
-
-## What I would push next
-
-Watch five people open the pack without instructions. Count how many hold the strip, how many find the second half of the sunset and how many actually send it. If people miss the hold, try letting the first fold respond a little earlier under the finger. If they see the kite and share it, leave the opening alone. The more useful experiment then is to get the invitation ready sooner on slower phones.
