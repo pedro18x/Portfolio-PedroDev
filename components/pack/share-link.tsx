@@ -1,30 +1,36 @@
 "use client";
 
 import { Share } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
-export function SendHalf({ onSent }: { onSent?: (copied: boolean) => void }) {
-  const router = useRouter();
+export function ShareLink({
+  href,
+  title,
+  children,
+  onSent,
+  className,
+}: {
+  href: string;
+  title: string;
+  children: string;
+  onSent: (copied: boolean) => void;
+  className: string;
+}) {
   const [manual, setManual] = useState("");
   const [busy, setBusy] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     if (manual) dialog.current?.showModal();
   }, [manual]);
-  const sent = (copied: boolean) => {
-    if (onSent) onSent(copied);
-    else router.push("/kite?side=left" + (copied ? "&copied=1" : ""));
-  };
   const share = async () => {
     if (busy) return;
-    const url = new URL("/kite", location.origin).href;
+    const url = new URL(href, location.origin).href;
     setBusy(true);
     try {
       if (navigator.share) {
         try {
-          await navigator.share({ url, title: "The other half of the sunset" });
-          sent(false);
+          await navigator.share({ url, title });
+          onSent(false);
           return;
         } catch (error) {
           if (error instanceof Error && error.name === "AbortError") return;
@@ -34,7 +40,7 @@ export function SendHalf({ onSent }: { onSent?: (copied: boolean) => void }) {
         }
       }
       await navigator.clipboard.writeText(url);
-      sent(true);
+      onSent(true);
     } catch {
       setManual(url);
     } finally {
@@ -43,19 +49,14 @@ export function SendHalf({ onSent }: { onSent?: (copied: boolean) => void }) {
   };
   return (
     <>
-      <button
-        type="button"
-        className="press send-half inline-flex items-center gap-2"
-        onClick={share}
-        aria-busy={busy}
-      >
-        <Share size={15} aria-hidden="true" /> Send the other half
+      <button type="button" className={className} onClick={share} aria-busy={busy}>
+        <Share size={15} aria-hidden="true" /> {children}
       </button>
       {manual && (
         <dialog
           ref={dialog}
           className="gift-copy"
-          aria-label="Share the other half"
+          aria-label={children}
           onClose={() => setManual("")}
         >
           <label>
@@ -64,17 +65,7 @@ export function SendHalf({ onSent }: { onSent?: (copied: boolean) => void }) {
           </label>
           <div className="mt-4 flex justify-end gap-3">
             <button type="button" className="pack-pill" onClick={() => dialog.current?.close()}>
-              Cancel
-            </button>
-            <button
-              type="button"
-              className="pack-pill"
-              onClick={() => {
-                dialog.current?.close();
-                sent(false);
-              }}
-            >
-              See my half
+              Close
             </button>
           </div>
         </dialog>

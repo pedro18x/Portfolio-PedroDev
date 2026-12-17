@@ -1681,6 +1681,7 @@ html[data-pack-skip] .pack-dealing {
   transform: translateY(-2px);
 }
 .gift-copy {
+  margin: auto;
   padding: 24px;
   border-radius: 16px;
   width: min(90vw, 386px);
@@ -1697,4 +1698,25 @@ html[data-pack-skip] .pack-dealing {
   padding: 8px 12px;
   border: 1px solid #d5dad2;
   border-radius: 6px;
+}
+
+.postcard-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  gap: 7px;
+  color: #272a29;
+  font-weight: 500;
+  font-size: 14px;
+}
+.pack-hud .postcard-link {
+  margin-block: -11px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .postcard-link svg {
+    transition: transform 360ms var(--spring);
+  }
+  .postcard-link:is(:hover, :focus-visible) svg {
+    transform: translateY(-3px) rotate(-10deg);
+  }
 }

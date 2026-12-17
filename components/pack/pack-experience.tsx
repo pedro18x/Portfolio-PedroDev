@@ -1,6 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   memo,
@@ -57,7 +58,6 @@ import {
 } from "@/lib/pack/sound";
 import { BACK_RATE, MIX } from "@/lib/pack/sound-levels";
 import { ArrowLeft, ArrowRight, Pause, Play } from "lucide-react";
-import { SendHalf } from "./send-half";
 import { SoundToggle } from "./sound-toggle";
 import { Identity, MiniPrint } from "./collection-tools";
 import { dealList, COPY_START, RETURN_MS } from "./list-transition";
@@ -1262,12 +1262,10 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
     if (state.phase === "inspecting") {
       if (state.side === "front" && !turned)
         return coarse ? "Tap to turn it over." : "Drag to turn it over.";
-      if (state.side === "back" && current?.id === "interests" && !reducedMotion)
-        return coarse ? "Tap the sky to call the kite." : "Click the sky to loop the kite.";
     }
     return "";
   }
-  const sendHalf =
+  const canDraw =
     state.phase === "inspecting" && state.side === "back" && current?.id === "interests";
   const hint = stageHint();
   // The hint changes in place through the blur crossfade, never a hard swap.
@@ -1812,12 +1810,12 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
             in its place (the range waits for it, see the CSS). In the phone
             hand its line stays reserved, so the row above it does not drop
             once the swipe hint has gone. */}
-        {sendHalf && (
+        {canDraw && (
           <div data-row="hint" className="pointer-events-auto">
-            <SendHalf />
+            <PostcardLink />
           </div>
         )}
-        {!sendHalf && (hintM.text || (narrow && state.phase === "hand")) && (
+        {!canDraw && (hintM.text || (narrow && state.phase === "hand")) && (
           <p data-row="hint" className="pack-hint pack-fade-in" aria-hidden="true">
             <span
               className={`morphable${hintM.morphing ? " morphing" : ""}${hintM.leaving ? " leaving" : ""}`}
@@ -2289,7 +2287,7 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
                       {row.text && <p>{row.text}</p>}
                     </div>
                   ))}
-                  {listAccessible && card.id === "interests" && <SendHalf />}
+                  {listAccessible && card.id === "interests" && <PostcardLink />}
                   {card.primaryAction && (
                     <p>
                       <a
@@ -2327,5 +2325,30 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
         <SoundLab />
       )}
     </main>
+  );
+}
+
+function PostcardLink() {
+  return (
+    <Link href="/postcard" prefetch={false} className="plain postcard-link">
+      <svg
+        viewBox="0 0 32 24"
+        width="29"
+        height="22"
+        fill="none"
+        stroke="#562952"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="1.35"
+        aria-hidden="true"
+      >
+        <path d="M1 20C6 21 13 13 9 11S5 22 16 17Q22 14 22 11" />
+        <g transform="rotate(23 24 8)">
+          <path fill="#ffdf35" d="M24 1l6 5-6 10-6-10Z" />
+          <path fill="#562952" d="M24 1l6 5H18l6 10Z" stroke="none" />
+        </g>
+      </svg>
+      Draw with the kite
+    </Link>
   );
 }

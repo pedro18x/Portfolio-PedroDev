@@ -1,0 +1,139 @@
+.postcard {
+  min-height: 100dvh;
+  background: #f7f8f3;
+  color: #272a29;
+  padding: max(env(safe-area-inset-top), 12px) clamp(16px, 3vw, 44px)
+    max(env(safe-area-inset-bottom), 20px);
+  display: flex;
+  flex-direction: column;
+}
+
+.postcard header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.postcard header a {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.flight-table {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: clamp(16px, 3dvh, 32px);
+  padding-block: 10px;
+}
+.flight-caption {
+  text-align: center;
+}
+.flight-caption h1 {
+  font-size: clamp(25px, 4.2vmin, 36px);
+  letter-spacing: -0.045em;
+  font-weight: 550;
+  line-height: 1.25;
+}
+.flight-caption p {
+  margin-top: 6px;
+  color: #575d56;
+  font-size: 15px;
+  line-height: 1.5;
+}
+.flight-paper {
+  display: block;
+  width: min(100%, max(240px, (100dvh - 278px) * 1008/1100), 664px);
+  aspect-ratio: 1008 / 1100;
+  background: #f9faf3;
+  border-radius: 4.5% / 4.12%;
+  overflow: hidden;
+  box-shadow:
+    0 0 0 1px #1a292019,
+    0 3px 6px -3px #2d112416,
+    0 32px 36px -18px #2d112437;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.flight-paper:not([data-locked]) {
+  touch-action: none;
+  cursor: crosshair;
+}
+.flight-paper [data-sail] image {
+  filter: drop-shadow(-5px 11px 7px #39143629);
+}
+.flight-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.flight-actions button[data-replay] {
+  min-width: 96px;
+}
+.flight-actions button:last-child {
+  color: #51254f;
+  border-color: #51254f47;
+}
+@media (max-width: 599px) {
+  .flight-table {
+    gap: clamp(20px, 4.2dvh, 40px);
+  }
+  .flight-caption p {
+    font-size: 14px;
+    min-height: 21px;
+  }
+  .flight-actions .pack-pill {
+    padding: 0 clamp(8px, 2.8vw, 15px);
+    gap: 5px;
+  }
+  .flight-actions {
+    gap: 6px;
+  }
+  .flight-actions button[data-replay] {
+    min-width: 88px;
+  }
+}
+@media (max-width: 354px) {
+  .flight-actions .pack-pill {
+    font-size: 13px;
+  }
+  .flight-actions button:not(:last-child) svg {
+    display: none;
+  }
+  .flight-actions button[data-replay] {
+    min-width: 68px;
+  }
+}
+@media (max-height: 550px) and (min-width: 580px) {
+  .flight-table {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 350px);
+    grid-template-rows: 1fr 1fr;
+    column-gap: 16px;
+    row-gap: 16px;
+    justify-items: center;
+  }
+  .flight-paper {
+    grid-area: 1/1/3/2;
+    width: min(40vw, (100dvh - 100px) * 1008/1100);
+  }
+  .flight-caption {
+    align-self: end;
+  }
+  .flight-actions {
+    align-self: start;
+    flex-wrap: wrap;
+  }
+  .flight-actions .pack-pill {
+    padding: 0 9px;
+  }
+}

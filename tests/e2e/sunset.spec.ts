@@ -23,7 +23,7 @@ test("the two coasts meet at the glass and can be read with the keyboard", async
     expect(end.vertical).toBeLessThan(1);
     expect(end.horizontal).toBeLessThan(1);
     await page.getByRole("button", { name: "Open both halves" }).press("Enter");
-    await expect(page.getByRole("button", { name: "Send the other half" })).toBeFocused();
+    await expect(page.getByRole("button", { name: "Share the right card" })).toBeFocused();
     const cards = await page
       .locator(".shore")
       .evaluateAll((nodes) => nodes.map((n) => n.getBoundingClientRect()));
@@ -52,7 +52,7 @@ test("cancelling the share sheet keeps the sunset and leaves the clipboard alone
   });
   await page.goto("/kite");
   await page.getByRole("button", { name: "Open both halves" }).click();
-  await page.getByRole("button", { name: "Send the other half" }).click();
+  await page.getByRole("button", { name: "Share the right card" }).click();
   await expect(page.locator(".bay")).toHaveAttribute("data-open", "true");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page).toHaveURL(/\/kite$/);

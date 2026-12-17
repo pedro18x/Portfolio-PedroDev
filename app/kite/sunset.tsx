@@ -5,7 +5,7 @@ import { BookOpen } from "lucide-react";
 import { PEMark } from "@/components/pack/pe-mark";
 import { Identity } from "@/components/pack/collection-tools";
 import { SoundToggle } from "@/components/pack/sound-toggle";
-import { SendHalf } from "@/components/pack/send-half";
+import { ShareLink } from "@/components/pack/share-link";
 import { soundEnabled, setSoundEnabled, unlockSound, playHit, SOUND } from "@/lib/pack/sound";
 import { Wind } from "./wind";
 import { MIX } from "@/lib/pack/sound-levels";
@@ -110,7 +110,10 @@ export function Sunset({ left, copied }: { left: boolean; copied: boolean }) {
           {notice ? "Link copied." : ""}
         </span>
         {whole ? (
-          <SendHalf
+          <ShareLink
+            href="/kite"
+            className="press send-half"
+            title="The other half of the sunset"
             onSent={(copied) => {
               setSender(true);
               setNotice(copied);
@@ -118,7 +121,9 @@ export function Sunset({ left, copied }: { left: boolean; copied: boolean }) {
               history.replaceState(history.state, "", "/kite?side=left");
               requestAnimationFrame(() => action.current?.querySelector("button")?.focus());
             }}
-          />
+          >
+            Share the right card
+          </ShareLink>
         ) : (
           <button type="button" className="press pack-pill" onClick={join}>
             <BookOpen aria-hidden="true" size={15} />
