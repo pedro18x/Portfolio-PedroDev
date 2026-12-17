@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { addStroke, encodeFlight, heart } from "../../lib/pack/flight";
+import { printFlight, encodeFlight, heart } from "../../lib/pack/flight";
 
 const replay = (page: Page) => page.getByRole("button", { name: "Replay", exact: true });
 const paper = (page: Page) => page.locator(".flight-paper");
@@ -92,9 +92,9 @@ test("keyboard drawing, replay, undo and clipboard sharing", async ({ page }) =>
   await expect(finish).toBeVisible();
   await expect(replay(page)).toBeVisible();
   await page.getByRole("button", { name: "Share replay" }).press("Space");
-  await expect(page.getByRole("status")).toHaveText("Replay link copied.");
+  await expect(page.getByRole("status")).toHaveText("Link copied.");
   expect(await page.evaluate(() => sessionStorage.getItem("copy"))).toContain(
-    "/postcard#" + encodeFlight(addStroke([], heart())),
+    "/postcard#" + encodeFlight(printFlight([heart()])),
   );
   await page.getByRole("button", { name: "Undo" }).press("Enter");
   await expect(fly).toBeFocused();
@@ -111,7 +111,7 @@ test("reduced motion shows the print immediately and a denied share offers a sel
       },
     }),
   );
-  await page.goto("/postcard#" + encodeFlight(addStroke([], heart())));
+  await page.goto("/postcard#" + encodeFlight(printFlight([heart()])));
   await expect(page.getByRole("button", { name: "Draw your own" })).toBeVisible();
   await expect(ink(page)).toHaveAttribute("d", /^M/);
   await expect(replay(page)).toHaveCount(0);

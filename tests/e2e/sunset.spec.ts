@@ -57,3 +57,17 @@ test("cancelling the share sheet keeps the sunset and leaves the clipboard alone
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page).toHaveURL(/\/kite$/);
 });
+
+test("manual sharing can still return the sender to the left card", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "share", { value: undefined });
+    Object.defineProperty(navigator, "clipboard", { value: undefined });
+  });
+  await page.goto("/kite");
+  await page.getByRole("button", { name: "Open both halves" }).click();
+  await page.getByRole("button", { name: "Share the right card" }).click();
+  await expect(page.getByRole("textbox")).toHaveValue(/\/kite$/);
+  await page.getByRole("button", { name: "See my half" }).click();
+  await expect(page).toHaveURL(/\/kite\?side=left$/);
+  await expect(page.locator(".bay")).toHaveAttribute("data-side", "left");
+});

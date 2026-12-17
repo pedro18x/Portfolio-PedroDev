@@ -112,6 +112,7 @@ export function Sunset({ left, copied }: { left: boolean; copied: boolean }) {
         {whole ? (
           <ShareLink
             href="/kite"
+            manualAction="See my half"
             className="press send-half"
             title="The other half of the sunset"
             onSent={(copied) => {

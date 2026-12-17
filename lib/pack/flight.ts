@@ -66,12 +66,23 @@ function simplify(points: Point[], tolerance: number) {
   return result;
 }
 
-export function addStroke(flight: Flight, stroke: Point[]) {
-  let result = [...flight, simplify(stroke, 1.35)];
-  let tolerance = 2;
-  while (result.reduce((n, s) => n + s.length, 0) > budget) {
-    result = result.map((s) => simplify(s, tolerance));
-    tolerance *= 1.5;
+/** Keep the original pen samples for Undo. Only the print has a point budget. */
+export function printFlight(strokes: Flight): Flight {
+  if (!strokes.length) return [];
+  let result = strokes.map((line) => simplify(line, 1.35));
+  const total = result.reduce((n, s) => n + s.length, 0);
+  if (total > budget) {
+    // Reserve both endpoints, then sample the remaining ink proportionally.
+    // Raising a global tolerance can erase an entire repeated zigzag at once.
+    const ends = result.length * 2;
+    const ratio = (budget - ends) / (total - ends);
+    result = result.map((line) => {
+      const size = 2 + Math.floor((line.length - 2) * ratio);
+      return Array.from(
+        { length: size },
+        (_, i) => line[Math.round((i * (line.length - 1)) / (size - 1))],
+      );
+    });
   }
   // Author and recipient always see exactly the same marks.
   return decodeFlight(encodeFlight(result))!;

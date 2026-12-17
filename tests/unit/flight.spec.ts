@@ -1,17 +1,13 @@
 import { expect, test } from "@playwright/test";
-import {
-  addStroke,
-  decodeFlight,
-  encodeFlight,
-  heart,
-  MAX_STROKES,
-  type Flight,
-} from "../../lib/pack/flight";
+import { printFlight, decodeFlight, encodeFlight, heart, MAX_STROKES } from "../../lib/pack/flight";
 
 test("the print and its replay have identical curves, including separate strokes", () => {
-  const flight = addStroke(addStroke([], heart()), [
-    { x: 0, y: 0 },
-    { x: 1008, y: 1100 },
+  const flight = printFlight([
+    heart(),
+    [
+      { x: 0, y: 0 },
+      { x: 1008, y: 1100 },
+    ],
   ]);
   expect(decodeFlight(encodeFlight(flight))).toEqual(flight);
   expect(flight[1]).toEqual([
@@ -21,12 +17,11 @@ test("the print and its replay have identical curves, including separate strokes
 });
 
 test("even a full postcard fits in a link and preserves each stroke's two ends", () => {
-  let flight: Flight = [];
   const line = Array.from({ length: 1000 }, (_, i) => ({
     x: i,
     y: Math.round(550 + 450 * Math.sin(0.47 * i)),
   }));
-  for (let i = 0; i < MAX_STROKES; i++) flight = addStroke(flight, line);
+  const flight = printFlight(Array(MAX_STROKES).fill(line));
   const code = encodeFlight(flight);
   expect(code.length).toBeLessThan(1500);
   expect(decodeFlight(code)).toEqual(flight);
@@ -54,4 +49,15 @@ test("partial, oversized and unrecognised marks are rejected", () => {
   ]) {
     expect(decodeFlight(code)).toBeNull();
   }
+});
+
+test("pen samples survive link compression and undo", () => {
+  const zigzag = Array.from({ length: 301 }, (_, i) => ({ x: 45 + i * 3, y: i % 2 ? 130 : 510 }));
+  const before = printFlight([zigzag]);
+  const edit = [zigzag, zigzag];
+  const print = printFlight(edit);
+  expect(print[0].length).toBeGreaterThan(200);
+  expect(print[1].length).toBeGreaterThan(200);
+  expect(zigzag.length).toBe(301);
+  expect(printFlight(edit.slice(0, -1))).toEqual(before);
 });

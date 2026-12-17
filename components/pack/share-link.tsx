@@ -8,12 +8,14 @@ export function ShareLink({
   title,
   children,
   onSent,
+  manualAction,
   className,
 }: {
   href: string;
   title: string;
   children: string;
   onSent: (copied: boolean) => void;
+  manualAction?: string;
   className: string;
 }) {
   const [manual, setManual] = useState("");
@@ -67,6 +69,18 @@ export function ShareLink({
             <button type="button" className="pack-pill" onClick={() => dialog.current?.close()}>
               Close
             </button>
+            {manualAction && (
+              <button
+                type="button"
+                className="pack-pill"
+                onClick={() => {
+                  dialog.current?.close();
+                  onSent(false);
+                }}
+              >
+                {manualAction}
+              </button>
+            )}
           </div>
         </dialog>
       )}
