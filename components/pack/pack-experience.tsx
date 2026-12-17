@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import Link from "next/link";
+import type { Flight } from "@/lib/pack/flight";
 import { usePathname, useRouter } from "next/navigation";
 import {
   memo,
@@ -91,6 +91,8 @@ const loadUnfoldedPage = () => import("./unfolded-page").then((m) => m.UnfoldedP
  * 23 s of a blank page over 3G. Its props are kept stable (see the stage).
  */
 const UnfoldedPage = memo(dynamic(loadUnfoldedPage, { ssr: true }));
+
+const loadPostcard = () => import("./postcard").then((m) => m.Postcard);
 
 /** The poster's CSS animation by name (PREROLL_CSS), or null when it is not running. */
 function posterAnimation(name: string): CSSAnimation | null {
@@ -1089,6 +1091,69 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
     dispatch({ type: "PUT_BACK", via: keyed() });
   };
 
+  // A drawing belongs to this visit, even if the visitor puts the card
+  // down and comes back. Only an explicit share ever serializes it to a URL.
+  const draft = useRef<Flight>([]);
+  const drawButton = useRef<HTMLButtonElement>(null);
+  const [Postcard, setPostcard] = useState<Awaited<ReturnType<typeof loadPostcard>> | null>(null);
+  const [editing, setEditing] = useState<"card" | "list" | null>(null);
+  const canDraw =
+    state.phase === "inspecting" && state.side === "back" && cards[state.index].id === "interests";
+  const fromList = listOpen || state.phase === "fallback";
+  const inCard = editing === "card" && canDraw && !fromList;
+  const inList = editing === "list" && fromList;
+  const drawing = inCard || inList;
+  const restoreDrawFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (!editing && restoreDrawFocus.current) {
+      restoreDrawFocus.current = false;
+      drawButton.current?.focus({ preventScroll: true });
+    }
+  }, [editing]);
+  const closeDrawing = useCallback(() => {
+    const paper = rig.kite.paper;
+    const done = () => {
+      restoreDrawFocus.current = true;
+      setEditing(null);
+    };
+    if (paper && !reducedMotion) paper.close(done);
+    else done();
+  }, [reducedMotion, rig]);
+  useEffect(() => {
+    if (editing && !drawing) setEditing(null);
+  }, [drawing, editing]);
+  const preparePostcard = useCallback(() => {
+    void loadPostcard().then(
+      (view) => setPostcard(() => view),
+      () => setEditing(null),
+    );
+  }, []);
+  // Prepare the paper only on the reverse. The entrance and fan pay
+  // nothing for the editor or the second half of the illustration.
+  useEffect(() => {
+    if (!canDraw || fromList || Postcard) return;
+    preparePostcard();
+    for (const file of ["coast", "beacon"]) {
+      const image = new Image();
+      image.src = `/kite/${file}.webp`;
+    }
+  }, [canDraw, fromList, preparePostcard, Postcard]);
+  const startDrawing = () => {
+    if (!Postcard) preparePostcard();
+    setEditing(fromList ? "list" : "card");
+  };
+  const invitation = (
+    <button
+      type="button"
+      className="plain postcard-link"
+      ref={drawButton}
+      onClick={startDrawing}
+      aria-busy={drawing && !Postcard}
+    >
+      <KiteMark /> Draw with the kite
+    </button>
+  );
+
   // Keys work wherever focus is (after a browser Back it often sits on <body>),
   // but never while typing in a field.
   useEffect(() => {
@@ -1101,6 +1166,15 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
         return;
       // Shortcuts belong to the browser: Cmd+Left and Alt+Left go back.
       if (e.ctrlKey || e.altKey || e.metaKey) return;
+      // The pen owns arrows and Space. Escape cancels a stroke or closes
+      // a manual share dialog before it can leave the drawing.
+      if (drawing) {
+        if (e.key === "Escape" && !e.defaultPrevented && !target?.closest("dialog[open]")) {
+          e.preventDefault();
+          closeDrawing();
+        }
+        return;
+      }
       // The text collection owns its keys while it covers the cards.
       if (listOpen) {
         if (e.key === "Escape") {
@@ -1149,7 +1223,7 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state, listOpen, listPick, calendar, onPageReturn]);
+  }, [state, listOpen, listPick, calendar, onPageReturn, drawing, closeDrawing]);
 
   /* ---------- The calendar grid for the keyboard: one tab stop, arrows move ---------- */
   const calendarShown =
@@ -1265,8 +1339,6 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
     }
     return "";
   }
-  const canDraw =
-    state.phase === "inspecting" && state.side === "back" && current?.id === "interests";
   const hint = stageHint();
   // The hint changes in place through the blur crossfade, never a hard swap.
   const hintM = useMorphedValue(hint);
@@ -1675,7 +1747,7 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
             opacity: sceneHidden ? 0 : 1,
             // Moving cards pass over the emerging copy, under the status line.
             zIndex: dealing && listDrawn ? 21 : undefined,
-            pointerEvents: sceneHidden || (listLeaving && dealing) ? "none" : "auto",
+            pointerEvents: sceneHidden || inCard || (listLeaving && dealing) ? "none" : "auto",
             transitionDelay: presence === "present" ? "150ms" : "0ms",
             transitionDuration:
               cutToScene || (dealing && listDrawn) ? "0ms" : listDrawn ? "180ms" : undefined,
@@ -1691,7 +1763,7 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
                 dispatch={dispatch}
                 rig={rig}
                 reducedMotion={reducedMotion}
-                covered={listOpen}
+                covered={listOpen || (inCard && !!Postcard)}
                 artPaused={artPaused}
                 calendar={calendar}
                 calendarRange={calendarRange}
@@ -1712,6 +1784,8 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
           )}
         </div>
       )}
+
+      {inCard && Postcard && <Postcard inline={{ rig, draft, onClose: closeDrawing }} />}
 
       {/* A day on the printed calendar: the scene keeps this anchored to its cell. */}
       {showScene && (
@@ -1750,7 +1824,7 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
       )}
 
       {/* At phone heights the stock is too small for the printed text alone. */}
-      {landscape && !hudHidden && state.phase === "inspecting" && current && (
+      {landscape && !inCard && !hudHidden && state.phase === "inspecting" && current && (
         <div key={current.id + state.side} className="pack-reading pack-fade-in-place">
           <div>
             <h2>{state.side === "front" ? current.title : current.reverseHeading}</h2>
@@ -1810,9 +1884,9 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
             in its place (the range waits for it, see the CSS). In the phone
             hand its line stays reserved, so the row above it does not drop
             once the swipe hint has gone. */}
-        {canDraw && (
+        {canDraw && !fromList && !(inCard && Postcard) && (
           <div data-row="hint" className="pointer-events-auto pack-fade-in-place pack-draw-hint">
-            <PostcardLink />
+            {invitation}
           </div>
         )}
         {!canDraw && (hintM.text || (narrow && state.phase === "hand")) && (
@@ -1959,7 +2033,7 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
           </div>
         )}
 
-        {state.phase === "inspecting" && current && (
+        {state.phase === "inspecting" && current && !(inCard && Postcard) && (
           <div data-row="inspect" className="pack-inspect-controls pointer-events-auto">
             <button
               type="button"
@@ -2154,6 +2228,7 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
               </button>
             )}
             {!listShown &&
+              !inCard &&
               !reducedMotion &&
               (state.phase === "hand" || state.phase === "inspecting") && (
                 <button
@@ -2287,7 +2362,17 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
                       {row.text && <p>{row.text}</p>}
                     </div>
                   ))}
-                  {listAccessible && card.id === "interests" && <PostcardLink />}
+                  {listAccessible &&
+                    card.id === "interests" &&
+                    (inList && Postcard ? (
+                      <Postcard inline={{ draft, onClose: closeDrawing }} />
+                    ) : webgl === "unknown" ? (
+                      <a className="plain postcard-link" href="/postcard">
+                        <KiteMark /> Draw with the kite
+                      </a>
+                    ) : (
+                      invitation
+                    ))}
                   {card.primaryAction && (
                     <p>
                       <a
@@ -2328,27 +2413,24 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
   );
 }
 
-function PostcardLink() {
+function KiteMark() {
   return (
-    <Link href="/postcard" prefetch={false} className="plain postcard-link">
-      <svg
-        viewBox="0 0 32 24"
-        width="29"
-        height="22"
-        fill="none"
-        stroke="#562952"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        strokeWidth="1.35"
-        aria-hidden="true"
-      >
-        <path d="M1 20C6 21 13 13 9 11S5 22 16 17Q22 14 22 11" />
-        <g transform="rotate(23 24 8)">
-          <path fill="#ffdf35" d="M24 1l6 5-6 10-6-10Z" />
-          <path fill="#562952" d="M24 1l6 5H18l6 10Z" stroke="none" />
-        </g>
-      </svg>
-      Draw with the kite
-    </Link>
+    <svg
+      viewBox="0 0 32 24"
+      width="29"
+      height="22"
+      fill="none"
+      stroke="#562952"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      strokeWidth="1.35"
+      aria-hidden="true"
+    >
+      <path d="M1 20C6 21 13 13 9 11S5 22 16 17Q22 14 22 11" />
+      <g transform="rotate(23 24 8)">
+        <path fill="#ffdf35" d="M24 1l6 5-6 10-6-10Z" />
+        <path fill="#562952" d="M24 1l6 5H18l6 10Z" stroke="none" />
+      </g>
+    </svg>
   );
 }

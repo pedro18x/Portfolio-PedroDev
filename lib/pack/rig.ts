@@ -168,7 +168,16 @@ export interface Rig {
   flex: Flex[];
   bend: Bend[];
   /** The Interests reverse's kite: where the pointer leads it, and its flight once it is drawn (lib/pack/kite.ts). */
-  kite: { lead: { x: number; y: number } | null; flight: Kite | null };
+  kite: {
+    lead: { x: number; y: number } | null;
+    flight: Kite | null;
+    /** A second printing on the same reverse. The scene places it before handing over the sail. */
+    paper: {
+      surface: HTMLDivElement;
+      reveal: () => void;
+      close: (done: () => void) => void;
+    } | null;
+  };
   /** Hover lift per card (world units), desktop hand only. */
   lift: { v: number }[];
   /** 0..1 opacity per card (receded cards sit at .55). */
@@ -245,7 +254,7 @@ export function createRig(count: number): Rig {
     hold: hold(),
     flex: Array.from({ length: count }, () => flex()),
     bend: Array.from({ length: count }, () => bend()),
-    kite: { lead: null, flight: null },
+    kite: { lead: null, flight: null, paper: null },
     lift: Array.from({ length: count }, () => ({ v: 0 })),
     opacity: Array.from({ length: count }, () => ({ v: 1 })),
     cardsInPack: true,

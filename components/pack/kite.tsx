@@ -372,6 +372,10 @@ export function Kite({ rig, index, sail, reducedMotion, covered }: KiteProps) {
   );
 
   useFrame((_, dt) => {
+    if (rig.kite.paper?.surface.dataset.ready) {
+      if (root.current) root.current.visible = false;
+      return;
+    }
     // Only the reverse shows it, and it fades with its card.
     const up = Math.cos(rig.flip[index].v * Math.PI) * Math.cos(rig.grab[index].v) < 0.05;
     const first = rig.cardsInPack && !drawn.current;

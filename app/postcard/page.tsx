@@ -1,8 +1,7 @@
 import type { Metadata } from "next";
 import { site } from "@/lib/content";
 import { shareMetadata } from "@/lib/share";
-import { Postcard } from "./postcard";
-import "./postcard.css";
+import { Postcard } from "@/components/pack/postcard";
 
 const title = "Draw with the kite";
 const description = "Watch the kite draw over the bay, then send a flight of your own.";
