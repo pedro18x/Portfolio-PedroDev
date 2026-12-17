@@ -53,7 +53,7 @@ export function useCoastHold(rig: Rig, active: boolean, timeline: RefObject<gsap
       // can still own focus for the first Space, even on that first frame.
       if (e.target instanceof HTMLButtonElement) {
         if (!e.target.closest('[data-phase="opening"] [data-row="sealed"]')) return;
-      } else if (!active) return;
+      } else if (!active && !document.querySelector('main[data-phase="opening"]')) return;
       if (e.code === "Space") {
         e.preventDefault();
         if (!e.repeat) {

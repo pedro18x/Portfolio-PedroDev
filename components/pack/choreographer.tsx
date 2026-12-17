@@ -94,8 +94,7 @@ const set = (dst: Pose, src: Pose) => Object.assign(dst, src);
 function heldCard(vp: Viewport, state: Extract<PackState, { phase: "inspecting" }>) {
   const target = inspectPose(vp);
   if (isMobile(vp) && state.side === "back" && cards[state.index].id === "interests") {
-    target.s *= 0.82;
-    target.x -= CARD.width * target.s * 0.06;
+    target.x -= CARD.width * target.s * 0.04;
   }
   return target;
 }
@@ -969,8 +968,15 @@ export function Choreographer({
       case "hand": {
         rig.transfer = 0;
         foldTurns(() => 0);
-        rig.cards.forEach((_, i) => timeline.to(rig.opacity[i], { v: 1, duration: d(0.3) }, 0));
         const fromInspect = from?.phase === "inspecting" ? from.index : null;
+        rig.cards.forEach((_, i) => {
+          const tucked = isMobile(vp) && fromInspect !== null && fromInspect !== i;
+          timeline.to(
+            rig.opacity[i],
+            { v: 1, duration: d(tucked ? 0.2 : 0.3) },
+            tucked ? d(0.1) : 0,
+          );
+        });
         const skipped =
           !from || from.phase === "loading" || from.phase === "sealed" || from.phase === "tearing";
         if (skipped) hidePouch();
@@ -1029,11 +1035,14 @@ export function Choreographer({
           // the one stepping out (under it, see onTop in card-mesh) does not
           // show through it on their shared path.
           const steppingIn = i === state.index && from?.phase === "inspecting" && !sameCard;
+          // The desktop tray keeps its shortcuts. On a phone, let the
+          // neighbours recede before they sweep through the controls.
+          const tuck = isMobile(vp) && i !== state.index;
           timeline.to(
             rig.opacity[i],
             {
-              v: i === state.index ? 1 : 0.55,
-              duration: direct ? 0 : d(steppingIn ? TIMING.step * 0.35 : 0.4),
+              v: i === state.index ? 1 : tuck ? 0 : 0.55,
+              duration: direct ? 0 : d(tuck ? 0.16 : steppingIn ? TIMING.step * 0.35 : 0.4),
             },
             0,
           );
@@ -1186,9 +1195,10 @@ export function Choreographer({
         rig.cards.forEach((c, i) => set(c, handPose(vp, i, state.focus)));
         break;
       case "inspecting":
-        rig.cards.forEach((c, i) =>
-          set(c, i === state.index ? heldCard(vp, state) : recededPose(vp, i, state.index)),
-        );
+        rig.cards.forEach((c, i) => {
+          if (i !== state.index) rig.opacity[i].v = isMobile(vp) ? 0 : 0.55;
+          set(c, i === state.index ? heldCard(vp, state) : recededPose(vp, i, state.index));
+        });
         break;
     }
     invalidate();

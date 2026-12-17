@@ -111,9 +111,7 @@ function metrics(vp: Viewport) {
   const handCardPx = mobile
     ? Math.max(96, Math.min(vp.width * 0.82 * ratio, vp.height - top - bottom))
     : Math.min(vp.height * 0.45, (vp.width / 5.2) * ratio);
-  const inspectCardPx = mobile
-    ? vp.width * 0.9 * ratio
-    : Math.min(vp.width * 0.42 * ratio, vp.height * 0.7);
+  const inspectCardPx = Math.min(vp.width * 0.42 * ratio, vp.height * 0.7);
   const packPx = Math.min(vp.height * 0.62, mobile ? vp.width * 1.05 : vp.width * 0.5);
   return { mobile, wpp, handCardPx, inspectCardPx, packPx };
 }
@@ -440,8 +438,11 @@ export function inspectPose(vp: Viewport): Pose {
   const top = short ? 58 : m.mobile ? PHONE.top : 92;
   const bottom = short ? 68 : m.mobile ? PHONE.inspectHud + PHONE.gap : 144;
   const available = Math.max(80, vp.height - top - bottom);
-  const constrained = m.inspectCardPx / depth > available;
-  const height = constrained ? available * depth : m.inspectCardPx;
+  // Set phone width at the actual camera depth. Keep the same stock on
+  // both sides and leave room for the kite to fly off its right edge.
+  const desired = m.mobile ? (0.86 * vp.width * CARD.height) / CARD.width : m.inspectCardPx / depth;
+  const constrained = desired > available;
+  const height = Math.min(desired, available) * depth;
   const s = (height * m.wpp) / CARD.height;
   const y = constrained || m.mobile ? ((bottom - top) / 2) * m.wpp * depth : 0.55;
   // Slightly above centre so the hint and the pills sit below the card.

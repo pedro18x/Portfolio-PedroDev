@@ -62,3 +62,16 @@ test("a short phone leaves the calendar above the buttons without covering the c
     expect(vp.height - foot - controls).toBeGreaterThan(10);
   }
 });
+
+test("the inspected phone card leaves a margin even at its closest resting depth", () => {
+  for (const vp of [
+    { width: 375, height: 812 },
+    { width: 430, height: 932 },
+  ]) {
+    const card = inspectPose(vp);
+    const depth = 1 - card.z / CAMERA.distance;
+    const width = (card.s * CARD.width) / worldPerPx(vp) / depth;
+    expect(width).toBeGreaterThan(vp.width * 0.82);
+    expect(width).toBeLessThanOrEqual(vp.width * 0.88);
+  }
+});
