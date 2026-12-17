@@ -4,8 +4,9 @@ import { useStore, useThree } from "@react-three/fiber";
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { artSrc, cards, reverseScene } from "@/lib/cards";
+import { ArtLoop } from "./art-loop";
 import { requestFirstImages } from "@/lib/pack/first-images";
-import { portraitCoast, textureDpr } from "@/lib/pack/layout";
+import { lowPowerDevice, portraitCoast, textureDpr } from "@/lib/pack/layout";
 import type { GithubSnapshot } from "@/lib/pack/github-card";
 import {
   drawArtMask,
@@ -35,11 +36,11 @@ export interface PouchTextures {
 /** Everything the cards need; drawn after the pack is on stage, a card at a time. */
 export interface CardTextures {
   /** Five small panels in one video frame, in collector order. */
-  fan: THREE.VideoTexture;
+  fan: ArtLoop;
   /** One image and GPU allocation, five differently cropped views. */
   coast: THREE.Texture[] | null;
   /** One looping, muted video per card (may still be loading). */
-  videos: THREE.VideoTexture[];
+  videos: ArtLoop[];
   /** The poster frame of each video: the art until the video has a frame. */
   posters: (THREE.Texture | null)[];
   /** White where the art shows through the front; the art plane's alpha map. */
@@ -325,51 +326,22 @@ export function usePackTextures(
       // Preview switch: ?loops=30 or ?loops=60 forces one cut, to compare them.
       const forced = new URLSearchParams(window.location.search).get("loops");
       const [refresh, images] = await Promise.all([period, first.posters]);
-      const quick = refresh < 10 && !window.matchMedia("(pointer: coarse)").matches;
       if (!alive) return bail();
-      const fast = forced === "60" || (forced !== "30" && quick);
-      const loop = () => {
-        const el = document.createElement("video");
-        el.muted = true;
-        el.loop = true;
-        el.playsInline = true;
-        // Playback is driven by visibility. In particular a sealed pack
-        // never preloads the five full-size loops or their JPEG posters.
-        el.preload = "none";
-        el.crossOrigin = "anonymous";
-        const t = new THREE.VideoTexture(el);
-        t.colorSpace = THREE.SRGBColorSpace;
-        t.minFilter = THREE.LinearMipmapLinearFilter;
-        t.magFilter = THREE.LinearFilter;
-        t.generateMipmaps = true;
-        t.anisotropy = Math.min(8, aniso);
-        return t;
-      };
-      const fan = loop();
-      // The hand shares this exact GPU texture. Each front supplies its
-      // own slice on uv1, leaving uv free for the print and cutout.
-      fan.channel = 1;
-      fan.image.src = "/art/cover-fan.mp4";
+      const touch =
+        lowPowerDevice() ||
+        navigator.maxTouchPoints > 0 ||
+        window.matchMedia("(any-pointer: coarse)").matches;
+      const fast = forced === "60" || (forced !== "30" && refresh < 10);
+      const fan = new ArtLoop("/art/cover-fan.mp4", undefined, touch, aniso);
+      // Each front supplies its own slice on uv1, leaving uv free for the print.
+      fan.texture.channel = 1;
       const videos = cards.map((c) => {
-        const t = loop();
-        const el = t.image as HTMLVideoElement;
         const src = artSrc(c.artAsset);
-        // VP9 first: H.264 re-renders every edge that moved when the loop
-        // restarts at its keyframe, a tick once a lap; VP9 adds none there.
-        for (const [type, url] of [
-          ["video/webm", fast ? src.webmFast : src.webm],
-          ["video/mp4", src.mp4],
-        ] as const) {
-          const source = document.createElement("source");
-          source.type = type;
-          source.src = url;
-          el.appendChild(source);
-        }
-        return t;
+        return new ArtLoop(src.mp4, fast ? src.webmFast : src.webm, touch, aniso);
       });
       if (process.env.NODE_ENV !== "production") {
-        (window as unknown as { __packVideos?: HTMLVideoElement[] }).__packVideos = videos.map(
-          (t) => t.image as HTMLVideoElement,
+        (window as unknown as { __packVideos?: HTMLVideoElement[] }).__packVideos = videos.flatMap(
+          (loop) => (loop.video ? [loop.video] : []),
         );
       }
       const posterTexture = (img: HTMLImageElement) => {
@@ -410,14 +382,8 @@ export function usePackTextures(
       kite?.dispose();
       if (pouchMade) Object.values(pouchMade).forEach((t) => t.dispose());
       if (cardsMade) {
-        [cardsMade.fan, ...cardsMade.videos].forEach((t) => {
-          const el = t.image as HTMLVideoElement;
-          el.pause();
-          el.removeAttribute("src");
-          el.replaceChildren();
-          el.load();
-          t.dispose();
-        });
+        cardsMade.fan.dispose();
+        cardsMade.videos.forEach((loop) => loop.dispose());
         cardsMade.posters.forEach((t) => t?.dispose());
         cardsMade.artMasks.forEach((t) => t.dispose());
         cardsMade.masks.forEach((m) => Object.values(m).forEach((t) => t?.dispose()));

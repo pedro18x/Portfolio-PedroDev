@@ -1079,52 +1079,31 @@ function SceneContent({
     [flatFace, bodies],
   );
 
-  // The strip already contains every illustration in card order. Keep it
-  // running through the tear and the hand, then decode just the selected
-  // card at full resolution. Reading, reduced motion and hidden tabs sleep.
+  // One decoder at a time. A phone can leave the strip asleep behind
+  // the sealed foil until the first pull. Back faces need no decoder.
   const face = state.phase === "inspecting" && state.side === "front" ? state.index : -1;
-  const showFan = ["sealed", "tearing", "opening", "hand"].includes(state.phase);
+  const fan = textures.cards?.fan;
+  const showFan =
+    (state.phase === "sealed" && fan?.video) ||
+    ["tearing", "opening", "hand"].includes(state.phase);
+  const playing = showFan ? fan : textures.cards?.videos[face];
   useEffect(() => {
-    const art = textures.cards;
-    if (!art) return;
-    const fan = art.fan.image as HTMLVideoElement;
     const connection = (navigator as Navigator & { connection?: { saveData?: boolean } })
       .connection;
+    if (!playing || reducedMotion || covered || connection?.saveData) return;
+    let stop: (() => void) | undefined;
     const onVisibility = () => {
-      const hidden = document.hidden || reducedMotion || covered || connection?.saveData;
-      if (hidden || !showFan) fan.pause();
-      else fan.play().catch(() => {});
-      art.videos.forEach((texture, i) => {
-        const video = texture.image as HTMLVideoElement;
-        if (hidden || i !== face) video.pause();
-        else video.play().catch(() => {});
-      });
-      if (!hidden) invalidate();
+      stop?.();
+      stop = document.hidden ? undefined : playing.start(invalidate);
+      if (!document.hidden) invalidate();
     };
     onVisibility();
     document.addEventListener("visibilitychange", onVisibility);
-    return () => document.removeEventListener("visibilitychange", onVisibility);
-  }, [textures.cards, showFan, face, reducedMotion, covered, invalidate]);
-
-  // Only one subscription to the shared video, even with five cards.
-  const playing = showFan ? textures.cards?.fan : textures.cards?.videos[face];
-  useEffect(() => {
-    const video = playing?.image as HTMLVideoElement | undefined;
-    if (!video || typeof video.requestVideoFrameCallback !== "function") return;
-    let request = 0;
-    const onFrame = () => {
-      if (!video.paused && video.readyState >= 2) invalidate();
-      request = video.requestVideoFrameCallback(onFrame);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      stop?.();
     };
-    request = video.requestVideoFrameCallback(onFrame);
-    return () => video.cancelVideoFrameCallback(request);
-  }, [playing, invalidate]);
-
-  useFrame(() => {
-    const v = playing?.image as HTMLVideoElement | undefined;
-    if (v && typeof v.requestVideoFrameCallback !== "function" && !v.paused && v.readyState >= 2)
-      invalidate();
-  });
+  }, [playing, reducedMotion, covered, invalidate]);
 
   const picked = state.phase === "inspecting" ? state.index : -1;
   useEffect(() => {
@@ -1136,14 +1115,14 @@ function SceneContent({
   useEffect(() => {
     if (face < 0 || !textures.cards || covered) return;
     const t = textures.cards.posters[face];
-    const video = textures.cards.videos[face].image as HTMLVideoElement;
-    if (!t || (t.image as HTMLImageElement).width > 420 || video.readyState >= 2) return;
+    const video = textures.cards.videos[face];
+    if (!t || (t.image as HTMLImageElement).width > 420 || video.ready) return;
     const img = new Image();
     const timer = setTimeout(
       () => {
-        if (video.readyState >= 2) return;
+        if (video.ready) return;
         img.onload = () => {
-          if (video.readyState >= 2) return;
+          if (video.ready) return;
           t.dispose();
           t.image = img;
           t.needsUpdate = true;
@@ -2470,7 +2449,7 @@ function SceneContent({
         rig={rig}
         textures={textures.pouch}
         env={studios.pouch}
-        fan={textures.cards?.fan ?? null}
+        fan={textures.cards?.fan.texture ?? null}
         onStripDown={onStripDown}
         onStripMove={onStripMove}
         onStripUp={onStripUp}

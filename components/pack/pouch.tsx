@@ -27,7 +27,7 @@ interface PouchProps {
   /** The bright studio the foil reflects (the cards keep their own). */
   env: THREE.Texture | null;
   /** One small video. Each of the five printed panels samples its own slice. */
-  fan: THREE.VideoTexture | null;
+  fan: THREE.Texture | null;
   onStripDown: (e: ThreeEvent<PointerEvent>) => void;
   onStripMove: (e: ThreeEvent<PointerEvent>) => void;
   onStripUp: (e: ThreeEvent<PointerEvent>) => void;

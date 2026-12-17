@@ -32,11 +32,23 @@ test("an open card keeps only sound in the header and the list stays accessible 
   await expect(list).toBeFocused();
 });
 
-test("artwork pauses for reduced motion and the text view, then resumes", async ({ page }) => {
+test("artwork pauses for reduced motion and the text view, then resumes", async ({
+  page,
+  isMobile,
+}) => {
   // Observe real video elements in production, without relying on dev inspection hooks.
   await page.addInitScript(() => {
     const videos: HTMLVideoElement[] = [];
-    Object.assign(window, { visitorVideos: videos });
+    // Touch uses a frame decoder and never plays a media element.
+    const live = new Set<VideoDecoder>();
+    if (typeof VideoDecoder !== "undefined") {
+      const decode = VideoDecoder.prototype.decode;
+      VideoDecoder.prototype.decode = function (chunk) {
+        live.add(this);
+        return decode.call(this, chunk);
+      };
+    }
+    Object.assign(window, { visitorVideos: videos, live });
     const create = document.createElement.bind(document);
     document.createElement = ((name: string, options?: ElementCreationOptions) => {
       const el = create(name, options);
@@ -46,10 +58,18 @@ test("artwork pauses for reduced motion and the text view, then resumes", async 
   });
   const playing = () =>
     page.evaluate(() => {
-      const videos = (window as unknown as { visitorVideos: HTMLVideoElement[] }).visitorVideos;
-      return videos
-        .filter((v) => !v.paused && v.readyState >= 2)
-        .map((v) => new URL(v.currentSrc).pathname);
+      const { visitorVideos, live } = window as unknown as {
+        visitorVideos: HTMLVideoElement[];
+        live: Set<VideoDecoder>;
+      };
+      return [
+        ...visitorVideos
+          .filter((v) => !v.paused && v.readyState >= 2)
+          .map((v) => new URL(v.currentSrc).pathname),
+        ...Array.from(live)
+          .filter((d) => d.state === "configured")
+          .map(() => "frames"),
+      ];
     });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/?card=learning");
@@ -59,13 +79,15 @@ test("artwork pauses for reduced motion and the text view, then resumes", async 
   // Reading the reverse and the list should both leave all loops asleep.
   await expect.poll(playing).toEqual([]);
   await page.getByRole("button", { name: "Turn back" }).click();
-  await expect.poll(playing).toEqual([expect.stringMatching(/lecture(-60)?\.(mp4|webm)$/)]);
+  await expect
+    .poll(playing)
+    .toEqual([isMobile ? "frames" : expect.stringMatching(/lecture(-60)?\.(mp4|webm)$/)]);
   await page.getByRole("button", { name: "Put back", exact: true }).click();
-  await expect.poll(playing).toEqual(["/art/cover-fan.mp4"]);
+  await expect.poll(playing).toEqual([isMobile ? "frames" : "/art/cover-fan.mp4"]);
   await page.getByRole("button", { name: "View as a list" }).click();
   await expect.poll(playing).toEqual([]);
   await page.getByRole("button", { name: "Back to the pack" }).click();
-  await expect.poll(playing).toEqual(["/art/cover-fan.mp4"]);
+  await expect.poll(playing).toEqual([isMobile ? "frames" : "/art/cover-fan.mp4"]);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect.poll(playing).toEqual([]);
 });
@@ -99,7 +121,7 @@ test("contact explains sending, validates, and preserves a failed message", asyn
   expect(requests).toBe(1);
 });
 
-test("the pack and hand share one loop until a card is picked up", async ({ page }) => {
+test("the pack and hand share one loop until a card is picked up", async ({ page, isMobile }) => {
   const media = new Set<string>();
   const illustrations = new Set<string>();
   page.on("request", (request) => {
@@ -112,12 +134,14 @@ test("the pack and hand share one loop until a card is picked up", async ({ page
     timeout: 30000,
   });
   await expect(page.locator(".pack-status a")).toHaveCount(0);
-  await expect.poll(() => [...media]).toEqual(["/art/cover-fan.mp4"]);
+  if (isMobile) expect([...media]).toEqual([]);
+  else await expect.poll(() => [...media]).toEqual(["/art/cover-fan.mp4"]);
   await page.getByRole("button", { name: "Open the pack" }).click();
   await expect(page.locator('main[data-phase="hand"]')).toBeVisible({ timeout: 15000 });
   expect([...media]).toEqual(["/art/cover-fan.mp4"]);
   expect([...illustrations]).toEqual([]);
-  await page.keyboard.press("Enter");
+  if (isMobile) await page.locator(".pack-pill-primary").tap();
+  else await page.keyboard.press("Enter");
   await expect
     .poll(() => [...illustrations])
     .toEqual([expect.stringMatching(/^\/backs\/interests(-m)?\.webp$/)]);

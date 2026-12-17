@@ -316,7 +316,7 @@ export function CardMesh({
   // link on, so the first loop to start finds it ready.
   const loopTwin = useMemo(() => {
     if (index !== 0) return null;
-    const loop = new THREE.VideoTexture(document.createElement("video"));
+    const loop = new THREE.VideoFrameTexture();
     loop.colorSpace = THREE.SRGBColorSpace;
     const twin = Object.assign(mats.art.clone(), { map: loop });
     finishFace(twin, false);
@@ -368,7 +368,7 @@ export function CardMesh({
     veilMat.needsUpdate = true;
     const art = mats.art;
     const win = artWindow(card);
-    const video = textures.videos[index];
+    const video = textures.videos[index].texture;
     fitVideo(video, win);
     const poster = textures.posters[index];
     if (poster) fitVideo(poster, win);
@@ -398,11 +398,11 @@ export function CardMesh({
       ctx.clearRect(0, 0, width, height);
       ctx.imageSmoothingQuality = "high";
       const frame = art.map;
-      const strip = frame === textures.fan;
+      const strip = frame === textures.fan.texture;
       if (frame) {
         const { repeat, offset } = video;
         ctx.drawImage(
-          frame.image as HTMLVideoElement | HTMLImageElement,
+          frame.image as HTMLVideoElement | HTMLImageElement | VideoFrame,
           (-(offset.x + (strip ? index : 0)) * width) / repeat.x,
           ((offset.y + repeat.y - 1) * height) / repeat.y,
           ((strip ? SET_SIZE : 1) * width) / repeat.x,
@@ -451,26 +451,25 @@ export function CardMesh({
   useEffect(() => {
     if (!textures) return;
     const { fan, videos, posters } = textures;
-    const strip = fan.image as HTMLVideoElement;
-    const large = videos[index].image as HTMLVideoElement;
+    const large = videos[index];
     const update = () => {
       const next =
-        onTop && large.readyState >= 2
-          ? videos[index]
-          : strip.readyState >= 2 && !(onTop && reducedMotion)
-            ? fan
-            : posters[index];
+        onTop && large.ready
+          ? large.texture
+          : fan.ready && !(onTop && (reducedMotion || !large.video))
+            ? fan.texture
+            : (posters[index] ?? (fan.ready ? fan.texture : null));
       if (mats.art.map === next) return;
       mats.art.map = next;
       mats.art.needsUpdate = true;
       invalidate();
     };
     update();
-    strip.addEventListener("loadeddata", update);
-    large.addEventListener("loadeddata", update);
+    fan.events.addEventListener("loadeddata", update);
+    large.events.addEventListener("loadeddata", update);
     return () => {
-      strip.removeEventListener("loadeddata", update);
-      large.removeEventListener("loadeddata", update);
+      fan.events.removeEventListener("loadeddata", update);
+      large.events.removeEventListener("loadeddata", update);
     };
   }, [textures, index, onTop, reducedMotion, mats, invalidate]);
 
