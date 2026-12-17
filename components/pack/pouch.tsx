@@ -48,6 +48,30 @@ const ORIGIN = new THREE.Vector3();
 /** Poster to live art in a cover panel: a short colour cross-fade, not a cut. */
 const ART_FADE = 0.4; // s
 
+// A 4 × 4 press sheet. The bottom half of the alpha range keeps sky
+// colour under the hand, the upper half is the thumb's holdout mask.
+const palmShader = `
+uniform sampler2D uPalm;
+uniform vec2 uFrame;
+vec2 palmCoords(vec2 uv){
+  return (uv * vec2(560.,800.) - vec2(56.,264.)) / vec2(448.,352.);
+}
+vec4 impression(vec2 p){
+  return texture2D(uPalm, uFrame + clamp(p,0.003,0.997)*0.25);
+}
+`;
+
+const thumbShader = `
+${palmShader}
+varying vec2 vPrint;
+void main(){
+  vec2 p=palmCoords(vPrint);
+  if (any(lessThan(p,vec2(0.))) || any(greaterThan(p,vec2(1.)))) discard;
+  vec4 ink = impression(p);
+  gl_FragColor = vec4(ink.rgb,clamp((ink.a - 128./255.) * 255./127.,0.,1.));
+  #include <colorspace_fragment>
+}`;
+
 /**
  * The cover's live art, one block per panel, front to back: the first panel
  * that holds the point draws its card's frame there (rotated into the
@@ -74,7 +98,13 @@ const coverShader = (): string => {
   const front = Array.from({ length: n }, (_, i) => n - 1 - i);
   return `#include <map_fragment>
 #if defined( USE_MAP ) && defined( USE_IRIDESCENCEMAP )
-if ( uCoverOn > 0.0 ) {
+if (uGiving) {
+  vec2 p = palmCoords(vMapUv);
+  if (all(greaterThan(p,vec2(0.))) && all(lessThan(p,vec2(1.)))) {
+    vec2 edge = smoothstep(vec2(0.), vec2(0.02), min(p,1.-p));
+    diffuseColor.rgb = mix(diffuseColor.rgb, impression(p).rgb*0.515, edge.x*edge.y);
+  }
+} else if ( uCoverOn > 0.0 ) {
   float win = texture2D( iridescenceMap, vIridescenceMapUv ).b;
   vec2 p = vec2( vMapUv.x * 560.0, ( 1.0 - vMapUv.y ) * 800.0 );
   ${front.map(panel).join("")}
@@ -417,6 +447,7 @@ export function Pouch({
   const root = useRef<THREE.Group>(null);
   const withdrawGroup = useRef<THREE.Group>(null);
   const stripGroup = useRef<THREE.Group>(null);
+  const thumb = useRef<THREE.Group>(null);
   const glow = useRef<THREE.Mesh>(null);
 
   // Decided once: the grids are built for the device this scene opened on.
@@ -550,6 +581,9 @@ export function Pouch({
       },
       uFan: { value: null },
       uCoverOn: { value: 0 },
+      uPalm: { value: null },
+      uFrame: { value: new THREE.Vector2() },
+      uGiving: { value: false },
     };
     return u;
   }, []);
@@ -564,6 +598,8 @@ export function Pouch({
           "#include <common>",
           `#include <common>
 uniform sampler2D uFan;
+${palmShader}
+uniform bool uGiving;
 uniform vec4 uCoverA[ ${n} ];
 uniform vec3 uCoverB[ ${n} ];
 uniform vec4 uCoverCrop[ ${n} ];
@@ -613,6 +649,7 @@ uniform float uCoverOn;`,
 
   useEffect(() => {
     if (!textures) return;
+
     const sides: [THREE.MeshPhysicalMaterial, THREE.Texture, THREE.Texture, THREE.Texture][] = [
       [mats.front, textures.map, textures.surface, textures.film],
       [mats.strip, textures.map, textures.surface, textures.film],
@@ -654,6 +691,22 @@ uniform float uCoverOn;`,
     invalidate();
     return () => mirrored.forEach((t) => t.dispose());
   }, [textures, mats, invalidate]);
+
+  useEffect(() => {
+    if (!textures) return;
+    let alive = true;
+    const sheet = new THREE.TextureLoader().load("/art/hand-release.webp", () => {
+      if (!alive) return;
+      sheet.colorSpace = THREE.SRGBColorSpace;
+      coverUniforms.uPalm.value = sheet;
+      invalidate();
+    });
+    return () => {
+      alive = false;
+      coverUniforms.uPalm.value = null;
+      sheet.dispose();
+    };
+  }, [textures, coverUniforms, invalidate]);
 
   useEffect(() => {
     for (const m of [mats.front, mats.back, mats.strip, mats.stripBack, mats.inner]) {
@@ -868,6 +921,15 @@ uniform float uCoverOn;`,
       g.position.set(-W / 2 + p * W, tearY + 0.1, 0.45);
     }
 
+    // Same registration on both passes, even as the foil curls or reverses.
+    const giving = rig.transfer > 0 && !!coverUniforms.uPalm.value;
+    coverUniforms.uGiving.value = giving;
+    if (thumb.current) thumb.current.visible = giving;
+    if (giving) {
+      const cel = Math.round(15 * smooth((rig.transfer - 0.35) / 0.43));
+      coverUniforms.uFrame.value.set((cel % 4) / 4, (3 - Math.floor(cel / 4)) / 4);
+    }
+
     // The empty wrapper slides down off the stack, then tips away.
     const wg = withdrawGroup.current;
     if (wg) {
@@ -878,7 +940,7 @@ uniform float uCoverOn;`,
       // frame by w = 1, where it is hidden. 17.2 = the drop at w = 1, pack cm.
       const reach = Math.max(1, (8.2 / Math.max(0.1, rig.pack.s) + tearY) / 17.2);
       wg.position.set(0.4 * tip, -(2.2 * w + 15 * w * w) * reach, -0.4 * tip);
-      wg.rotation.set(0.5 * tip, 0, 0.22 * tip);
+      wg.rotation.set(0.5 * tip, 0, 0.22 * tip - 0.105 * Math.sin(Math.PI * rig.transfer));
       // An unbroken lid rides with the wrapper (a put-away brings them back
       // together); at rest and through a tear this is the identity.
       if (sg && !baked.current) {
@@ -940,6 +1002,23 @@ uniform float uCoverOn;`,
           >
             <boxGeometry args={[W, H, 0.6]} />
           </mesh>
+          <group ref={thumb} renderOrder={4}>
+            <mesh geometry={geo.front.geo} raycast={() => {}}>
+              <shaderMaterial
+                uniforms={coverUniforms}
+                vertexShader={`varying vec2 vPrint;
+                  void main() {
+                    vPrint = uv;
+                    gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.);
+                  }`}
+                fragmentShader={thumbShader}
+                transparent
+                depthWrite={false}
+                depthTest={false}
+                toneMapped={false}
+              />
+            </mesh>
+          </group>
           <mesh geometry={geo.front.geo} material={mats.front} castShadow receiveShadow />
           <mesh geometry={geo.front.geo} material={mats.inner} receiveShadow />
           <mesh geometry={geo.back.geo} material={mats.back} castShadow receiveShadow />

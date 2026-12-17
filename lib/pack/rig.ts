@@ -112,6 +112,8 @@ export interface Rig {
   tear: TearRig;
   /** 0..1 pouch withdrawing away from the cards. */
   withdraw: number;
+  /** Zero while printed. The five meshes replace the ink together as the seal opens. */
+  transfer: number;
   /** 0..1 the pack giving under the stack as it lands back inside (PUT_AWAY.give). Boxed so GSAP can tween it. */
   give: { v: number };
   /**
@@ -216,6 +218,7 @@ export function createRig(count: number): Rig {
     packReturn: null,
     tear: createTear(),
     withdraw: 0,
+    transfer: 0,
     give: { v: 0 },
     resealing: false,
     shadowSoft: 0,

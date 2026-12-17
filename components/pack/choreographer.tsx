@@ -12,10 +12,10 @@ import {
   liftAlong,
   openingFanPose,
   packPose,
-  packUp,
+  givePose,
   recededPose,
   stackPose,
-  wideDealPose,
+  dealFromPalm,
   zoomPose,
   type Pose,
   type Viewport,
@@ -212,6 +212,7 @@ export function Choreographer({
       rig.pouchOpacity = 0;
       const t = rig.tear;
       t.holding = false;
+      rig.transfer = 0;
       t.autoRun = false;
       t.handTarget = { x: TEAR.handEnd.x, y: tearY + TEAR.handEnd.y, z: TEAR.handEnd.z };
       t.hand = { ...t.handTarget };
@@ -224,6 +225,7 @@ export function Choreographer({
     const restRig = () => {
       const t = rig.tear;
       t.holding = false;
+      rig.transfer = 0;
       t.autoRun = false;
       t.handTarget = handRest();
       t.hand = handRest();
@@ -652,6 +654,7 @@ export function Choreographer({
           t.hand = handRest();
         }
         if (reducedMotion) {
+          rig.transfer = 0;
           // One short, clear transition to the collection: no ceremony. A
           // pack that was spun comes back to the front as it fades instead
           // of jumping there, and the stack sets off from where it sits in
@@ -781,38 +784,27 @@ export function Choreographer({
         timeline.to(t, { edge: 0.3, duration: 0.5, ease: "power2.out" }, "free+=0.1");
         timeline.to(t, { flight: 1, duration: TIMING.flight, ease: "none" }, "free");
         timeline.to(t, { mouth: 1, duration: TIMING.mouth, ease: "power2.out" }, "free+=0.05");
-        // The stack takes the hand's depth order while the pouch still hides
-        // it, once nothing else places it (a settle places it every frame).
+        // The real cards take over the five printed rectangles at once.
+        // Hold the lower corner of the sunset under the thumb through the
+        // first half of the lift. An interrupted settle must finish first.
         const freeAt = timeline.labels.free;
-        rig.cards.forEach((c, i) => {
-          const step = restack(i);
-          if (step.x || step.z)
-            timeline.set(
-              c,
-              { x: `+=${step.x}`, z: `+=${step.z}` },
-              resume ? Math.max(freeAt, settleLeft) : "free",
-            );
-        });
-        // The stack slides up through the mouth along the pouch's own axis, top card first.
         timeline.addLabel("rise", Math.max(freeAt + TIMING.riseDelay, resume ? settleLeft : 0));
-        const up = packUp(pack);
-        const outBy = TIMING.liftOut * pack.s;
-        rig.cards.forEach((c, i) => {
-          const sp = stackPose(slot[i], pack);
-          const at = `rise+=${TIMING.riseStagger * (front - slot[i])}`;
-          timeline.to(
-            c,
-            {
-              x: sp.x + up.x * outBy,
-              y: sp.y + up.y * outBy,
-              z: sp.z + up.z * outBy,
-              duration: TIMING.rise,
-              // Out of the mouth at speed: the start of the rise is hidden in the pouch.
-              ease: "power2.out",
+        const lift = { u: 0 };
+        timeline.to(
+          lift,
+          {
+            u: 1,
+            duration: 0.89,
+            ease: "none",
+            onUpdate: () => {
+              if (lift.u <= 0) return;
+              rig.transfer = lift.u;
+              rig.cards.forEach((card, i) => set(card, givePose(pack, i, lift.u)));
+              invalidate();
             },
-            at,
-          );
-        });
+          },
+          Math.max(freeAt + 0.075, resume ? settleLeft : 0),
+        );
         // Split the separation between the stack and the foil. The top card
         // stays in frame as the wrapper accelerates off its lower edge.
         timeline.addLabel("drop", `rise+=${TIMING.dropAfterRise}`);
@@ -845,7 +837,7 @@ export function Choreographer({
                   rig.cards[i],
                   mobile
                     ? gatherPose(from, fan[i], pack, spread.u, spread.u, 0)
-                    : wideDealPose(from, fan[i], pack, i, spread.u),
+                    : dealFromPalm(from, fan[i], pack, i, spread.u),
                 ),
               );
               invalidate();
@@ -876,6 +868,7 @@ export function Choreographer({
       }
 
       case "hand": {
+        rig.transfer = 0;
         foldTurns(() => 0);
         rig.cards.forEach((_, i) => timeline.to(rig.opacity[i], { v: 1, duration: d(0.3) }, 0));
         const fromInspect = from?.phase === "inspecting" ? from.index : null;

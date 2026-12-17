@@ -14,7 +14,7 @@ import {
   depthOrder,
   gatherPose,
   packPose,
-  packUp,
+  givePose,
   stackPose,
   type Pose,
   type Viewport,
@@ -110,11 +110,11 @@ export const putAwayMarks = (): PutAway["marks"] => beats().marks;
 export function planPutAway(rig: Rig, vp: Viewport, from: Pose[]): PutAway {
   const P = PUT_AWAY;
   const pack = packPose(vp);
-  const up = packUp(pack);
+
   // The stack keeps the order the cards lie in now, so no two trade places
   // on the way; they take their own places once the pack is shut over them.
   const slot = depthOrder(from, pack);
-  const seat = from.map((_, i) => stackPose(slot[i], pack));
+  const fan = from.map((_, i) => givePose(pack, i, 1));
   const home = from.map((_, i) => stackPose(i, pack));
   const flip = rig.flip.map((f) => f.v);
   const grab = rig.grab.map((g) => g.v);
@@ -133,23 +133,22 @@ export function planPutAway(rig: Rig, vp: Viewport, from: Pose[]): PutAway {
     rig.withdraw = (1 - rise) * (1 - rise);
     rig.pouchOpacity = 1;
 
-    // The stack: gathered above its place, then in through the mouth.
-    const above = P.above * pack.s * (1 - span(time, P.slideAt, P.slide) ** P.slidePower);
+    // The palm comes back up under the real cards. The centre print
+    // settles last, then both thumb and cards become ink on the same frame.
+    const slide = span(time, P.slideAt, P.slide);
+    rig.transfer = 1 - slide;
     const turn = gathered(span(time, 0, P.turn));
     const depth = gathered(span(time, 0, P.gather));
     const faced = 1 - inOut2(span(time, 0, P.face));
     const shown = out3(span(time, 0, P.show));
-    const shut = time >= whole;
     for (let i = 0; i < from.length; i++) {
-      const place = shut ? home[i] : seat[i];
-      const to = {
-        ...place,
-        x: place.x + up.x * above,
-        y: place.y + up.y * above,
-        z: place.z + up.z * above,
-      };
       const u = gathered(span(time, 0, P.gather + slot[i] * P.stagger));
-      Object.assign(rig.cards[i], gatherPose(from[i], to, pack, u, turn, 0, depth));
+      const target = i === 2 ? 1 - slide : 1 - sineOut(slide);
+      const to = slide ? givePose(pack, i, target) : fan[i];
+      Object.assign(
+        rig.cards[i],
+        slide === 1 ? home[i] : gatherPose(from[i], to, pack, u, turn, 0, depth),
+      );
       // A card held turned, or set aside and dimmed, comes back as it travels.
       rig.flip[i].v = flip[i] * faced;
       rig.grab[i].v = grab[i] * faced;

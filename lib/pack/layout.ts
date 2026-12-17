@@ -164,6 +164,42 @@ const unturn = ([x, y, z]: Vec, rx: number, ry: number): Vec => {
 };
 const mix = (a: number, b: number, t: number): number => a + (b - a) * t;
 
+const easeSpan = (x: number, start: number, end: number) => {
+  const t = Math.max(0, Math.min(1, (x - start) / (end - start)));
+  return t * t * (3 - 2 * t);
+};
+
+/**
+ * The same five objects from the moment the cover lifts. The outside prints
+ * catch the air first, with 03 pinned until the paper has almost doubled in
+ * size. Positions are in the print's 80 units/cm, then turned with the foil.
+ */
+export function givePose(pack: Pose, i: number, u: number): Pose {
+  const d = i - 2;
+  const edge = Math.abs(d);
+  const grow = easeSpan(u, 0.12 - edge * 0.06, 0.73 - edge * 0.09);
+  const clear = easeSpan(u, 0.44, 1);
+  const spread = easeSpan(u, 0, 0.62);
+  const angle = d * mix(Math.PI / 20, 0.322, spread);
+  const width = mix(2.17, edge ? 4.14 : 4.62, grow);
+  const x = d * mix(0.608, 1.65, spread);
+  const y = 1.19 - (edge === 2 ? 0.345 : edge * 0.199) + grow * (0.77 - 0.32 * edge) + clear * 0.94;
+  const rank = [1, 3, 4, 2, 0][i];
+  const z = 0.29 + 0.052 * rank + 1.08 * easeSpan(u, 0, 0.72);
+  const cos = Math.cos(pack.rz),
+    sin = Math.sin(pack.rz);
+  const offset = turn([x * cos - y * sin, y * cos + x * sin, z], pack.rx, pack.ry);
+  return pose({
+    x: pack.x + offset[0] * pack.s,
+    y: pack.y + offset[1] * pack.s,
+    z: pack.z + offset[2] * pack.s,
+    rx: pack.rx,
+    ry: pack.ry,
+    rz: pack.rz - angle,
+    s: (width * pack.s) / CARD.width,
+  });
+}
+
 /** World direction of a pack's own +y: the way out of its mouth. */
 export function packUp(packP: Pose): { x: number; y: number; z: number } {
   const [x, y, z] = turn([-Math.sin(packP.rz), Math.cos(packP.rz), 0], packP.rx, packP.ry);
@@ -223,6 +259,31 @@ export function gatherPose(
     rz: mix(from.rz, to.rz, r),
     s: mix(from.s, to.s, u),
   });
+}
+
+/** A single clear beat between the centre-led fan and a left-to-right deal.
+ * Separate the edges before swapping their depth, then tuck them together. */
+export function dealFromPalm(from: Pose, to: Pose, pack: Pose, i: number, t: number): Pose {
+  const out = easeSpan(t, 0, 0.7);
+  const tuck = easeSpan(t, 0.59, 1);
+  const slot = i - 2;
+  const target = {
+    ...to,
+    x: slot * to.s * CARD.width * 0.98,
+    rz: slot * -0.045,
+    s: to.s * 0.84,
+    y: to.y + 0.27 - 0.08 * slot * slot,
+  };
+  const start = gatherPose(
+    from,
+    target,
+    pack,
+    out,
+    easeSpan(t, 0, 0.58),
+    0,
+    easeSpan(t, 0.64, 0.78),
+  );
+  return gatherPose(start, to, pack, tuck, tuck, 0);
 }
 
 /** Degrees a phone's card leans `a` places from the focus (a fraction while a finger drags). */

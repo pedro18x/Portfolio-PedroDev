@@ -162,7 +162,31 @@ function frontMaterial(card: Card, shine: Rig["shine"]): THREE.MeshPhysicalMater
  * The art plane: the video is always unlit so it never blows out. Holographic
  * cards get a thin foil laminate on top of it (see foilMaterial).
  */
-function artMaterial(shine: Rig["shine"]): THREE.MeshBasicMaterial {
+function printToCard(m: THREE.MeshBasicMaterial, lift: THREE.Vector3) {
+  const finish = m.onBeforeCompile;
+  m.onBeforeCompile = (shader, renderer) => {
+    finish(shader, renderer);
+    shader.uniforms.uLift = { value: lift };
+    shader.fragmentShader =
+      "uniform vec3 uLift;\n" +
+      shader.fragmentShader
+        .replace(
+          "#include <map_fragment>",
+          `
+        vec2 panel = vec2(uLift.y + vAlphaMapUv.x * uLift.z, vAlphaMapUv.y);
+        ${THREE.ShaderChunk.map_fragment.replace("vMapUv", "mix(panel,vMapUv,uLift.x)")}`,
+        )
+        .replace(
+          "#include <alphamap_fragment>",
+          `
+        diffuseColor.a *= mix(1., texture2D(alphaMap, vAlphaMapUv).g,
+          smoothstep(0.78,1.,uLift.x));`,
+        );
+  };
+  m.customProgramCacheKey = () => "card-lift";
+}
+
+function artMaterial(shine: Rig["shine"], lift: THREE.Vector3): THREE.MeshBasicMaterial {
   const { print, mask } = standIn();
   const m = new THREE.MeshBasicMaterial({
     color: "#d9ded6",
@@ -172,6 +196,7 @@ function artMaterial(shine: Rig["shine"]): THREE.MeshBasicMaterial {
     alphaMap: mask,
   });
   finishFace(m, false, shine);
+  printToCard(m, lift);
   return m;
 }
 
@@ -287,6 +312,7 @@ export function CardMesh({
   const gl = useThree((s) => s.gl);
   const camera = useThree((s) => s.camera);
   const scene = useThree((s) => s.scene);
+  const lift = useMemo(() => new THREE.Vector3(1, 0, 1), []);
   const mats = useMemo(
     () => ({
       front: frontMaterial(card, rig.shine),
@@ -302,10 +328,10 @@ export function CardMesh({
         return m;
       })(),
       edge: new THREE.MeshStandardMaterial({ color: "#c9cbc0", roughness: 0.85, metalness: 0 }),
-      art: artMaterial(rig.shine),
+      art: artMaterial(rig.shine, lift),
       foil: foilMaterial(card),
     }),
-    [card, rig],
+    [card, rig, lift],
   );
   useEffect(() => () => Object.values(mats).forEach((m) => m?.dispose()), [mats]);
   // The art changes hands from its poster to its loop, and a material that
@@ -318,8 +344,9 @@ export function CardMesh({
     loop.colorSpace = THREE.SRGBColorSpace;
     const twin = Object.assign(mats.art.clone(), { map: loop });
     finishFace(twin, false);
+    printToCard(twin, lift);
     return twin;
-  }, [mats, index]);
+  }, [mats, index, lift]);
   useEffect(
     () => () => {
       loopTwin?.map?.dispose();
@@ -352,7 +379,7 @@ export function CardMesh({
     if (process.env.NODE_ENV === "production") return;
     const w = window as unknown as { __packMats?: Record<number, unknown> };
     (w.__packMats ??= {})[index] = mats;
-  }, [mats, index]);
+  }, [mats, index, lift]);
 
   useEffect(() => {
     if (!textures) return;
@@ -516,6 +543,14 @@ export function CardMesh({
       if (mats.foil) mats.foil.opacity = o;
     }
     if (!textures) return;
+    // Slide the full-bleed cover crop into the art window before the
+    // border closes. Either the five-up movie or a single poster can be live.
+    const t = rig.transfer;
+    const margin = t > 0 ? THREE.MathUtils.smoothstep(t, 0.025, 0.32) : 1;
+    const strip = mats.art.map === textures.fan;
+    lift.set(margin, strip ? index / SET_SIZE : 0, strip ? 1 / SET_SIZE : 1);
+    mats.front.opacity = o * margin;
+    if (mats.foil) mats.foil.opacity = o * margin;
     // A slow or missing illustration must never leave objects floating on
     // bare paper. A late image invalidates the scene when it lands.
     if (inkLayer.current) inkLayer.current.visible = !!textures.backs[index].userData.hasScene;
