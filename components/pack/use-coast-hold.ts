@@ -92,16 +92,6 @@ export function useCoastHold(rig: Rig, active: boolean, timeline: RefObject<gsap
       breeze.x = breeze.y = breeze.time = 0;
       return;
     }
-    if (
-      grip.id !== -1 &&
-      !grip.held &&
-      rig.transfer >= 0.528 &&
-      rig.transfer <= 0.58 &&
-      !timeline.current?.paused()
-    ) {
-      grip.held = true;
-      timeline.current?.pause();
-    }
     if (!grip.held && !breeze.time) return;
     const k = 1 - Math.exp(-Math.min(dt, 0.05) * (grip.held ? 10 : 23));
     if (grip.held) breeze.time += dt;
@@ -109,4 +99,5 @@ export function useCoastHold(rig: Rig, active: boolean, timeline: RefObject<gsap
     breeze.y += ((grip.held ? grip.y : 0) - breeze.y) * k;
     invalidate();
   }, -1);
+  return input;
 }

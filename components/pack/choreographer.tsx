@@ -32,7 +32,7 @@ import {
   settleEntrance,
   type EntranceBeat,
 } from "@/lib/pack/entrance";
-import { COAST, openingAt, pullSeal, sealRelease } from "@/lib/pack/opening";
+import { COAST, coastHoldAt, openingAt, pullSeal, sealRelease } from "@/lib/pack/opening";
 import { planPutAway, type PutAway } from "@/lib/pack/put-away";
 import type { PackEvent, PackState } from "@/lib/pack/state";
 import { cards } from "@/lib/cards";
@@ -167,7 +167,7 @@ export function Choreographer({
     const timeline = tl.current;
     if (timeline?.parent && timeline.isActive()) invalidate();
   });
-  useCoastHold(rig, state.phase === "opening" && !reducedMotion, tl);
+  const grip = useCoastHold(rig, state.phase === "opening" && !reducedMotion, tl);
   /** How long the opening scene's early settle runs on `tl` (0: none). */
   const settleFor = useRef(0);
   /** The put-away still playing, if one is: a change that cuts into it decides what becomes of it. */
@@ -888,6 +888,7 @@ export function Choreographer({
         if (coast) {
           const start = timeline.labels.rise;
           const duration = COAST.duration;
+          let previous = 0;
           timeline.to(
             spread,
             {
@@ -895,7 +896,17 @@ export function Choreographer({
               duration,
               ease: "none",
               onUpdate: () => {
-                const seconds = spread.u * duration;
+                let seconds = spread.u * duration;
+                // Catch the grip before drawing or sounding a later beat.
+                if (grip.current.id !== -1 && !grip.current.held && !timeline.paused()) {
+                  const at = coastHoldAt(previous, seconds);
+                  if (at !== null) {
+                    grip.current.held = true;
+                    seconds = at;
+                    timeline.pause(start + at, true);
+                  }
+                }
+                previous = seconds;
                 rig.transfer = openingAt(seconds);
                 rig.cardsInPack = seconds < COAST.clear;
                 const frame = vpRef.current;
@@ -1169,7 +1180,7 @@ export function Choreographer({
     return () => {
       timeline.kill();
     };
-  }, [state, rig, dispatch, invalidate, reducedMotion, willArrive, onBeat]);
+  }, [state, rig, dispatch, invalidate, reducedMotion, willArrive, onBeat, grip]);
 
   // Resize: re-lay out the current phase instantly.
   useEffect(() => {

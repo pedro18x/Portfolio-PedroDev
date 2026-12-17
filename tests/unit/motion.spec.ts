@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import * as THREE from "three";
 import { createPouchGeometry, deformStrip } from "../../lib/pack/pouch-geometry";
-import { COAST, openingAt, pullSeal, sealRelease } from "../../lib/pack/opening";
+import { COAST, coastHoldAt, openingAt, pullSeal, sealRelease } from "../../lib/pack/opening";
 import { planPutAway } from "../../lib/pack/put-away";
 import { createRig, handRest } from "../../lib/pack/rig";
 import { applyEntrance, finishEntrance, primeEntrance } from "../../lib/pack/entrance";
@@ -51,6 +51,14 @@ test.describe("motion continuity", () => {
       }
       expect(aligned / fps).toBeGreaterThanOrEqual(0.4);
     }
+  });
+
+  test("a grip survives a missed sky frame without rewinding a late press", () => {
+    expect(coastHoldAt(0, COAST.aligned)).toBeNull();
+    expect(coastHoldAt(COAST.aligned, COAST.gather + 0.01)).toBe(COAST.hold);
+    const late = COAST.gather - 0.01;
+    expect(coastHoldAt(late, COAST.gather + 0.1)).toBe(late);
+    expect(coastHoldAt(COAST.gather + 0.01, COAST.duration)).toBeNull();
   });
 
   test("the fan closes face up and keeps its stacking order as the pouch catches it", () => {

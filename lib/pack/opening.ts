@@ -31,10 +31,18 @@ export const COAST = {
   fall: (TIMING.coast.drop + 0.225 / outward) / 2,
   clear: 0.225 / outward,
   aligned: spread,
+  hold: spread + sky * 0.35,
   gather: spread + sky,
   riffle: spread + sky + deal - (1 - 0.735) / intoHand,
   duration: spread + sky + deal,
 };
+
+// A slow frame can cross the whole hold window. Stop at the first
+// eligible instant in the interval, never before the last frame shown.
+export function coastHoldAt(previous: number, next: number) {
+  if (next < COAST.hold || previous > COAST.gather) return null;
+  return Math.max(previous, COAST.hold);
+}
 
 export function openingAt(seconds: number): number {
   if (seconds <= 0) return 0;
