@@ -526,9 +526,9 @@ export function CardMesh({
       }
       if (mats.foil) mats.foil.opacity = o;
     }
-    if (landscape && rig.transfer > 0 && Math.cos(rig.cards[index].ry) < 0) {
-      // The same reverse mesh turns from landscape into a normal card.
-      // Never crossfade this temporary print into the calendar or its veil.
+    if (landscape && rig.transfer > 0) {
+      // Keep the coast until the hand takes over. Perspective can still
+      // show the far edge of a back past a quarter turn in world space.
       mats.back.map = landscape;
       if (inkLayer.current) inkLayer.current.visible = false;
       if (veil.current) veil.current.visible = false;

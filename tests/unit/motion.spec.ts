@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import * as THREE from "three";
+import { OBB } from "three/addons/math/OBB.js";
 import { createPouchGeometry, deformStrip } from "../../lib/pack/pouch-geometry";
 import { COAST, coastHoldAt, openingAt, pullSeal, sealRelease } from "../../lib/pack/opening";
 import { planPutAway } from "../../lib/pack/put-away";
@@ -282,6 +283,7 @@ test.describe("the coast folded into the print", () => {
   for (const [width, height] of [
     [320, 568],
     [375, 812],
+    [568, 320],
     [768, 1024],
     [844, 390],
     [1280, 800],
@@ -309,6 +311,32 @@ test.describe("the coast folded into the print", () => {
       for (const [i, p] of at(1).entries()) {
         for (const key of Object.keys(p) as (keyof typeof p)[]) {
           expect(p[key]).toBeCloseTo(hand[i][key], 6);
+        }
+      }
+    });
+
+    test(`${width}px turns each sheet clear of its neighbours`, () => {
+      // A crossing can last less than one refresh. Sample the actual opening
+      // clock, including the acceleration out of the hold, at 4 ms intervals.
+      for (let ms = 0; ms < TIMING.coast.deal * 1000; ms += 4) {
+        const cards = at(openingAt(COAST.gather + ms / 1000));
+        const stock = cards.map(({ x, y, z, rx, ry, rz, s }) => {
+          const rotation = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(rx, ry, rz));
+          return new OBB(
+            new THREE.Vector3(x, y, z),
+            new THREE.Vector3(CARD.width, CARD.height, CARD.thickness).multiplyScalar(s / 2),
+            new THREE.Matrix3().setFromMatrix4(rotation),
+          );
+        });
+        for (let i = 0; i < cards.length; i++) {
+          for (let j = i + 1; j < cards.length; j++) {
+            // Once both sheets are face up, the hand deliberately packs
+            // the slightly exaggerated edge meshes closer than their thickness.
+            if (cards[i].ry === 0 && cards[j].ry === 0) continue;
+            if (stock[i].intersectsOBB(stock[j])) {
+              throw new Error(`Cards ${i + 1} and ${j + 1} crossed ${ms} ms into the deal`);
+            }
+          }
         }
       }
     });
@@ -341,6 +369,13 @@ test.describe("the coast folded into the print", () => {
       for (let frame = 60; frame <= 98; frame++) {
         const faces = at(frame / 100).filter((card) => Math.abs(Math.cos(card.ry)) >= 0.8);
         expect(faces.length).toBeGreaterThanOrEqual(1);
+      }
+      // As the kite turns edge-on, the face-up cards carry the picture.
+      for (let frame = 58; frame < 100; frame++) {
+        const cards = at(frame / 100);
+        if (Math.abs(Math.cos(cards[2].ry)) < 0.5) {
+          expect(cards.filter((card) => Math.cos(card.ry) > 0.8)).toHaveLength(4);
+        }
       }
     });
   }
