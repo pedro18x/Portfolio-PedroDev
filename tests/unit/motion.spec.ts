@@ -17,6 +17,7 @@ import {
   openingFanPose,
   packPose,
   packUp,
+  portraitCoast,
   stackPose,
   wideDealPose,
 } from "../../lib/pack/layout";
@@ -375,6 +376,11 @@ test.describe("the coast folded into the print", () => {
         const cards = at(frame / 100);
         if (Math.abs(Math.cos(cards[2].ry)) < 0.5) {
           expect(cards.filter((card) => Math.cos(card.ry) > 0.8)).toHaveLength(4);
+        }
+        // On wide screens the end cards used to collapse into the middle
+        // before dealing back out. Keep their centres two widths apart.
+        if (!isMobile(vp) && !portraitCoast(vp)) {
+          expect(cards[4].x - cards[0].x).toBeGreaterThan(2 * cards[0].s * CARD.width);
         }
       }
     });

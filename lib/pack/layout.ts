@@ -230,9 +230,8 @@ export function coastPose(vp: Viewport, pack: Pose, i: number, u: number, to: Po
 }
 
 /**
- * Fold the two sides behind 03, left then right. Each pair stays parallel
- * until it can spread into the hand. The tall print closes two rows while
- * the wide print closes five columns. Both arrive at the same turn.
+ * The figure turns last. A tall print or a narrow hand folds the sides
+ * behind it in parallel pairs. A wide ribbon can turn one sheet at a time.
  */
 function dealCoast(
   print: Pose,
@@ -269,6 +268,7 @@ function dealCoast(
     });
   }
 
+  if (!phone && !portrait) return turnRibbon(print, to, d, u);
   const side = Math.sign(d);
   const start = d < 0 ? 0.605 : 0.645;
   const roll = easeSpan(u, start, start + 0.17);
@@ -291,6 +291,37 @@ function dealCoast(
     ry,
     rz: to.rz * land,
     s: mix(print.s, to.s, phone ? land : close),
+  });
+}
+
+/**
+ * A wide panorama has enough room to deal from the ends towards 03.
+ * Bring each narrow edge alongside the next sheet as that sheet turns.
+ * Alternate over and under so the faces arrive in the fan's depth order.
+ */
+function turnRibbon(print: Pose, to: Pose, d: number, u: number): Pose {
+  const w = print.s * CARD.width;
+  const side = Math.sign(d);
+  const outer = Math.abs(d) === 2;
+  const start = 0.58 + (outer ? 0 : 0.07) + (side > 0 ? 0.03 : 0);
+  const roll = easeSpan(u, start, start + 0.17);
+  const ry = Math.PI * (1 - roll);
+  const arc = Math.sin(ry);
+  const slide = easeSpan(u, start + 0.014, start + (outer ? 0.135 : 0.105));
+  const land = easeSpan(u, 0.845, 1);
+  const gap = (d - side * 0.5) * 0.1 * easeSpan(u, 0.58, 0.6);
+  // The inside pair gives the banking centre card a little elbow room.
+  const clearance = outer ? 0 : 0.06 * Math.sin(Math.PI * easeSpan(u, start - 0.05, start + 0.078));
+  const slot = side * w * (outer ? 1.32 : 0.636);
+  const lift = side * w * (outer ? 0.55 : -(0.54 - 0.16 * roll));
+  return pose({
+    x: mix(mix(print.x, slot, slide) + side * w * clearance, to.x, land),
+    y: mix(print.y, to.y, easeSpan(u, start, 0.98)) + 0.06 * w * arc,
+    z: mix(gap + lift * arc, to.z, easeSpan(u, 0.95, 1)),
+    rx: -0.04 * arc,
+    ry,
+    rz: to.rz * land,
+    s: mix(print.s, to.s, land),
   });
 }
 
