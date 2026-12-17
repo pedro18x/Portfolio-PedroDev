@@ -1,5 +1,58 @@
 # Five cards, one coast
 
+## Taking a card out of the pack
+
+**Local release check · 17 December 2026 · 5750bb4**
+
+A card keeps its width as you turn it. The phone leaves about 26 px on each side of the front at 375 px. On the reverse of Interests the paper shifts a little to the left so the kite can fly outside it. Neighbouring cards slide out to the sides. On desktop their corners remain within reach at the bottom of the screen.
+
+![The phone hand, the lifted Interests card and its reverse with the kite](evidence/phone-turn.webp)
+
+The phone used to ask a hidden video element to play the card. A browser could take over the screen. On touch devices the site now decodes frames from the six local silent clips directly into WebGL. The five cards in the hand share one loop. Picking a card switches to its illustration. A browser without a compatible decoder gets a sharp still. The desktop keeps its muted inline texture.
+
+The two controls beside the signature do different jobs. Pause artwork stops the moving print and the kite without closing the card. Sound keeps its own setting. Reduced motion, data saving, reading the list and moving the tab into the background suspend playback.
+
+### What changed in the first second
+
+The pack starts in colour. The lens pulls into focus over 320 ms. Each opening image comes from the original camera render, with the empty area around the foil trimmed. The phone image dropped from 106,364 to 88,364 bytes. Starting the renderer after the first paint keeps the full-size wrapper prints out of the first frame’s way. Direct links to a card still start immediately.
+
+The print on the back of the deck now loads independently of the five faces. A tap during the invitation gets the complete landscape even while the card faces are being drawn. The Work and Contact introductions have separate columns for copy and artwork above 599 px.
+
+### Measurements
+
+The baseline is the previous coast build at 60c2fef. The earlier opening study below also reports measurements for the original portfolio. Each entry here uses three cold runs of the local production build, Chrome 159 and Lighthouse 13.1.0. Times and scores are per-metric medians.
+
+| Profile | Performance | Accessibility | Largest contentful paint | Total blocking time |
+| --- | ---: | ---: | ---: | ---: |
+| Mobile | 78 to 94 | 100 to 100 | 6.29 s to 3.00 s | 64 ms to 63 ms |
+| Desktop | 98 to 100 | 100 to 100 | 1.12 s to 0.57 s | 0 ms to 0 ms |
+
+Chrome originally counted the invitation as the largest paint. It now counts the pack itself. The difference includes that change in what Chrome measured. It does not mean the whole interaction is twice as fast. The first mobile navigation also transferred about 1.35 MB, down from 2.17 MB. In particular, the hand’s loop stays idle while the pack is sealed.
+
+Three unthrottled Chrome DevTools traces per width covered the reload, opening, pickup and turn. Median interaction to next paint at 375 px was 45 ms, previously 47 ms. At 1280 px it was 47 ms, previously 48 ms. Layout shift was zero in both sets. The small input differences are within run-to-run variation.
+
+I also timed the invitation itself. A cold local visit to the final version produced it in 975 ms on the phone and 981 ms on desktop, medians of three. In a single phone run limited to 1.6 Mbps with 120 ms latency and no CPU throttling, the picture appeared in 1.91 s and the invitation took 6.14 s. That delay on a weak connection is the next thing I would work on.
+
+### Testing the turn
+
+Chrome and WebKit each uploaded 292 distinct frames of Interests on a 375 px touch viewport, crossing the eight-second loop in presentation order. They averaged 29.90 and 29.98 frames per second. Neither started a video element or reported a fullscreen event. Both stopped decoding when paused. These are desktop engines with phone emulation. Physical iOS Safari remains unverified.
+
+The production build, type check, lint and 82 unit tests passed. The browser suite passed all 96 applicable checks. The other 44 cases were scoped to a different platform. Six checks repeated three times on both layouts gave 36 more passes, including the first tap, focus handoff, artwork controls and the space beside the page illustrations. Opening with Enter and holding Space gave focus back to Interests at 375, 768, 1280 and 1920 px. The narrow layout intentionally clears the header while the coast fills the stage.
+
+The first release review passed two of five votes. The reviewers caught the clipped Work introduction, missing pause action, change of card size and a blur behind the controls. Four passed on the second review. The remaining reviewer asked for a fresh run after the new control and a focus assertion on the phone. The new test follows focus to the active card in the keyboard list even when the extra Pick up button is visible.
+
+All five reviewers passed the final build. The phone reverse stays slightly left of centre to make room for the kite. The wide layout keeps the other cards just within reach at the bottom. Both are intentional. Reviewers also noted that the 768 px hand has small type before pickup.
+
+### Comparing the frames
+
+The local review includes the Paper component and its four flex studies. For the release captures, I compared the print boundaries in those studies with the held coast and checked horizon, string and foil alignment visually. The largest single-edge differences were 2 px at 375, 3 px at 768, 3 px at 1280 and 4 px at 1920. The live tableau is still easing while held. The comparison films show the original version at 6fbaeaf on the left and the revised opening on the right. The earlier recording holds its last frame when it ends.
+
+Paper’s weekly MCP limit prevented creating another file. The new component was checked locally against the existing studies. Import into Paper remains unverified. No existing Paper file was edited.
+
+---
+
+## Earlier opening study
+
 **Opening study · 17 December 2026 · Local production build · b50e233**
 
 Tap the pack once. The strip curls, the stack rises through the torn edge and the sleeve drops. Follow the string from the yellow sleeve into the next card. For a moment all five cards belong to one picture.
