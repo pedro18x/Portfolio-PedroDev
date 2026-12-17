@@ -192,6 +192,7 @@ export function Postcard({ inline }: { inline?: Inline }) {
                   type="button"
                   className="pack-pill"
                   data-replay=""
+                  aria-label={playing ? "Skip" : "Replay"}
                   onClick={() => setPlaying(!playing)}
                 >
                   {playing ? (
@@ -201,7 +202,10 @@ export function Postcard({ inline }: { inline?: Inline }) {
                   ) : (
                     <RotateCcw size={15} aria-hidden />
                   )}
-                  <span>{playing ? "Skip" : "Replay"}</span>
+                  <span className="pack-swap" aria-hidden="true">
+                    <span data-shown={playing ? "0" : "1"}>Replay</span>
+                    <span data-shown={playing ? "1" : "0"}>Skip</span>
+                  </span>
                 </button>
               )}
               {received ? (

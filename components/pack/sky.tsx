@@ -8,7 +8,7 @@ import {
 } from "react";
 import { distance, inkPath, openSky, type Flight, type Point } from "@/lib/pack/flight";
 
-import type { Kite } from "@/lib/pack/kite";
+import { BOWS, type Kite } from "@/lib/pack/kite";
 
 const home = { x: 724, y: 240 };
 const hand = "M146 856";
@@ -53,6 +53,57 @@ function showPrint(svg: SVGSVGElement, lines: Flight) {
   }
 }
 
+// Local to the sail. Use the same knots as the wind simulation so that
+// even a tail blown back over the card stays attached during the handoff.
+const ribbon = [
+  [0, 96],
+  [4, 116],
+  [15, 129],
+  [31, 138],
+  [51, 142],
+  [70, 147],
+  [87, 157],
+  [100, 172],
+  [106, 191],
+  [113, 210],
+  [120, 226],
+  [132, 238],
+  [150, 245],
+].map(([x, y]) => ({ x, y }));
+
+function bowAt(points: Point[], at: number) {
+  const a = points[at - 1],
+    p = points[at],
+    b = points[at + 1] ?? p;
+  const angle = (Math.atan2(a.x - b.x, b.y - a.y) * 180) / Math.PI;
+  return `translate(${p.x} ${p.y}) rotate(${angle}) scale(${1.06 - at * 0.02})`;
+}
+
+function tailPath(points: Point[]) {
+  return "M" + points.map((p) => p.x + " " + p.y).join("L");
+}
+
+function followTail(sail: SVGGElement, kite: Kite) {
+  const path = sail.querySelector("path")!;
+  const bows = sail.querySelectorAll<SVGGElement>("[data-bow]");
+  // Undo the sail's rotation and scale to express its tail in ink coordinates.
+  const c = (Math.cos(kite.a) * 2) / 1.14,
+    s = (Math.sin(kite.a) * 2) / 1.14;
+  const wind = kite.tail.map((p) => {
+    const x = p.x - kite.x,
+      y = p.y - kite.y;
+    return { x: x * c + y * s, y: y * c - x * s };
+  });
+  return (amount: number) => {
+    const points = ribbon.map(({ x, y }, i) => ({
+      x: x + (wind[i].x - x) * amount,
+      y: y + (wind[i].y - y) * amount,
+    }));
+    path.setAttribute("d", tailPath(points));
+    BOWS.forEach((at, i) => bows[i].setAttribute("transform", bowAt(points, at)));
+  };
+}
+
 // The print on the reverse is the left half of the bay, cropped to the
 // figure. Pull back from that crop while paying out the loop in the line.
 // The 3D sail's coordinates are in 504 x 704 stock units. Our paper starts
@@ -71,6 +122,7 @@ export function movePrint(svg: SVGSVGElement, kite: Kite | null, onReturn?: () =
     : { ...home, a: 26 };
   // Closing can interrupt the pullback, a replay or a pen lift. Pick up
   // the visible sail exactly where the last frame left it.
+  const tail = kite ? followTail(sail, kite) : null;
   const pose = sail.transform.baseVal.consolidate()!.matrix;
   const pen = {
     x: pose.e,
@@ -88,6 +140,7 @@ export function movePrint(svg: SVGSVGElement, kite: Kite | null, onReturn?: () =
     const reel = onReturn ? t * t * (3 - 2 * t) : (1 - t) ** 3 * (1 + 3 * t);
     const rest = onReturn ? zoom + (1 - zoom) * reel : reel;
     const arc = Math.sin(t * Math.PI) ** 2;
+    tail?.(rest);
     const x = pen.x + (card.x - pen.x) * reel;
     const y = pen.y + (card.y - pen.y) * reel - 74 * arc;
     const hx = 146 + 122 * rest;
@@ -117,6 +170,7 @@ export function movePrint(svg: SVGSVGElement, kite: Kite | null, onReturn?: () =
   function settle() {
     cancel();
     shore.removeAttribute("transform");
+    tail?.(0);
     delete svg.dataset.lifting;
     showPrint(svg, []);
   }
@@ -422,17 +476,14 @@ export function Sky({
       </g>
       <g data-sail="" transform="translate(724 240) rotate(26) scale(1.32)">
         <path
-          d="M0 112C4 149 83 133 104 177S96 211 132 237"
+          d={tailPath(ribbon)}
+          strokeLinejoin="round"
           stroke="#53204e"
           strokeWidth="2.6"
           fill="none"
         />
-        {[
-          "translate(30 140) rotate(-67)",
-          "translate(87 157) rotate(-54) scale(.84)",
-          "translate(113 213) rotate(-14) scale(.72)",
-        ].map((t) => (
-          <g key={t} transform={t}>
+        {BOWS.map((at) => (
+          <g key={at} data-bow="" transform={bowAt(ribbon, at)}>
             <path d="M0 0L-15 -8L-12 0L-17 7L-1 2L18 9L14 1L17 -7Z" fill="#4f244f" />
             <path d="M-3 -2L1 -2L4 3L-1 3Z" fill="#ffda27" />
           </g>

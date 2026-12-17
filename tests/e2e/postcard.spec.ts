@@ -136,8 +136,10 @@ test("keyboard drawing, replay, undo and clipboard sharing", async ({ page }) =>
   await page.getByRole("button", { name: "Undo" }).press("Enter");
   await expect(ink(page)).toHaveAttribute("d", mark!);
   const finish = page.getByRole("button", { name: "Skip" });
+  const replayWidth = (await replay(page).boundingBox())!.width;
   await replay(page).press("Enter");
   await expect(finish).toBeFocused();
+  expect((await finish.boundingBox())!.width).toBe(replayWidth);
   await finish.press("Space");
   await expect(replay(page)).toBeFocused();
   await replay(page).press("Enter");

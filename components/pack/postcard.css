@@ -334,7 +334,7 @@
   :is(.flight-card, .flight-list) .flight-actions button svg {
     display: block;
   }
-  :is(.flight-card, .flight-list) .flight-actions button:not(:last-child) span {
+  :is(.flight-card, .flight-list) .flight-actions button:not(:last-child) > span {
     position: absolute;
     width: 1px;
     height: 1px;
