@@ -5,11 +5,11 @@ import { site } from "@/lib/content";
 import { shareMetadata } from "@/lib/share";
 import { cn } from "@/lib/utils";
 
-// Latin subsets of the same variable faces keep the first print light.
+// Keep the full Latin repertoire and every weight used by the cards and pages.
 const GeistSans = localFont({
   src: "./fonts/Geist-latin.woff2",
   variable: "--font-geist-sans",
-  weight: "100 900",
+  weight: "400 900",
 });
 
 const GeistMono = localFont({
@@ -27,7 +27,7 @@ const GeistMono = localFont({
     "Courier New",
     "monospace",
   ],
-  weight: "100 900",
+  weight: "400 900",
 });
 
 const title = `${site.name} | ${site.role}`;
