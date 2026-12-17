@@ -2,6 +2,7 @@
 
 import { useThree } from "@react-three/fiber";
 import gsap from "gsap";
+import { useCoastHold } from "./use-coast-hold";
 import { useEffect, useRef, type Dispatch } from "react";
 import * as THREE from "three";
 import {
@@ -159,6 +160,7 @@ export function Choreographer({
   const invalidate = useThree((s) => s.invalidate);
   const prev = useRef<PackState | null>(null);
   const tl = useRef<gsap.core.Timeline | null>(null);
+  useCoastHold(rig, state.phase === "opening" && !reducedMotion, tl);
   /** How long the opening scene's early settle runs on `tl` (0: none). */
   const settleFor = useRef(0);
   /** The put-away still playing, if one is: a change that cuts into it decides what becomes of it. */
@@ -874,7 +876,9 @@ export function Choreographer({
         let released: Pose[] | undefined;
         if (coast) {
           const start = timeline.labels.rise;
-          const duration = TIMING.coast;
+          // Keep both the hinge and the turn brisk. Give the unobstructed
+          // horizon another third of a second, with the kite still climbing.
+          const duration = TIMING.coast + TIMING.horizon;
           timeline.to(
             spread,
             {
@@ -883,14 +887,23 @@ export function Choreographer({
               ease: "none",
               onUpdate: () => {
                 rig.cardsInPack = false;
-                rig.transfer = spread.u;
-                rig.cards.forEach((c, i) => set(c, coastPose(vp, pack, i, spread.u, fan[i])));
+                const seconds = spread.u * duration;
+                const elapsed = seconds - TIMING.coast * 0.44;
+                const linger = THREE.MathUtils.clamp(
+                  elapsed / (0.18 * TIMING.coast + TIMING.horizon),
+                  0,
+                  1,
+                );
+                rig.transfer = (seconds - linger * TIMING.horizon) / TIMING.coast;
+                rig.cards.forEach((c, i) =>
+                  set(c, coastPose(vpRef.current, pack, i, rig.transfer, fan[i])),
+                );
                 invalidate();
               },
             },
             start,
           );
-          timeline.addLabel("fan", start + duration * (mobile ? 1 : 0.78));
+          timeline.addLabel("fan", start + TIMING.horizon + TIMING.coast * (mobile ? 1 : 0.78));
         } else {
           timeline.to(
             spread,

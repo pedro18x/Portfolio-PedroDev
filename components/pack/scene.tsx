@@ -635,7 +635,7 @@ function FrameDriver({
         applyPose(g, p);
         // The hover's lift, along the card's own tilt (liftAlong).
         const up = liftAlong(p.rz, rig.lift[i].v);
-        g.position.x += up.x;
+        g.position.x += up.x + rig.wind.pan;
         g.position.y += up.y;
         if (flight?.single) {
           // A single print lifts from its measured row, independent of where

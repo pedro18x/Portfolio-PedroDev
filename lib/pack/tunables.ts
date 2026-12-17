@@ -373,6 +373,7 @@ export const TIMING = {
   dropTail: { wide: 0.2, phone: 0.14 },
   /** Crease, horizon, turn. Timeline seconds before openingRate. */
   coast: 2.36,
+  horizon: 0.47,
   wideDeal: 0.94,
   /** The riffle starts mid-deal on desktop and at the end of the phone's small fan. */
   riffleAt: 0.45,

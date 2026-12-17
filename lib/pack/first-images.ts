@@ -3,7 +3,7 @@
  * Requested once, all together, as soon as the page's own code runs (the
  * scene's code downloads alongside), so none of them waits in line behind
  * another or behind the scene. The prints come at the canvas's density: the
- * 1050 × 1500 "-m" set serves every canvas drawn at 1.5x or less (phones,
+ * smaller "-m" set serves every canvas drawn at 1.5x or less (phones,
  * 1x desktops), the full set only 2x screens.
  * No three.js here: this runs in the first load.
  */

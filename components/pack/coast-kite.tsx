@@ -42,15 +42,15 @@ function makeFlight() {
     vertex(x + dx - a, y + dy - b, z, ink);
   }
 
-  function fly(t: number) {
+  function fly(t: number, breeze: Rig["wind"]) {
     n = 0;
     // The gust reaches the spine before the tail. Leave the hands and
     // the first length of line still, then draw the slack out of the curve.
     const wind = span(t, 0.035, 0.45) * (1 - span(t, 0.605, 0.776));
-    const drift = Math.sin((t - 0.38) * 15) * wind;
-    const x = 396 + 122 * wind + drift * 28;
-    const y = 206 - 342 * wind - 20 * drift;
-    const a = 0.27 + 0.17 * wind + 0.14 * drift;
+    const drift = Math.sin((t - 0.38) * 15 + breeze.time * 3) * wind;
+    const x = 396 + 122 * wind + drift * 28 + 248 * breeze.x;
+    const y = 206 - 342 * wind - 20 * drift + 104 * breeze.y;
+    const a = 0.27 + 0.17 * wind + 0.14 * drift + 0.45 * breeze.x;
     const ca = Math.cos(a),
       sa = Math.sin(a);
     const z = 10 + 22 * wind;
@@ -69,7 +69,7 @@ function makeFlight() {
     py = y + 79 * ca;
     for (let i = 1; i <= 36; i++) {
       const u = i / 36;
-      const wave = 6.3 * u - wind * t * 12;
+      const wave = 6.3 * u - wind * (t * 12 + breeze.time * 5);
       const dx = -u * (46 + 66 * wind) + 17 * Math.sin(wave) * (1 + wind);
       const dy = 79 + u * 126 + 12 * Math.sin(u * 5);
       const tx = x + ca * dx - sa * dy;
@@ -139,7 +139,7 @@ export function CoastKite({ rig }: { rig: Rig }) {
     if (!mesh.current) return;
     const t = rig.transfer;
     mesh.current.visible = t > 0 && t < 0.8 && Math.cos(rig.cards[2].ry) < 0;
-    if (mesh.current.visible) flight.fly(t);
+    if (mesh.current.visible) flight.fly(t, rig.wind);
   });
   return (
     <mesh

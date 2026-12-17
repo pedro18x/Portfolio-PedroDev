@@ -106,3 +106,22 @@ test.describe("opening the pack", () => {
     await context.close();
   });
 });
+
+test("a held coast waits for Space to lift and hands focus back to the cards", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, "Hardware keyboard");
+  await loadSealed(page);
+  await expect(page.locator('main[data-textures="ready"]')).toBeVisible();
+  await page.getByRole("button", { name: "Open the pack" }).press("Enter");
+  await expect(page.locator('main[data-phase="opening"]')).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open the pack" })).toBeHidden();
+  await page.keyboard.down("Space");
+  await page.waitForTimeout(3400);
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator('main[data-phase="opening"]')).toBeVisible();
+  await page.keyboard.up("Space");
+  await expect(page.locator('main[data-phase="hand"]')).toBeVisible({ timeout: 15000 });
+  await expect(page.getByRole("button", { name: /Pick up Interests/ })).toBeFocused();
+});
