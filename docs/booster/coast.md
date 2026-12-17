@@ -1,5 +1,38 @@
 # Five cards, one coast
 
+## Timing
+
+**Local motion study · 17 December 2026 · f8f9175 to e1ff7a2**
+
+I compared the original opening, a faster cut and a continuous deal in Cinetic. The faster cut still squeezed the coast into a tiny stack and then expanded it again. In the continuous deal, the outside cards turn as they travel. Follow the figure in the yellow jacket from the wrapper to the centre card.
+
+| Action | Timing at normal speed |
+| --- | --- |
+| Tap to tear | The seal takes up tension over a 310 ms pull. A drag carries its own speed. |
+| See the coast | From the first lift, 800 ms to unfold, 460 ms aligned with the kite drifting, 800 ms to deal. |
+| Handle a card | 285 ms to step, 370 ms to lift, 405 ms to turn, 425 ms to return. Keyboard moves cap at 220 ms. |
+| Put the pack away | The cards gather face up. The wrapper catches the stack at 820 ms and the seam closes behind it. |
+| Replay a drawing | The kite arcs between strokes. Small marks get at least 155 ms before the replay scales to fit the 4.3 s limit. |
+
+The [opening clock](../../lib/pack/opening.ts) blends the speeds into and out of the landscape. The [motion tests](../../tests/unit/motion.spec.ts) check the release point, the coast at 30, 60 and 120 frames per second, and the stacking order as the pack closes.
+
+I checked the Cinetic strips against Chrome's frame trace. During the panorama, the clock advanced on every refresh but the canvas often drew on alternate refreshes. The [choreographer](../../components/pack/choreographer.tsx) now requests the next draw from within the current one while the timeline is playing. The paused hand and the covered scene each recorded zero draws over 800 ms on both layouts.
+
+| Viewport | Opening to interactive hand | 95th percentile interval between draws |
+| --- | --- | --- |
+| 375 × 812 | 2602 to 2433 ms | 33.6 to 16.9 ms |
+| 768 × 1024 | 2602 to 2436 ms | Not traced |
+| 1280 × 800 | 2586 to 2419 ms | 33.9 to 17.2 ms |
+| 1920 × 1080 | 2592 to 2432 ms | Not traced |
+
+These are local Chrome samples at 60 Hz. I measured unheld phase changes at all four sizes on e666662 and repeated the two draw traces on e1ff7a2. The opening produced zero layout shift at every size. One cold Lighthouse run per profile on each version gave the same performance scores, 94 mobile and 100 desktop, with accessibility at 100 on both. Interaction latency varied across the traces. The final phone sample measured 71 ms against 67 ms originally, and desktop measured 36 ms against 48 ms.
+
+For the final hold check, I withheld animation callbacks for about 433 ms across the coast. Previously a held finger or Space could miss it. Both now keep the coast visible and finish the deal on release. The [browser test](../../tests/e2e/opening.spec.ts) also checks how often a frame reaches WebGL.
+
+Cinetic flagged the still postcard while the test waited for input. I kept the paper still so the visitor can start drawing anywhere. Reduced motion goes straight to the finished print.
+
+The production build, types, lint, 91 unit tests and 106 browser tests passed. The browser suite skipped 44 cases scoped to the other layout. Five independent reviews passed. Phone checks used Chrome touch emulation and Playwright WebKit. A physical iPhone remains untested.
+
 ## Draw with the kite
 
 ![Interests, the drawing cue and a received postcard](evidence/draw-with-the-kite.webp)
