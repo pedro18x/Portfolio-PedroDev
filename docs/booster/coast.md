@@ -1,5 +1,13 @@
 # Five cards, one coast
 
+## Draw with the kite
+
+![Interests, the drawing cue and a received postcard](evidence/draw-with-the-kite.webp)
+
+The back of Interests opens a single postcard. Drag to draw, tap to leave a small heart, or choose “Fly a heart” with the keyboard. “Share replay” appears after the first mark. Reduced motion shows the finished drawing immediately.
+
+The drawing lives in the link after `/postcard#`. Anyone with that link can view it. The print holds up to 32 strokes and 480 points. Undo works from the original pen samples. Existing `/kite` links still open the two printed halves.
+
 ## Taking a card out of the pack
 
 **Local release check · 17 December 2026 · 5750bb4**
@@ -76,7 +84,7 @@ Hold during the opening to keep the sky open. Drag from wherever you started to 
 ## What carries through
 
 - **05, Work.** Look at a card, then visit the monitor on the back of Work. Its miniature remembers the previous choice. Open Work through the screen. The light at the end of the page leads to the moon in Contact.
-- **03, Interests.** Follow the kite past the edge and choose “Send the other half”. The sender and recipient get opposite ends of one string. They can also open both halves on one screen. A small burgundy bow stays with the pack on the return. Cancelling a share leaves the clipboard alone.
+- **03, Interests.** The two illustrations meet in the postcard. The kite follows the pen, then settles in open sky.
 - **Voice and type.** The opening uses the original invitation and adds no instructions to the page. The new artwork uses the portfolio’s own figure and printing routines. Both Geist faces retain the site’s weights and glyph metrics. Trimming the unused light end removed 19,496 bytes from the two font files.
 
 ## Three rounds of review
@@ -130,7 +138,7 @@ The 1 ms input changes fall within the variation of the samples. The slow mobile
 
 ## What I would push next
 
-Put the phone in five people's hands without describing the gesture. Watch whether anyone discovers the hold and whether they use “Send the other half” on Interests. If they miss the hold, try letting the seal tug the kite string a little sooner. The first performance experiment would make the invitation usable earlier on slower phones.
+Watch someone draw on a phone without prompting. See whether they send a replay and whether the recipient draws one back.
 
 ## Archive of the first coast study
 
