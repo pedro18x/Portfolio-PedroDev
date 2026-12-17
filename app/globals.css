@@ -963,6 +963,12 @@ html[data-pack-skip] .pack-dealing {
   }
 }
 @media (max-width: 599px) {
+  /* The one-line invitation gives way to three rows after the deal.
+     Keep their shared box fixed while the controls grow up from the bottom. */
+  .pack-hud {
+    top: 0;
+    place-content: end;
+  }
   .pack-identity {
     gap: 7px;
     font-size: 11px;

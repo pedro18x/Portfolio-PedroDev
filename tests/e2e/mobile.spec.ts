@@ -6,6 +6,9 @@ test.describe("phone", () => {
 
   test("tap opens, swipe browses, the pill picks up and turns", async ({ page }) => {
     await loadSealed(page);
+    const controlsTop = () =>
+      page.locator(".pack-hud").evaluate((el) => el.getBoundingClientRect().top);
+    const start = await controlsTop();
     const box = page.viewportSize()!;
     await page.touchscreen.tap(box.width / 2, box.height / 2);
     await expect(page.locator('main[data-phase="hand"]')).toBeVisible({ timeout: 15000 });
@@ -13,6 +16,7 @@ test.describe("phone", () => {
     // The label stays "Pick up" while the hand moves; the name carries the card.
     await expect(pick).toHaveText("Pick up");
     await expect(pick).toHaveAccessibleName(/^Pick up \S/);
+    expect(await controlsTop()).toBe(start);
     // the pill picks up the focused card; the pills follow the side
     await pick.click();
     await expect(page.locator('main[data-phase="inspecting"]')).toBeVisible({ timeout: 8000 });
