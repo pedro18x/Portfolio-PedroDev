@@ -215,6 +215,7 @@ function HandProxies({
 
 const GITHUB_INDEX = cards.findIndex((c) => c.id === "github");
 const INTERESTS_INDEX = cards.findIndex((c) => c.id === "interests");
+const paperCorner = new THREE.Vector3();
 const cellWorld = new THREE.Vector3();
 const cellSlope = { x: 0, y: 0 };
 
@@ -489,7 +490,7 @@ function FrameDriver({
     coveredAt.current = covered ? performance.now() : null;
     invalidate();
   }, [covered, invalidate]);
-  useFrame((_, delta) => {
+  useFrame(({ size }, delta) => {
     const dt = Math.min(delta, 0.05);
     // The camera: wherever the rig says (the opening scene moves it; every
     // interactive phase keeps it on the product axis).
@@ -579,7 +580,7 @@ function FrameDriver({
     // pack takes a little of the same turn (lib/pack/hold.ts).
     const hold = rig.hold;
     let up = 0;
-    if (hold.on && !reducedMotion) {
+    if (hold.on && !reducedMotion && !rig.kite.paper) {
       if (!rig.cardsInPack) for (const p of rig.cards) up = Math.max(up, flexGain(p.z));
       if (up > 0 || sway > 0.0005) {
         stepHold(hold, now, dt, heldTilt);
@@ -710,7 +711,8 @@ function FrameDriver({
       if (tg) {
         // Held up, the card takes the hand's own motion on top of the tilt.
         const held = up > 0 ? flexGain(p.z) : 0;
-        if (held > 0)
+        if (i === INTERESTS_INDEX && rig.kite.paper) tg.rotation.set(0, 0, 0);
+        else if (held > 0)
           tg.rotation.set(
             limitHeld(rig.cardTilt[i].x + held * heldTilt.x),
             limitHeld(rig.cardTilt[i].y + held * heldTilt.y),
@@ -767,6 +769,27 @@ function FrameDriver({
         if (bend.d !== 0) moving = true;
       }
     });
+    // The pen uses the flat back's actual projection, including its thickness,
+    // the phone's off-centre grip and the landscape reading position. An early
+    // press during a flip waits for the reverse to face us.
+    const paper = rig.kite.paper;
+    const back = rig.objects.cardBacks[INTERESTS_INDEX];
+    if (paper && back && Math.cos(rig.flip[INTERESTS_INDEX].v * Math.PI) < -0.999) {
+      const { surface } = paper;
+      const { width, height } = size;
+      const corner = paperCorner.set(-CARD.width / 2, CARD.height / 2, 0);
+      back.localToWorld(corner).project(camera);
+      const x = ((1 + corner.x) * width) / 2;
+      const y = ((1 - corner.y) * height) / 2;
+      back.localToWorld(corner.set(CARD.width / 2, -CARD.height / 2, 0)).project(camera);
+      surface.style.left = x + "px";
+      surface.style.top = y + "px";
+      surface.style.width = ((1 + corner.x) * width) / 2 - x + "px";
+      if (!surface.dataset.ready) {
+        surface.dataset.ready = "true";
+        paper.reveal();
+      }
+    }
     if (moving) invalidate();
   });
   return null;

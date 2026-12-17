@@ -35,11 +35,11 @@ The production build, types, lint, 91 unit tests and 106 browser tests passed. T
 
 ## Draw with the kite
 
-![Interests, the drawing cue and a received postcard](evidence/draw-with-the-kite.webp)
+![The Interests card before, during and after drawing](evidence/draw-with-the-kite.webp)
 
-The back of Interests opens a single postcard. Drag to draw or tap to dot the paper. With the keyboard, move with the arrows and press Space to start or finish a stroke. “Share replay” appears after the first mark. Reduced motion shows the finished drawing immediately.
+Choose “Draw with the kite” on the back of Interests. The view pulls back to the lighthouse, leaving the sky on the card free to draw in. Drag to draw or tap to dot the paper. Return to the card and the drawing stays with it for this visit. With the keyboard, move with the arrows and press Space to start or finish a stroke. “Share replay” appears after the first mark. Reduced motion shows the finished drawing immediately.
 
-The drawing lives in the link after `/postcard#`. Anyone with that link can view it. The print holds up to 32 strokes and 480 points. Undo works from the original pen samples. Existing `/kite` links still open the two printed halves.
+A shared link opens a standalone replay. The drawing lives in the link after `/postcard#`. Anyone with that link can view it. The print holds up to 32 strokes and 480 points. Undo works from the original pen samples. Existing `/kite` links still open the two printed halves.
 
 ## Taking a card out of the pack
 

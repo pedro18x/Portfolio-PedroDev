@@ -34,7 +34,7 @@ async function draw(page: Page, touch: boolean) {
   await expect(replay(page)).toBeVisible();
 }
 
-test("the Interests link opens the full postcard before any share, then a friend sees the exact marks", async ({
+test("the Interests card becomes the drawing, then a friend sees the same marks", async ({
   page,
   isMobile,
 }) => {
@@ -44,12 +44,19 @@ test("the Interests link opens the full postcard before any share, then a friend
     }),
   );
   await page.goto("/?card=interests");
-  const link = page.getByRole("link", { name: "Draw with the kite" });
-  if (isMobile) await link.tap();
-  else await link.press("Enter");
+  const open = page.getByRole("button", { name: "Draw with the kite" });
+  await open.waitFor();
+  const stage = await page.locator(".pack-canvas canvas").first().elementHandle();
+  const current = page.url();
+  if (isMobile) await open.tap();
+  else await open.click();
   await expect(paper(page)).toBeInViewport({ ratio: 0.99 });
   const rect = await paper(page).boundingBox();
-  await expect(page.locator(".flight-actions button")).toHaveCount(0);
+  await expect(page).toHaveURL(current);
+  expect(page.context().pages()).toHaveLength(1);
+  expect(await stage?.evaluate((canvas) => canvas.isConnected)).toBe(true);
+  await expect(page.getByRole("button", { name: "Turn back" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Share replay" })).toHaveCount(0);
   await draw(page, isMobile);
   const first = await ink(page).getAttribute("d");
   expect(first).toContain("Q");
@@ -71,6 +78,15 @@ test("the Interests link opens the full postcard before any share, then a friend
   expect(Math.abs(dot[0].y - 550)).toBeLessThan(5);
   await page.getByRole("button", { name: "Undo" }).click();
   await expect(ink(page)).toHaveAttribute("d", first!);
+  await page.getByRole("button", { name: "Back to card" }).click();
+  await expect(open).toBeFocused();
+  await expect(page).toHaveURL(current);
+  await open.click();
+  await expect(ink(page)).toHaveAttribute("d", first!);
+  await page.setViewportSize({ width: 667, height: 375 });
+  await expect(paper(page)).toBeInViewport({ ratio: 0.99 });
+  await expect.poll(async () => (await paper(page).boundingBox())!.width).toBeLessThan(200);
+  await expect(ink(page)).toHaveAttribute("d", first!);
   await page.setViewportSize(isMobile ? { width: 1280, height: 800 } : { width: 375, height: 812 });
   await page.goto(url!);
   await expect(page.getByRole("heading", { name: "A flight for you." })).toBeVisible();
@@ -82,7 +98,7 @@ test("the Interests link opens the full postcard before any share, then a friend
   await expect(page).toHaveURL(/\/postcard$/);
   await expect(paper(page)).toBeFocused();
   await page.getByRole("link", { name: "Back to card" }).click();
-  await expect(page.getByRole("link", { name: "Draw with the kite" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Draw with the kite" })).toBeVisible();
 });
 
 const letter = [
@@ -161,4 +177,75 @@ test("reduced motion shows the print immediately and a denied share offers a sel
   await page.goto("/postcard#bad");
   await expect(page.getByRole("status")).toContainText("Incomplete");
   await expect(page.getByText("Drag to draw", { exact: true })).toBeVisible();
+});
+
+test("the in-card pen owns the keyboard until Escape returns it to the card", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "share", { value: undefined });
+    Object.defineProperty(navigator, "clipboard", { value: undefined });
+  });
+  await page.goto("/?card=interests");
+  const open = page.getByRole("button", { name: "Draw with the kite" });
+  await open.press("Enter");
+  const sky = paper(page);
+  await expect(sky).toBeFocused();
+  await expect(page.locator(".flight-keys")).toBeVisible();
+  for (const key of ["Space", "ArrowRight", "Escape"]) await page.keyboard.press(key);
+  await expect(ink(page)).toHaveAttribute("d", "");
+  for (const key of ["Space", "ArrowUp", "ArrowLeft", "Space"]) await page.keyboard.press(key);
+  await expect(ink(page)).toHaveAttribute("d", /^M.*Q/);
+  await expect(replay(page)).toHaveCount(0);
+  const share = page.getByRole("button", { name: "Share replay" });
+  await share.press("Enter");
+  await expect(page.getByRole("textbox")).toHaveValue(/\/postcard#/);
+  await page.keyboard.press("Escape");
+  await expect(share).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(open).toBeFocused();
+  await expect(page).toHaveURL(/\?card=interests/);
+  await page.keyboard.press("ArrowRight");
+  await expect(page).toHaveURL(/\?card=github/);
+});
+
+test("the text collection keeps drawing in the Interests entry without leaving the list", async ({
+  page,
+}) => {
+  await page.goto("/?card=interests");
+  await page.getByRole("button", { name: "Put back" }).click();
+  await page.getByRole("button", { name: "View as a list" }).click();
+  const list = page.locator(".pack-list");
+  const open = list.getByRole("button", { name: "Draw with the kite" });
+  await open.press("Enter");
+  await expect(list.locator(".flight-paper")).toBeFocused();
+  await page.keyboard.press("Space");
+  await page.keyboard.press("Space");
+  await expect(list.getByRole("button", { name: "Share replay" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(open).toBeFocused();
+  await expect(page).toHaveURL(/\/$/);
+});
+
+test("a quick return during a pullback or replay leaves one working card", async ({ page }) => {
+  await page.goto("/?card=interests");
+  const entry = page.getByRole("button", { name: "Draw with the kite" });
+  await entry.press("Enter");
+  await expect(paper(page)).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(entry).toBeFocused();
+  await entry.press("Enter");
+  await expect(paper(page)).toBeFocused();
+  for (const key of ["Space", "ArrowRight", "ArrowDown", "Space"]) await page.keyboard.press(key);
+  const draft = await ink(page).getAttribute("d");
+  expect(draft).toContain("Q");
+  await replay(page).press("Enter");
+  await expect(page.getByRole("button", { name: "Skip", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(entry).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(page).toHaveURL(/\?card=github/);
+  await page.keyboard.press("ArrowLeft");
+  await entry.press("Enter");
+  await expect(paper(page)).toBeFocused();
+  await expect(ink(page)).toHaveAttribute("d", draft!);
 });

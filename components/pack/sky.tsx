@@ -8,6 +8,8 @@ import {
 } from "react";
 import { distance, inkPath, openSky, type Flight, type Point } from "@/lib/pack/flight";
 
+import type { Kite } from "@/lib/pack/kite";
+
 const home = { x: 724, y: 240 };
 const hand = "M146 856";
 const breezy = hand + "C224 820 559 527 433 415C294 291 273 595 515 490Q641 435 724 240";
@@ -51,6 +53,82 @@ function showPrint(svg: SVGSVGElement, lines: Flight) {
   }
 }
 
+// The print on the reverse is the left half of the bay, cropped to the
+// figure. Pull back from that crop while paying out the loop in the line.
+// The 3D sail's coordinates are in 504 x 704 stock units. Our paper starts
+// 154 units down the same card and has twice the resolution.
+export function movePrint(svg: SVGSVGElement, kite: Kite | null, onReturn?: () => void) {
+  const motion = matchMedia("(prefers-reduced-motion: reduce)");
+  if (motion.matches) {
+    onReturn?.();
+    return;
+  }
+  const shore = svg.querySelector<SVGGElement>("[data-shore]")!;
+  const line = svg.querySelector<SVGPathElement>("[data-string]")!;
+  const sail = svg.querySelector<SVGGElement>("[data-sail]")!;
+  const card = kite
+    ? { x: kite.x * 2, y: kite.y * 2 - 308, a: (kite.a * 180) / Math.PI }
+    : { ...home, a: 26 };
+  // Closing can interrupt the pullback, a replay or a pen lift. Pick up
+  // the visible sail exactly where the last frame left it.
+  const pose = sail.transform.baseVal.consolidate()!.matrix;
+  const pen = {
+    x: pose.e,
+    y: pose.f,
+    a: (Math.atan2(pose.b, pose.a) * 180) / Math.PI,
+    scale: Math.hypot(pose.a, pose.b),
+  };
+  const scaleX = 1008 / 552 - 1;
+  const scaleY = 468 / 244 - 1;
+  const zoom = ((shore.transform.baseVal.consolidate()?.matrix.a ?? 1) - 1) / scaleX;
+  const start = performance.now();
+  let id = 0;
+  const frame = (now: number) => {
+    const t = motion.matches ? 1 : clamp((now - start) / (onReturn ? 320 : 540), 0, 1);
+    const reel = onReturn ? t * t * (3 - 2 * t) : (1 - t) ** 3 * (1 + 3 * t);
+    const rest = onReturn ? zoom + (1 - zoom) * reel : reel;
+    const arc = Math.sin(t * Math.PI) ** 2;
+    const x = pen.x + (card.x - pen.x) * reel;
+    const y = pen.y + (card.y - pen.y) * reel - 74 * arc;
+    const hx = 146 + 122 * rest;
+    const hy = 856 - 224 * rest;
+    const control = (dx: number, dy: number, at: number) =>
+      `${dx + (hx + (x - hx) * at - dx) * rest} ${dy + (hy + (y - hy) * at - dy) * rest}`;
+    shore.setAttribute("transform", `scale(${1 + rest * scaleX} ${1 + rest * scaleY})`);
+    line.setAttribute(
+      "d",
+      onReturn
+        ? `M${hx} ${hy}Q${(hx + x) / 2} ${(hy + y) / 2 + 112 * (1 - reel)} ${x} ${y}`
+        : `M${hx} ${hy}C${control(224, 820, 0.12)} ${control(559, 527, 0.24)} ${control(433, 415, 0.35)}C${control(294, 291, 0.45)} ${control(273, 595, 0.58)} ${control(515, 490, 0.7)}Q${control(641, 435, 0.85)} ${x} ${y}`,
+    );
+    sail.setAttribute(
+      "transform",
+      `translate(${x} ${y}) rotate(${pen.a + (card.a - pen.a) * reel - 22 * arc}) scale(${pen.scale + (1.14 - pen.scale) * reel})`,
+    );
+    if (t < 1) id = requestAnimationFrame(frame);
+    else if (onReturn) onReturn();
+    else settle();
+  };
+  function cancel() {
+    cancelAnimationFrame(id);
+    svg.removeEventListener("pointerdown", settle);
+    svg.removeEventListener("keydown", settle);
+  }
+  function settle() {
+    cancel();
+    shore.removeAttribute("transform");
+    delete svg.dataset.lifting;
+    showPrint(svg, []);
+  }
+  svg.dataset.lifting = "";
+  if (!onReturn) {
+    svg.addEventListener("pointerdown", settle);
+    svg.addEventListener("keydown", settle);
+  }
+  frame(start);
+  return cancel;
+}
+
 // Ease just the ends of a stroke. The middle follows the ink at a
 // steady pace, including around tight loops. The pen lifts between marks.
 function strokeProgress(t: number) {
@@ -83,6 +161,7 @@ function replay(svg: SVGSVGElement, lines: Flight, done: () => void) {
   const start = performance.now();
   const duration = clamp(total, parts.length === 1 && parts[0].length < 30 ? 220 : 540, 4300);
   function fly(now: number) {
+    if (svg.parentElement?.dataset.closing) return;
     const t = clamp((now - start) / duration, 0, 1);
     const pos = total * t;
     const i = parts.findIndex((part) => part.end >= pos);
@@ -182,7 +261,7 @@ export function Sky({
     const start = performance.now();
     const duration = clamp(360 + distance(tip, landing) * 0.86, 480, 790);
     const lift = (now: number) => {
-      if (pen.current) return;
+      if (pen.current || svg.parentElement?.dataset.closing) return;
       const t = clamp((now - start) / duration, 0, 1);
       sailAt(
         svg,
@@ -311,17 +390,30 @@ export function Sky({
           <path data-ink="" />
           <path data-measure="" />
         </g>
+        <clipPath id="flight-crop">
+          <path d="M0 0H1008V1052Q1008 1100 960 1100H48Q0 1100 0 1052Z" />
+        </clipPath>
       </defs>
-      <image y="396" href="/kite/coast.webp" width="552" height="704" preserveAspectRatio="none" />
-      <image
-        x="456"
-        y="396"
-        href="/kite/beacon.webp"
-        width="552"
-        height="704"
-        preserveAspectRatio="none"
-        mask="url(#shore)"
-      />
+      <g clipPath="url(#flight-crop)">
+        <g data-shore="">
+          <image
+            y="396"
+            href="/kite/coast.webp"
+            width="552"
+            height="704"
+            preserveAspectRatio="none"
+          />
+          <image
+            x="456"
+            y="396"
+            href="/kite/beacon.webp"
+            width="552"
+            height="704"
+            preserveAspectRatio="none"
+            mask="url(#shore)"
+          />
+        </g>
+      </g>
       <g fill="none" strokeLinecap="round" strokeLinejoin="round" stroke="#53204e">
         <path data-string="" strokeWidth="3.3" d={breezy} />
         <path data-lead="" strokeWidth="3.3" />
