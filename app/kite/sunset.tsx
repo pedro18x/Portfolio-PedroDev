@@ -125,7 +125,7 @@ export function Sunset({ left, copied }: { left: boolean; copied: boolean }) {
             Open both halves
           </button>
         )}
-        <Link href="/?return=kite" className="press pack-pill plain">
+        <Link href="/?return=kite" prefetch={whole} className="press pack-pill plain">
           Put away
         </Link>
       </div>

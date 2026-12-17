@@ -25,5 +25,15 @@ export default function KitePage({
   searchParams: { side?: string; copied?: string };
 }) {
   const left = searchParams.side === "left";
-  return <Sunset left={left} copied={left && searchParams.copied === "1"} />;
+  return (
+    <>
+      <link
+        rel="preload"
+        as="image"
+        href={left ? "/kite/coast.webp" : "/kite/beacon.webp"}
+        fetchPriority="high"
+      />
+      <Sunset left={left} copied={left && searchParams.copied === "1"} />
+    </>
+  );
 }
