@@ -1366,7 +1366,8 @@ html[data-pack-skip] .pack-dealing {
 }
 .paper-intro {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 48%;
+  grid-template-columns: minmax(0, 1fr) 50%;
+  column-gap: 14px;
   grid-template-rows: auto auto minmax(42px, 1fr);
   row-gap: 12px;
   margin-top: clamp(36px, 6svh, 64px);
@@ -1400,6 +1401,17 @@ html[data-pack-skip] .pack-dealing {
   height: 100%;
   width: auto;
   max-width: none;
+}
+/* The plate spans both columns for its collector number. The illustration
+   itself belongs to the right column, including the pale edge of the ink. */
+@media (min-width: 600px) {
+  .paper-view img {
+    width: 50%;
+    height: auto;
+  }
+  .paper-lede p {
+    text-wrap: balance;
+  }
 }
 .paper-view span {
   position: relative;
