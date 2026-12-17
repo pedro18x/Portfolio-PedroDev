@@ -33,7 +33,18 @@ import {
 } from "@/lib/pack/entrance";
 import { planPutAway, type PutAway } from "@/lib/pack/put-away";
 import type { PackEvent, PackState } from "@/lib/pack/state";
-import { EASE, ENTRANCE, IDLE, PACK, PUT_AWAY, SPIN, TEAR, TIMING } from "@/lib/pack/tunables";
+import { cards } from "@/lib/cards";
+import {
+  CARD,
+  EASE,
+  ENTRANCE,
+  IDLE,
+  PACK,
+  PUT_AWAY,
+  SPIN,
+  TEAR,
+  TIMING,
+} from "@/lib/pack/tunables";
 import {
   resetSeam,
   scoreOpening,
@@ -172,6 +183,11 @@ export function Choreographer({
     tl.current?.kill();
     const timeline = gsap.timeline({ defaults: { onUpdate: invalidate, overwrite: "auto" } });
     tl.current = timeline;
+    if (state.phase === "sealed") rig.lastPick = null;
+    if (state.phase === "hand") rig.lastPick ??= state.focus;
+    if (state.phase === "inspecting" && cards[state.index].id !== "work")
+      rig.lastPick = state.index;
+    rig.reach.v = 0;
     // Every move that turns a card starts from the nearest equivalent turn,
     // and any landing still running is stopped first (it would write its old
     // value back for a frame): see nearestTurn.
@@ -990,11 +1006,13 @@ export function Choreographer({
         const direct = !from || from.phase !== "inspecting";
         if (direct) hidePouch();
         const dur = direct ? 0 : d(TIMING.unfold);
-        // Clean paper flies into the camera; the page fades in over it. The
-        // print lifts off during the first 150 ms of the flight.
+        const reach =
+          !direct && state.route === "/work" && !reducedMotion && state.via !== "keyboard";
+        // The writing fades first. WorkMonitor holds the desk through contact.
+        if (reach) timeline.to(rig.reach, { v: 1, duration: dur, ease: "none" }, 0);
         timeline.to(
           rig.ink[state.index],
-          { v: 0, duration: direct ? 0 : d(0.15), ease: "power1.out" },
+          { v: 0, duration: direct ? 0 : reach ? dur * 0.25 : d(0.15), ease: "power1.out" },
           0,
         );
         rig.cards.forEach((c, i) => {
@@ -1003,7 +1021,16 @@ export function Choreographer({
           timeline.to(rig.lift[i], { v: 0, duration: 0 }, 0);
           if (i === state.index) {
             // At speed from the press: the card grows from the first frame.
-            timeline.to(c, { ...zoomPose(vp), duration: dur, ease: "power2.out" }, 0);
+            const target = zoomPose(vp);
+            if (reach) {
+              target.y = target.s * CARD.height * 0.291;
+              target.x = -target.s * CARD.width * (isMobile(vp) ? 0.204 : 0.17);
+            }
+            timeline.to(
+              c,
+              { ...target, duration: dur, ease: reach ? "power1.out" : "power2.out" },
+              0,
+            );
             timeline.to(rig.flip[i], { v: 1, duration: direct ? 0 : Math.min(dur, d(0.3)) }, 0);
             timeline.to(rig.grab[i], { v: 0, duration: direct ? 0 : Math.min(dur, d(0.3)) }, 0);
           } else {

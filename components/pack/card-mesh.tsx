@@ -12,6 +12,7 @@ import type { Rig } from "@/lib/pack/rig";
 import { standIn } from "@/lib/pack/stand-in";
 import { artWindow, layoutOf } from "@/lib/pack/textures";
 import { CARD } from "@/lib/pack/tunables";
+import { WorkMonitor } from "./work-monitor";
 import { PrintedDetail } from "./printed-detail";
 import { Kite, kitePrint, kiteShade } from "./kite";
 import type { CardTextures } from "./textures-hook";
@@ -682,6 +683,9 @@ export function CardMesh({
               >
                 <planeGeometry args={[1, 1]} />
               </mesh>
+            )}
+            {card.id === "work" && onTop && textures && (
+              <WorkMonitor geometry={body.back} back={textures.backs[index]} rig={rig} />
             )}
             {detail && textures && (
               <group ref={inkLayer}>

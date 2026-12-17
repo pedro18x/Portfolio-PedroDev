@@ -14,7 +14,7 @@ import { ProjectPrint } from "./project-print";
 import { ContactForm } from "@/components/contact-form";
 import type { DetailRoute } from "@/lib/pack/routes";
 import { GESTURE, TIMING } from "@/lib/pack/tunables";
-import { CopyButton, Identity, MiniPrint } from "./collection-tools";
+import { CopyButton, Identity } from "./collection-tools";
 import { ArrowDown, ArrowLeft } from "lucide-react";
 
 interface UnfoldedPageProps {
@@ -253,7 +253,7 @@ export function UnfoldedPage({
             <h1 ref={heading} tabIndex={-1} className="paper-title outline-none">
               {route === "/contact" ? "Write to me." : card.reverseHeading}
             </h1>
-            <MiniPrint card={card} />
+
             <div className="paper-lede">
               {route === "/contact" ? (
                 <>
@@ -269,11 +269,23 @@ export function UnfoldedPage({
                 <p>{(card.pageIntro ?? card.reverseBody).join(" ")}</p>
               )}
             </div>
+            <div
+              className="paper-view"
+              data-view={route === "/work" ? "city" : "sea"}
+              aria-hidden="true"
+            >
+              <span className={MONO_LABEL}>
+                {String(card.collectorNumber).padStart(2, "0")} / 05
+              </span>
+            </div>
           </header>
 
           {/* The section links are controls: the text actions' sans, not the labels' mono. */}
           {route === "/work" && (
-            <nav aria-label="Work sections" className="mt-4 flex flex-wrap gap-x-4 sm:gap-x-7">
+            <nav
+              aria-label="Work sections"
+              className="mt-1 flex flex-wrap gap-x-4 sm:mt-3 sm:gap-x-7"
+            >
               {["Experience", "Projects", "Education"].map((label) => (
                 <a
                   key={label}
@@ -295,7 +307,7 @@ export function UnfoldedPage({
           )}
 
           {route === "/work" && (
-            <div className="mt-6 flex flex-col gap-12">
+            <div className="mt-3 flex flex-col gap-12 sm:mt-5">
               <Section label="Experience">
                 {workEntries.map((e) => (
                   <Entry key={`${e.org}-${e.period}`} entry={e} />
@@ -337,7 +349,7 @@ export function UnfoldedPage({
           )}
 
           {route === "/contact" && (
-            <div className="mt-8 flex flex-col gap-8">
+            <div className="mt-5 flex flex-col gap-4 sm:mt-8 sm:gap-8">
               <ContactForm />
               <p className="text-[15px] leading-[1.55] text-[#6a6e69]">
                 I&apos;m also on{" "}
@@ -368,12 +380,13 @@ export function UnfoldedPage({
           {/* The page a recruiter reads last leads on to the form; the way
             back is the bar's, always on screen. */}
           {route === "/work" && (
-            <p className="mt-20 border-t border-[#dfe3dd] pt-6">
+            <p className="paper-light mt-14 border-t border-[#dfe3dd]">
               <a
                 href="/contact"
                 onClick={toContact}
                 className="pack-text-action plain inline-flex min-h-11 items-center gap-1 text-[14px] font-medium text-[#272a29]"
               >
+                <span className="paper-shade" aria-hidden="true" />
                 {CONTACT_LABEL}
                 <span aria-hidden="true">{"\u00a0→"}</span>
               </a>

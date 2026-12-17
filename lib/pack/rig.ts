@@ -114,6 +114,9 @@ export interface Rig {
   withdraw: number;
   /** Zero while printed. The five meshes replace the ink together as the seal opens. */
   transfer: number;
+  /** The desk reflects the last selection, then its owner picks up 05. */
+  lastPick: number | null;
+  reach: { v: number };
   /** 0..1 the pack giving under the stack as it lands back inside (PUT_AWAY.give). Boxed so GSAP can tween it. */
   give: { v: number };
   /**
@@ -219,6 +222,8 @@ export function createRig(count: number): Rig {
     tear: createTear(),
     withdraw: 0,
     transfer: 0,
+    lastPick: null,
+    reach: { v: 0 },
     give: { v: 0 },
     resealing: false,
     shadowSoft: 0,
