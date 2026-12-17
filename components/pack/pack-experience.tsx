@@ -116,7 +116,12 @@ function detectWebGL2(): boolean {
 // scene assets are needed until the visitor asks to see the cards.
 let supported: boolean | undefined;
 const hasWebGL = () => (supported ??= detectWebGL2());
-if (typeof window !== "undefined" && !isDetailRoute(window.location.pathname) && hasWebGL()) {
+if (
+  typeof window !== "undefined" &&
+  document.documentElement.hasAttribute("data-pack-skip") &&
+  !isDetailRoute(window.location.pathname) &&
+  hasWebGL()
+) {
   loadScene().catch(() => {});
   requestFirstImages();
 }
@@ -355,13 +360,24 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
     if (initialRoute) return;
     document.documentElement.toggleAttribute("data-pack-skip", returning);
     const webgl2 = hasWebGL();
+    let frame = 0;
     if (webgl2) {
       setWebgl("yes");
-      requestFirstImages();
-      loadScene().then(
-        (scene) => setSceneView(() => scene),
-        () => dispatch({ type: "SCENE_FAILED" }),
-      );
+      const prepare = () => {
+        requestFirstImages();
+        loadScene().then(
+          (scene) => setSceneView(() => scene),
+          () => dispatch({ type: "SCENE_FAILED" }),
+        );
+      };
+      // Let the browser present the first still before the renderer and
+      // full-size prints compete for bandwidth. The focus pull covers
+      // this frame. A card link has no still and starts immediately.
+      if (plan) {
+        frame = requestAnimationFrame(() => {
+          frame = requestAnimationFrame(prepare);
+        });
+      } else prepare();
     } else {
       setWebgl("no");
       dispatch({ type: "SCENE_FAILED" });
@@ -390,6 +406,7 @@ export function PackExperience({ initialRoute, github = null }: PackExperiencePr
     pq.addEventListener("change", sync);
     landscapeQuery.addEventListener("change", sync);
     return () => {
+      cancelAnimationFrame(frame);
       mq.removeEventListener("change", sync);
       nq.removeEventListener("change", sync);
       pq.removeEventListener("change", sync);
